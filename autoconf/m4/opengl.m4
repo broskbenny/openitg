@@ -1,5 +1,10 @@
 AC_DEFUN([SM_X_WITH_OPENGL],
 [
+    if test "$web_build" = "yes"; then
+        no_x=yes
+        XCFLAGS=
+        XLIBS="-sLEGACY_GL_EMULATION=1"
+    else
     AC_PATH_X
     
     XCFLAGS=
@@ -31,10 +36,6 @@ AC_DEFUN([SM_X_WITH_OPENGL],
 	    [$XLIBS])
 	AC_DEFINE(HAVE_X11, 1, [X11 libraries present])
     fi
-	AM_CONDITIONAL(HAVE_X11, test "$no_x" != "yes")
-
-    AC_SUBST(XCFLAGS)
-    AC_SUBST(XLIBS)
 
     # Check for libGL and libGLU.
     AC_CHECK_LIB(GL, glPushMatrix, XLIBS="$XLIBS -lGL",
@@ -42,6 +43,9 @@ AC_DEFUN([SM_X_WITH_OPENGL],
     AC_CHECK_LIB(GLU, gluGetString, XLIBS="$XLIBS -lGLU",
 	AC_MSG_ERROR([No GLU library could be found.]), [$XLIBS])
 
+    fi
+    AM_CONDITIONAL(HAVE_X11, test "$no_x" != "yes")
+    AC_SUBST(XCFLAGS)
     AC_SUBST(XLIBS)
 ])
 

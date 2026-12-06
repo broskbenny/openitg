@@ -12,7 +12,9 @@ AM_CFLAGS = $(CFLAGS)
 
 # Relax inlining; the default of 600 takes way too long to compile and
 # generates enormous output.
+if !WEB_BUILD
 AM_CXXFLAGS += -finline-limit=300
+endif
 
 AM_CXXFLAGS += $(XCFLAGS) -I$(srcdir)/libtomcrypt/src/headers -I$(srcdir)/libtommath -I$(srcdir)/arch/COM
 
@@ -36,16 +38,16 @@ clean_libtommath:
 	cd libtommath && $(MAKE) clean
 
 $(srcdir)/libresample/libresample.a:
-	cd $(srcdir)/libresample && autoconf && sh ./configure && make
+	cd $(srcdir)/libresample && autoconf && CC="$(CC)" AR="$(AR)" RANLIB="$(RANLIB)" CFLAGS="$(CFLAGS)" sh ./configure --build="$(build)" --host="$(host)" && $(MAKE) CC="$(CC)" AR="$(AR)" RANLIB="$(RANLIB)" libresample.a
 else
 all: $(srcdir)/libtomcrypt/libtomcrypt.a $(srcdir)/libtommath/libtommath.a
 endif
 
 $(srcdir)/libtomcrypt/libtomcrypt.a: $(srcdir)/libtommath/libtommath.a
-	cd $(srcdir)/libtomcrypt && CFLAGS="$(CFLAGS) -I$(srcdir)/../libtommath" $(MAKE)
+	cd $(srcdir)/libtomcrypt && CFLAGS="$(CFLAGS) -I../libtommath" $(MAKE) CC="$(CC)" AR="$(AR)" RANLIB="$(RANLIB)" libtomcrypt.a
 
 $(srcdir)/libtommath/libtommath.a:
-	cd $(srcdir)/libtommath && $(MAKE)
+	cd $(srcdir)/libtommath && CFLAGS="$(CFLAGS)" $(MAKE) CC="$(CC)" AR="$(AR)" RANLIB="$(RANLIB)" libtommath.a
 
 Screens = \
 Screen.cpp Screen.h \

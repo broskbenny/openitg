@@ -24,7 +24,7 @@ all: $(TARGETS)
 
 libresample.a: $(OBJS) Makefile
 	$(AR) ruv libresample.a $(OBJS)
-	ranlib libresample.a
+	$(RANLIB) libresample.a
 
 tests/testresample: libresample.a $(srcdir)/tests/testresample.c $(DIRS)
 	$(CC) -o tests/testresample \

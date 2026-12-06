@@ -19,6 +19,7 @@ test -z "$LDFLAGS"   && DEFAULT_LDFLAGS=yes
 AC_PROG_CC
 AC_PROG_CXX
 AC_PROG_RANLIB
+AC_CHECK_TOOL(AR, ar)
 
 test "$DEFAULT_CFLAGS" = "yes" && CFLAGS="-Wall -W -Wno-unused -Wno-switch"
 test "$DEFAULT_CXXFLAGS" = "yes" && CXXFLAGS="-Wall -W -Wno-unused -Wno-switch"
@@ -52,7 +53,13 @@ esac
 # Define UNIX for all Unix-like systems.  Don't define it for cross-compiling to
 # non-Unix-like systems.  (-DUNIX selects the archutils and ArchHooks to use; if
 # your platform doesn't use the Unix ones, you probably don't want to define UNIX.)
+web_build=no
 case $host in
+wasm32-*-emscripten)
+	AC_DEFINE(UNIX, 1, [Unix])
+	unix=yes
+	web_build=yes
+	;;
 *-linux-*)
 	AC_DEFINE(LINUX, 1, [Linux])
 	AC_DEFINE(UNIX, 1, [Unix])
@@ -67,6 +74,18 @@ case $host in
 esac
 AM_CONDITIONAL(UNIX, test "$unix" = "yes" )
 AM_CONDITIONAL(LINUX, test "$linux" = "yes" )
+AM_CONDITIONAL(WEB_BUILD, test "$web_build" = "yes")
+if test "$web_build" = "yes"; then
+	AC_LANG_PUSH([C++])
+	AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[#ifndef __EMSCRIPTEN__
+#error Emscripten compiler required
+#endif]], [[]])], [],
+		[AC_MSG_ERROR([Use the Emscripten SDK (emconfigure with emcc and em++) for the browser target])])
+	AC_LANG_POP([C++])
+	CFLAGS="$CFLAGS -pthread"
+	CXXFLAGS="$CXXFLAGS -pthread"
+	LDFLAGS="$LDFLAGS -pthread"
+fi
 
 # Define macros for individual CPU types, for a few bits of inline assembly.
 # This is for major, compatible CPU classes--"CPU_X86" includes P2, P3, P4,
@@ -101,9 +120,17 @@ fi
 SM_X_WITH_OPENGL
 
 AC_ARG_ENABLE(sdl, AC_HELP_STRING([--enable-sdl], [Enable SDL support]), enable_sdl=$enableval, enable_sdl=no)
-if test "$enable_sdl" = "yes"; then
+if test "$web_build" = "yes"; then
+	# SDL 1.x compatibility layer in the SDK; no native sdl-config.
+	enable_sdl=yes
+	have_sdl=yes
+	SDL_CFLAGS="-sUSE_SDL=1"
+	SDL_LIBS="-sUSE_SDL=1"
+elif test "$enable_sdl" = "yes"; then
 	AM_PATH_SDL(1.2.6,have_sdl=yes,have_sdl=no)
 fi
+AC_SUBST(SDL_CFLAGS)
+AC_SUBST(SDL_LIBS)
 AM_CONDITIONAL(HAVE_SDL, test "$have_sdl" = "yes")
 if test "$have_sdl" = "yes"; then
 	AC_DEFINE(HAVE_SDL, 1, [SDL is available])
@@ -205,7 +232,7 @@ AM_CONDITIONAL(HAVE_LIBRESAMPLE, test "$have_libresample" = "yes")
 
 # test if processor supports SSE2
 have_sse2=no
-AC_TRY_RUN([int main() { int a,d; asm ("cpuid":"=a"(a),"=d"(d):"0"(1)); return d & (1 << 26) ? 0 : 1; }], have_sse2=yes, have_sse2=no)
+AC_TRY_RUN([int main() { int a,d; asm ("cpuid":"=a"(a),"=d"(d):"0"(1)); return d & (1 << 26) ? 0 : 1; }], have_sse2=yes, have_sse2=no, have_sse2=no)
 
 # Don't use SSE2 by default; some GCC versions misoptimise the code, which
 # causes Heisenbugs, and we don't want to inflict that pain unnecessarily.
@@ -281,10 +308,8 @@ AM_CONDITIONAL(BUILD_TESTS, test "$enable_tests" = "yes" )
 AC_CONFIG_FILES(Makefile)
 AC_CONFIG_FILES(src/Makefile)
 
-if test "$have_libresample" != "yes"; then
-	# use our own libresample in vain
-	cd src/libresample && autoconf && ./configure && cd ../..
-fi
+# The bundled libresample is configured by its build rule using the
+# selected target compiler, rather than by a second native configure here.
 
 AC_CHECK_PROG([have_git], [git], yes, no)
 
@@ -333,6 +358,10 @@ AC_DEFINE_UNQUOTED(BUILD_REVISION_TAG, "$build_rev_tag", [ID of source revision]
 AC_SUBST(CFLAGS)
 AC_SUBST(CXXFLAGS)
 AC_SUBST(LDFLAGS)
+if test "$web_build" = "yes"; then
+	# Only change the installed program suffix after configure's link probes.
+	EXEEXT=.html
+fi
 
 AC_OUTPUT
 

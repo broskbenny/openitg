@@ -114,6 +114,13 @@ case $# in
     exit 1;;
 esac
 
+# WebAssembly targets postdate this version of config.sub.
+case "$1" in
+  wasm32-emscripten | wasm32-unknown-emscripten)
+    echo wasm32-unknown-emscripten
+    exit 0 ;;
+esac
+
 # Separate what the user gave into CPU-COMPANY and OS or KERNEL-OS (if any).
 # Here we must recognize all the valid KERNEL-OS combinations.
 maybe_os=`echo $1 | sed 's/^\(.*\)-\([^-]*-[^-]*\)$/\2/'`
