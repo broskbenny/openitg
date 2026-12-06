@@ -1,0 +1,58 @@
+name: Browser build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wasm:
+    runs-on: ubuntu-latest
+    container: emscripten/emsdk:3.1.74
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends autoconf automake gettext pkg-config make
+      - name: Generate build configuration
+        run: |
+          aclocal -I autoconf/m4
+          autoconf
+          autoheader
+          automake --add-missing --foreign
+      - name: Configure browser target
+        shell: bash
+        run: |
+          emcc --version
+          emconfigure ./configure --build="$(sh autoconf/config.guess)" --host=wasm32-unknown-emscripten --without-network --without-ffmpeg CC=emcc CXX=em++ AR=emar RANLIB=emranlib
+      - name: Compile engine
+        run: emmake make -j2
+      - name: Verify executable output
+        run: |
+          test -s src/openitg.html
+          test -s src/openitg.js
+          test -s src/openitg.wasm
+      - name: Upload browser build
+        uses: actions/upload-artifact@v4
+        with:
+          name: openitg-browser
+          if-no-files-found: error
+          path: |
+            src/openitg.html
+            src/openitg.js
+            src/openitg.wasm
+            src/openitg.worker.js
+      - name: Upload configure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-configure-diagnostics
+          path: config.log
+          if-no-files-found: ignore
