@@ -85,7 +85,8 @@ if test "$web_build" = "yes"; then
 	# These SDK ports supply target headers and static libraries on demand.
 	web_ports="-sUSE_ZLIB=1 -sUSE_LIBPNG=1"
 	CFLAGS="$CFLAGS -pthread $web_ports"
-	CXXFLAGS="$CXXFLAGS -pthread $web_ports -fexceptions"
+	# The original engine relies on C++14-era standard library APIs.
+	CXXFLAGS="$CXXFLAGS -pthread $web_ports -fexceptions -std=gnu++14"
 	# Thread creation in this engine waits synchronously for the child to
 	# report its ID. Preallocate workers before main() to avoid a deadlock
 	# waiting for a worker that needs the browser event loop to start.
