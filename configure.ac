@@ -82,12 +82,14 @@ if test "$web_build" = "yes"; then
 #endif]], [[]])], [],
 		[AC_MSG_ERROR([Use the Emscripten SDK (emconfigure with emcc and em++) for the browser target])])
 	AC_LANG_POP([C++])
-	CFLAGS="$CFLAGS -pthread"
-	CXXFLAGS="$CXXFLAGS -pthread"
+	# These SDK ports supply target headers and static libraries on demand.
+	web_ports="-sUSE_ZLIB=1 -sUSE_LIBPNG=1"
+	CFLAGS="$CFLAGS -pthread $web_ports"
+	CXXFLAGS="$CXXFLAGS -pthread $web_ports -fexceptions"
 	# Thread creation in this engine waits synchronously for the child to
 	# report its ID. Preallocate workers before main() to avoid a deadlock
 	# waiting for a worker that needs the browser event loop to start.
-	LDFLAGS="$LDFLAGS -pthread -sPTHREAD_POOL_SIZE=8"
+	LDFLAGS="$LDFLAGS -pthread -sPTHREAD_POOL_SIZE=8 $web_ports -fexceptions -sALLOW_MEMORY_GROWTH=1"
 fi
 
 # Define macros for individual CPU types, for a few bits of inline assembly.
@@ -148,6 +150,7 @@ fi
 have_libpng=yes
 PNG_LIBS=
 PNG_CFLAGS=
+if test "$web_build" != "yes"; then
 AC_CHECK_LIB(png12, png_create_read_struct, have_libpng=yes, have_libpng=no, 
              [-lz -lm])
 if test "$have_libpng" = "yes"; then
@@ -170,10 +173,15 @@ if test "$have_libpng" = "no"; then
   echo "*** it is installed to continue the build process."
   exit 1
 fi
+fi
 
 AC_ARG_WITH(jpeg, AC_HELP_STRING([--without-jpeg], [Disable JPEG support]), with_jpeg=$withval, with_jpeg=yes)
 
-if test "$with_jpeg" = "yes"; then
+if test "$web_build" = "yes" && test "$with_jpeg" = "yes"; then
+	CFLAGS="$CFLAGS -sUSE_LIBJPEG=1"
+	CXXFLAGS="$CXXFLAGS -sUSE_LIBJPEG=1"
+	LDFLAGS="$LDFLAGS -sUSE_LIBJPEG=1"
+elif test "$with_jpeg" = "yes"; then
 	have_libjpeg=yes
 	AC_CHECK_LIB(jpeg, jpeg_read_scanlines, [x=y], have_libjpeg=no) # x=y to stop autoconf from messing with LIBS
 	AC_CHECK_HEADER(jpeglib.h, , have_libjpeg=no)
@@ -213,7 +221,9 @@ fi
 AM_CONDITIONAL(ITG_ARCADE, test "$itg_arcade" = "yes")
 
 SM_LUA
-SM_ZLIB
+if test "$web_build" != "yes"; then
+	SM_ZLIB
+fi
 SM_AUDIO
 SM_TLS
 if test "$web_build" != "yes"; then

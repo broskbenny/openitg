@@ -3,6 +3,10 @@ AC_DEFUN([SM_LUA], [
 # this whole thing needs rewritten ffs
 # =======================
 
+if test "$web_build" = "yes"; then
+    LUA_CFLAGS='-I$(srcdir)/lua-5.0/include'
+    LUA_LIBS=
+else
 AC_CHECK_PROGS(LUA_CONFIG, [lua-config50 lua-config], "")
 if test "$LUA_CONFIG" != ""; then
     LUA_CFLAGS=`$LUA_CONFIG --include`
@@ -59,6 +63,7 @@ if test "$LUA_MISSING" = "yes"; then
     exit 1
 fi
 
+fi
 AC_SUBST(LUA_CFLAGS)
 AC_SUBST(LUA_LIBS)
 

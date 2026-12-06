@@ -24,7 +24,11 @@
 extern "C" {
 # endif
 
-# define FPM_INTEL
+# if defined(__EMSCRIPTEN__)
+#  define FPM_64BIT
+# else
+#  define FPM_INTEL
+# endif
 
 
 

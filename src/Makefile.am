@@ -496,6 +496,12 @@ main_LDADD += $(srcdir)/libresample/libresample.a
 endif
 
 openitg_LDADD = $(main_LDADD)
+if WEB_BUILD
+openitg_LDADD += libopenitg_lua.a
+if HAVE_MP3
+openitg_LDADD += libopenitg_mad.a
+endif
+endif
 
 if HAVE_GTK
 bin_PROGRAMS += GtkModule.so
@@ -587,4 +593,32 @@ test_threads_SOURCES = \
 		tests/test_threads.cpp
 
 AM_CPPFLAGS = $(LUA_CFLAGS) $(SDL_CFLAGS)
+
+# Build the original bundled decoders and Lua VM for the browser rather than
+# linking host-native libraries. Do not run libmad's old configure script.
+if WEB_BUILD
+noinst_LIBRARIES = libopenitg_lua.a
+libopenitg_lua_a_CPPFLAGS = -I$(srcdir)/lua-5.0/include -I$(srcdir)/lua-5.0/src
+libopenitg_lua_a_SOURCES = \
+	lua-5.0/src/lapi.c lua-5.0/src/lcode.c lua-5.0/src/ldebug.c \
+	lua-5.0/src/ldo.c lua-5.0/src/ldump.c lua-5.0/src/lfunc.c \
+	lua-5.0/src/lgc.c lua-5.0/src/llex.c lua-5.0/src/lmem.c \
+	lua-5.0/src/lobject.c lua-5.0/src/lopcodes.c lua-5.0/src/lparser.c \
+	lua-5.0/src/lstate.c lua-5.0/src/lstring.c lua-5.0/src/ltable.c \
+	lua-5.0/src/ltm.c lua-5.0/src/lundump.c lua-5.0/src/lvm.c lua-5.0/src/lzio.c \
+	lua-5.0/src/lib/lauxlib.c lua-5.0/src/lib/lbaselib.c lua-5.0/src/lib/ldblib.c \
+	lua-5.0/src/lib/liolib.c lua-5.0/src/lib/lmathlib.c lua-5.0/src/lib/loadlib.c \
+	lua-5.0/src/lib/lstrlib.c lua-5.0/src/lib/ltablib.c
+
+if HAVE_MP3
+noinst_LIBRARIES += libopenitg_mad.a
+AM_CPPFLAGS += -I$(srcdir)/mad-0.15.1b
+libopenitg_mad_a_CPPFLAGS = -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=4 -DSIZEOF_LONG_LONG=8 -DHAVE_ASSERT_H=1 -DHAVE_LIMITS_H=1 -DHAVE_ERRNO_H=1
+libopenitg_mad_a_SOURCES = \
+	mad-0.15.1b/version.c mad-0.15.1b/fixed.c mad-0.15.1b/bit.c \
+	mad-0.15.1b/timer.c mad-0.15.1b/stream.c mad-0.15.1b/frame.c \
+	mad-0.15.1b/synth.c mad-0.15.1b/decoder.c mad-0.15.1b/layer12.c \
+	mad-0.15.1b/layer3.c mad-0.15.1b/huffman.c
+endif
+endif
 

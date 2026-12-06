@@ -1,12 +1,20 @@
 AC_DEFUN([SM_AUDIO], [
 
-AC_ARG_WITH(vorbis, AC_HELP_STRING([--without-vorbis], [Disable Vorbis support]), with_vorbis=$enableval, with_vorbis=yes)
+AC_ARG_WITH(vorbis, AC_HELP_STRING([--without-vorbis], [Disable Vorbis support]), with_vorbis=$withval, with_vorbis=yes)
 
 # This is used to force the integer decoder, on systems that prefer it.
 AC_ARG_WITH(integer-vorbis, AC_HELP_STRING([--with-integer-vorbis], [Integer vorbis decoding only]), with_int_vorbis=$withval, with_int_vorbis=no)
 
 have_vorbis=no
-if test "$with_vorbis" = "yes" -a "$with_int_vorbis" = "no"; then
+if test "$web_build" = "yes" && test "$with_vorbis" = "yes"; then
+	if test "$with_int_vorbis" = "yes"; then
+		AC_MSG_ERROR([The browser target uses the SDK Vorbis decoder, not Tremor])
+	fi
+	have_vorbis=yes
+	CFLAGS="$CFLAGS -sUSE_VORBIS=1"
+	CXXFLAGS="$CXXFLAGS -sUSE_VORBIS=1"
+	LDFLAGS="$LDFLAGS -sUSE_VORBIS=1"
+elif test "$with_vorbis" = "yes" -a "$with_int_vorbis" = "no"; then
 	AC_CHECK_LIB(ogg, ogg_stream_init, have_libogg=yes, have_libogg=no)
 	AC_CHECK_LIB(vorbis, vorbis_comment_add, have_libvorbis=yes, have_libvorbis=no, [-logg])
 	AC_CHECK_LIB(vorbisfile, ov_open, have_libvorbisfile=yes, have_libvorbisfile=no, [-lvorbis -logg])
@@ -49,7 +57,9 @@ AM_CONDITIONAL(HAVE_VORBIS, test "$have_vorbis" = "yes" )
 
 
 AC_ARG_WITH(mp3, AC_HELP_STRING([--without-mp3], [Disable MP3 support]), with_mp3=$withval, with_mp3=yes)
-if test "$with_mp3" = "yes"; then
+if test "$web_build" = "yes" && test "$with_mp3" = "yes"; then
+	have_mad=yes
+elif test "$with_mp3" = "yes"; then
 	AC_CHECK_LIB(mad, mad_synth_init, have_mad=yes,  have_mad=no)
 else
 	have_mad=no
@@ -65,7 +75,7 @@ required for MP3 support.  If you really want to compile without MP3 support,
 pass the "--without-mp3" flag to configure.])
 	fi
 	AC_DEFINE(NO_MP3_SUPPORT, 1, [MP3 support not available])
-else
+elif test "$web_build" != "yes"; then
 	AUDIO_LIBS="$AUDIO_LIBS -lmad"
 fi
 
