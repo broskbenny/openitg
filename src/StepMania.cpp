@@ -1,6 +1,10 @@
 #include "global.h"
 #include "StepMania.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
+
 //
 // Rage global classes
 //
@@ -961,6 +965,13 @@ bool GetCommandlineArgument( const CString &option, CString *argument, int iInde
 	return false;
 }
 
+static void FinishGame()
+{
+	PREFSMAN->SaveGlobalPrefsToDisk();
+	SaveGamePrefsToDisk();
+	ShutdownGame();
+}
+
 #ifdef _XBOX
 void __cdecl main()
 #else
@@ -1221,11 +1232,7 @@ int main(int argc, char* argv[])
     
 	/* Run the main loop. */
 	GameLoop();
-
-	PREFSMAN->SaveGlobalPrefsToDisk();
-	SaveGamePrefsToDisk();
-
-	ShutdownGame();
+	FinishGame();
 
 #if !defined(DEBUG) && defined(_WINDOWS)
 	}
@@ -1543,71 +1550,98 @@ static void CheckSkips( float fDeltaTime )
 			iThisFPS, fExpectedTime, fDeltaTime, fDifference );
 }
 
-static void GameLoop()
+static void GameFrame( RageTimer &timer )
 {
-	RageTimer timer;
-
-	while(!g_bQuitting)
-	{
-
-		/*
-		 * Update
-		 */
+	/*
+	 * Update
+	 */
 
 #ifndef XBOX
-		// XXX: the Iow InputHandler acts as a singleton removed from
-		// the game loop. It needs an external error monitor because
-		// it waits until reconnecting to continue...can we improve this?
-		if( !ITGIO::m_sInputError.empty() )
-		{
-			SCREENMAN->SystemMessage( ITGIO::m_sInputError );
-			ITGIO::m_sInputError.clear();
-		}
+	// XXX: the Iow InputHandler acts as a singleton removed from
+	// the game loop. It needs an external error monitor because
+	// it waits until reconnecting to continue...can we improve this?
+	if( !ITGIO::m_sInputError.empty() )
+	{
+		SCREENMAN->SystemMessage( ITGIO::m_sInputError );
+		ITGIO::m_sInputError.clear();
+	}
 #endif
 
-		float fDeltaTime = timer.GetDeltaTime();
+	float fDeltaTime = timer.GetDeltaTime();
 
-		if( PREFSMAN->m_fConstantUpdateDeltaSeconds > 0 )
-			fDeltaTime = PREFSMAN->m_fConstantUpdateDeltaSeconds;
-		
-		CheckSkips( fDeltaTime );
+	if( PREFSMAN->m_fConstantUpdateDeltaSeconds > 0 )
+		fDeltaTime = PREFSMAN->m_fConstantUpdateDeltaSeconds;
+	
+	CheckSkips( fDeltaTime );
 
-		if( INPUTFILTER->IsBeingPressed( DeviceInput(DEVICE_KEYBOARD, KEY_TAB) ) ) {
-			if( INPUTFILTER->IsBeingPressed( DeviceInput(DEVICE_KEYBOARD, KEY_ACCENT) ) )
-				fDeltaTime = 0; /* both; stop time */
-			else
-				fDeltaTime *= 4;
-		}
-		else if( INPUTFILTER->IsBeingPressed( DeviceInput(DEVICE_KEYBOARD, KEY_ACCENT) ) )
-		{
-			fDeltaTime /= 4;
-		}
+	if( INPUTFILTER->IsBeingPressed( DeviceInput(DEVICE_KEYBOARD, KEY_TAB) ) ) {
+		if( INPUTFILTER->IsBeingPressed( DeviceInput(DEVICE_KEYBOARD, KEY_ACCENT) ) )
+			fDeltaTime = 0; /* both; stop time */
+		else
+			fDeltaTime *= 4;
+	}
+	else if( INPUTFILTER->IsBeingPressed( DeviceInput(DEVICE_KEYBOARD, KEY_ACCENT) ) )
+	{
+		fDeltaTime /= 4;
+	}
 
-		DISPLAY->Update( fDeltaTime );
+	DISPLAY->Update( fDeltaTime );
 
-		/* Update SOUNDMAN early (before any RageSound::GetPosition calls), to flush position data. */
-		SOUNDMAN->Update( fDeltaTime );
+	/* Update SOUNDMAN early (before any RageSound::GetPosition calls), to flush position data. */
+	SOUNDMAN->Update( fDeltaTime );
 
-		/* Update song beat information -before- calling update on all the classes that
-		 * depend on it.  If you don't do this first, the classes are all acting on old 
-		 * information and will lag.  (but no longer fatally, due to timestamping -glenn) */
-		SOUND->Update( fDeltaTime );
-		TEXTUREMAN->Update( fDeltaTime );
-		GAMESTATE->Update( fDeltaTime );
-		SCREENMAN->Update( fDeltaTime );
-		MEMCARDMAN->Update();
-		NSMAN->Update( fDeltaTime );
+	/* Update song beat information -before- calling update on all the classes that
+	 * depend on it.  If you don't do this first, the classes are all acting on old 
+	 * information and will lag.  (but no longer fatally, due to timestamping -glenn) */
+	SOUND->Update( fDeltaTime );
+	TEXTUREMAN->Update( fDeltaTime );
+	GAMESTATE->Update( fDeltaTime );
+	SCREENMAN->Update( fDeltaTime );
+	MEMCARDMAN->Update();
+	NSMAN->Update( fDeltaTime );
 
-		/* Important:  Process input AFTER updating game logic, or input will be acting on song beat from last frame */
-		HandleInputEvents( fDeltaTime );
+	/* Important:  Process input AFTER updating game logic, or input will be acting on song beat from last frame */
+	HandleInputEvents( fDeltaTime );
 
-		LIGHTSMAN->Update( fDeltaTime );
-		HOOKS->Update( fDeltaTime );
+	LIGHTSMAN->Update( fDeltaTime );
+	HOOKS->Update( fDeltaTime );
 
-		/*
-		 * Render
-		 */
-		SCREENMAN->Draw();
+	/*
+	 * Render
+	 */
+	SCREENMAN->Draw();
+}
+
+#ifdef __EMSCRIPTEN__
+/* Let the browser dispatch input, audio and rendering events between frames. */
+static void BrowserGameFrame( void *pTimer )
+{
+	if( !g_bQuitting )
+		GameFrame( *static_cast<RageTimer *>(pTimer) );
+
+	if( g_bQuitting )
+	{
+		emscripten_cancel_main_loop();
+		GAMESTATE->EndGame();
+		FinishGame();
+	}
+}
+#endif
+
+static void GameLoop()
+{
+#ifdef __EMSCRIPTEN__
+	/* The callback outlives this call. Keep its timer off the stack. */
+	static RageTimer timer;
+	timer.Touch();
+	/* With fps=0, Emscripten uses requestAnimationFrame. The call does not
+	 * return; BrowserGameFrame owns normal shutdown on this platform. */
+	emscripten_set_main_loop_arg( BrowserGameFrame, &timer, 0, true );
+#else
+	RageTimer timer;
+	while(!g_bQuitting)
+	{
+		GameFrame( timer );
 
 		/* If we don't have focus, give up lots of CPU. */
 		if( !g_bHasFocus )
@@ -1621,6 +1655,7 @@ static void GameLoop()
 	}
 
 	GAMESTATE->EndGame();
+#endif
 }
 
 /*
