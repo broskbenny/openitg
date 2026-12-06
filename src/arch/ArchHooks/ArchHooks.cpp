@@ -3,11 +3,47 @@
 
 ArchHooks *HOOKS = NULL;
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#include "RageUtil.h"
+#include "RageLog.h"
+
+/* The browser has no privileged hardware ports, system reboot or native
+ * process priority controls. Inherit the base implementations for these. */
+class ArchHooks_Browser : public ArchHooks
+{
+public:
+	void MountInitialFilesystems( const CString &sDirOfExecutable )
+	{
+		/* The loader sets the working directory to the game data root before
+		 * main(). argv[0] identifies the Wasm program, not its data directory. */
+		FILEMAN->Mount( "dir", GetCwd(), "/" );
+	}
+
+	void DumpDebugInfo()
+	{
+		LOG->Info( "OS: Emscripten browser" );
+	}
+};
+
+ArchHooks *MakeArchHooks()
+{
+	return new ArchHooks_Browser;
+}
+
+/* Emscripten synchronizes this clock across pthreads. Use the same time
+ * base from startup onward, including timers constructed before HOOKS. */
+int64_t ArchHooks::GetMicrosecondsSinceStart( bool /* bAccurate */ )
+{
+	return static_cast<int64_t>( emscripten_get_now() * 1000.0 );
+}
+#else
 #include "Selector_ArchHooks.h"
 ArchHooks *MakeArchHooks()
 {
 	return new ARCH_HOOKS;
 }
+#endif
 
 /* Default filesystem mount for a non-specified ArchHooks. */
 void ArchHooks::MountInitialFilesystems( const CString &sDirOfExecutable )

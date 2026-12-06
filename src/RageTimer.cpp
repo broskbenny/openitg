@@ -33,9 +33,15 @@ static void GetTime( unsigned &secs, unsigned &us, bool bAccurate )
 {
 	// if !bAccurate, then don't call ArchHooks to find the current time.  Just return the 
 	// last calculated time.  GetMicrosecondsSinceStart is slow on some archs.
+#ifdef __EMSCRIPTEN__
+	/* Reading the browser clock is cheap, and avoids a shared, unsynchronized
+	 * cached timestamp between the audio, input and game threads. */
+	const uint64_t usecs = ArchHooks::GetMicrosecondsSinceStart( bAccurate );
+#else
 	static uint64_t usecs = 0;
 	if( bAccurate )
 		usecs = ArchHooks::GetMicrosecondsSinceStart( true );
+#endif
 
 	secs = unsigned(usecs / 1000000);
 	us =   unsigned(usecs % 1000000);

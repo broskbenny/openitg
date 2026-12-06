@@ -1,3 +1,4 @@
+#ifndef __EMSCRIPTEN__
 #include "global.h"
 #include "RageLog.h"
 #include "RageUtil.h"
@@ -448,3 +449,4 @@ void ArchHooks_Unix::SetTime( tm newtime )
  * OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
  */
+#endif // !__EMSCRIPTEN__
