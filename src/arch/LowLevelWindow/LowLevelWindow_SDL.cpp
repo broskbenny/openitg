@@ -5,7 +5,7 @@
 #include "RageDisplay.h" // for REFRESH_DEFAULT
 #include "StepMania.h"
 
-#if defined(UNIX)
+#if defined(UNIX) && !defined(__EMSCRIPTEN__)
 #include <X11/Xlib.h>
 
 extern Display *g_X11Display;
@@ -142,7 +142,7 @@ CString LowLevelWindow_SDL::TryVideoMode( RageDisplay::VideoModeParams p, bool &
 		LOG->Info( "SDL version: %i.%i.%i", ver->major, ver->minor, ver->patch );
 	}
 
-#if defined(unix)
+#if defined(unix) && !defined(__EMSCRIPTEN__)
 	{
 		SDL_SysWMinfo info;
 		SDL_VERSION(&info.version);

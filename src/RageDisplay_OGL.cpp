@@ -280,7 +280,7 @@ static void TurnOffHardwareVBO()
 	}
 }
 
-#if defined(UNIX)
+#if defined(UNIX) && !defined(__EMSCRIPTEN__)
 #define Font X11___Font
 #define Screen X11___Screen
 #include "GL/glx.h"
@@ -292,7 +292,7 @@ Display *g_X11Display = NULL;
 
 static void LogGLXDebugInformation()
 {
-#if defined(UNIX)
+#if defined(UNIX) && !defined(__EMSCRIPTEN__)
 	ASSERT( g_X11Display );
 #endif
 }
@@ -453,7 +453,7 @@ CString RageDisplay_OGL::Init( VideoModeParams p, bool bAllowUnacceleratedRender
 		return "GLDirect was detected.  GLDirect is not compatible with StepMania, and should be disabled.\n";
 #endif
 
-#if defined(UNIX)
+#if defined(UNIX) && !defined(__EMSCRIPTEN__)
 	if( !glXIsDirect( g_X11Display, glXGetCurrentContext() ) )
 	{
 		if( !bAllowUnacceleratedRenderer )

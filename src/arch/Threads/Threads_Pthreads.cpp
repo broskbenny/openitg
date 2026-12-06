@@ -4,7 +4,18 @@
 #include "RageUtil.h"
 #include <sys/time.h>
 #include <errno.h>
+#ifndef __EMSCRIPTEN__
 #include "arch/ArchHooks/ArchHooks_Unix.h"
+#endif
+
+#ifdef __EMSCRIPTEN__
+/* pthread_t in Emscripten is a pointer-sized handle. Use it as the stable
+ * identifier for a live thread; native Linux PID/ptrace APIs are unavailable. */
+static uint64_t GetCurrentThreadId()
+{
+	return static_cast<uint64_t>( reinterpret_cast<uintptr_t>( pthread_self() ) );
+}
+#endif
 
 #if defined(LINUX)
 #include "archutils/Unix/LinuxThreadHelpers.h"
@@ -25,13 +36,17 @@ void ThreadImpl_Pthreads::Halt( bool Kill )
 	 * the shell is concerned, so the shell prompt can display before the crash
 	 * handler actually displays a message.
 	 */
+#ifndef __EMSCRIPTEN__
 	SuspendThread( threadHandle );
+#endif
 }
 
 void ThreadImpl_Pthreads::Resume()
 {
 	/* Linux: Send a SIGCONT to the thread. */
+#ifndef __EMSCRIPTEN__
 	ResumeThread( threadHandle );
+#endif
 }
 
 uint64_t ThreadImpl_Pthreads::GetThreadId() const

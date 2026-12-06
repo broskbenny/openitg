@@ -241,7 +241,9 @@ Dialog = arch/Dialog/Dialog.cpp arch/Dialog/Dialog.h \
 Threads = arch/Threads/Threads.h
 
 if HAVE_SDL
+if !WEB_BUILD
 LoadingWindow += arch/LoadingWindow/LoadingWindow_SDL.cpp arch/LoadingWindow/LoadingWindow_SDL.h
+endif
 StepMania += SDL_utils.cpp SDL_utils.h
 if !HAVE_X11
 #InputHandler_SDL depends on LowLevelWindow_SDL
@@ -263,6 +265,7 @@ endif
 if UNIX
 ArchHooks += arch/ArchHooks/ArchHooks_Unix.cpp arch/ArchHooks/ArchHooks_Unix.h
 Threads += arch/Threads/Threads_Pthreads.cpp arch/Threads/Threads_Pthreads.h
+if !WEB_BUILD
 Lights += arch/Lights/LightsDriver_LinuxWeedTech.cpp arch/Lights/LightsDriver_LinuxWeedTech.h
 Lights += arch/Lights/LightsDriver_LinuxParallel.cpp arch/Lights/LightsDriver_LinuxParallel.h
 
@@ -280,6 +283,11 @@ ArchUtils +=    archutils/Unix/Backtrace.cpp archutils/Unix/Backtrace.h \
 		archutils/Unix/CrashHandlerChild.cpp archutils/Unix/CrashHandlerInternal.h
 endif
 
+else
+# SDL's shutdown callback uses this portable utility; Linux signal/ptrace
+# helpers and physical port light drivers are not part of the browser.
+ArchUtils += archutils/Unix/EmergencyShutdown.cpp archutils/Unix/EmergencyShutdown.h
+endif
 endif
 
 if LINUX

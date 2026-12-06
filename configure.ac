@@ -84,7 +84,10 @@ if test "$web_build" = "yes"; then
 	AC_LANG_POP([C++])
 	CFLAGS="$CFLAGS -pthread"
 	CXXFLAGS="$CXXFLAGS -pthread"
-	LDFLAGS="$LDFLAGS -pthread"
+	# Thread creation in this engine waits synchronously for the child to
+	# report its ID. Preallocate workers before main() to avoid a deadlock
+	# waiting for a worker that needs the browser event loop to start.
+	LDFLAGS="$LDFLAGS -pthread -sPTHREAD_POOL_SIZE=8"
 fi
 
 # Define macros for individual CPU types, for a few bits of inline assembly.
@@ -244,15 +247,22 @@ if test "$with_sse2" = "yes"; then
 	CXXFLAGS="$CXXFLAGS -msse2"
 fi
 
-SM_CHECK_CRASH_HANDLER
-
-alsa=yes
-AM_PATH_ALSA(0.9.0,AC_DEFINE([HAVE_ALSA],1,[Define presence of ALSA]),alsa=no)
+if test "$web_build" = "yes"; then
+	use_crash_handler=no
+	alsa=no
+else
+	SM_CHECK_CRASH_HANDLER
+	alsa=yes
+	AM_PATH_ALSA(0.9.0,AC_DEFINE([HAVE_ALSA],1,[Define presence of ALSA]),alsa=no)
+fi
 
 AM_ICONV
 
 AC_ARG_ENABLE(gtk2, AC_HELP_STRING([--disable-gtk2], [Disable GTK support]), enable_gtk2=$enableval, enable_gtk2=yes)
 
+if test "$web_build" = "yes"; then
+	enable_gtk2=no
+fi
 if test x$enable_gtk2 = xyes; then
   AM_PATH_GTK_2_0(2.0.0,AC_DEFINE([HAVE_GTK],1,[Define presence of GTK]),enable_gtk2=no)
 fi
