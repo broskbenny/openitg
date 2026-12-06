@@ -1,7 +1,9 @@
 #include "global.h"
 #include "RageLog.h"
 #include "ScreenArcadeDiagnostics.h"
+#ifndef __EMSCRIPTEN__
 #include "io/USBDevice.h"
+#endif
 
 REGISTER_SCREEN_CLASS( ScreenArcadeDiagnostics );
 
@@ -55,6 +57,10 @@ void ScreenArcadeDiagnostics::Update( float fDeltaTime )
 
 void ScreenArcadeDiagnostics::UpdateElements()
 {
+#ifdef __EMSCRIPTEN__
+	m_USBInfo.SetText("Cabinet USB diagnostics unavailable in browser");
+	m_Title.SetText("");
+#else
 	// update the USB devices list
 	vector<USBDevice> vDevList;
 	GetUSBDeviceList( vDevList );
@@ -87,6 +93,7 @@ void ScreenArcadeDiagnostics::UpdateElements()
 	
 	m_USBInfo.SetText( sInfo );
 	m_Title.SetText( sTitleInfo );
+#endif
 }
 
 void ScreenArcadeDiagnostics::DrawPrimitives()

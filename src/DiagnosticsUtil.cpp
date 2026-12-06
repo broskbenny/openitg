@@ -8,7 +8,9 @@
 
 #include "XmlFile.h"
 #include "ProductInfo.h"
+#ifndef __EMSCRIPTEN__
 #include "io/USBDevice.h"
+#endif
 
 #include "iButton.h"
 
@@ -193,6 +195,9 @@ CString DiagnosticsUtil::GetGuidFromSerial( const CString &sSerial )
 
 bool DiagnosticsUtil::HubIsConnected()
 {
+#ifdef __EMSCRIPTEN__
+	return false;
+#else
 	vector<USBDevice> vDevices;
 	GetUSBDeviceList( vDevices );
 
@@ -201,6 +206,7 @@ bool DiagnosticsUtil::HubIsConnected()
 			return true;
 
 	return false;
+#endif
 }
 
 CString g_sInputType = "";
@@ -220,7 +226,11 @@ void DiagnosticsUtil::SetInputType( const CString &sType )
 #include "LuaFunctions.h"
 
 LuaFunction_NoArgs( GetUptime,			SecondsToHHMMSS( (int)RageTimer::GetTimeSinceStart() ) ); 
+#ifdef __EMSCRIPTEN__
+LuaFunction_NoArgs( GetNumIOErrors, 0 );
+#else
 LuaFunction_NoArgs( GetNumIOErrors,		ITGIO::m_iInputErrorCount );
+#endif
 
 // disk space functions
 LuaFunction_NoArgs( GetDiskSpaceFree,		DiagnosticsUtil::GetDiskSpaceFree() );

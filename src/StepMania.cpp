@@ -64,7 +64,7 @@
 #include "UserPackManager.h"
 
 // XXX: for I/O error reports
-#if !defined(XBOX)
+#if !defined(XBOX) && !defined(__EMSCRIPTEN__)
 #include "io/ITGIO.h"
 #endif
 
@@ -1556,7 +1556,7 @@ static void GameFrame( RageTimer &timer )
 	 * Update
 	 */
 
-#ifndef XBOX
+#if !defined(XBOX) && !defined(__EMSCRIPTEN__)
 	// XXX: the Iow InputHandler acts as a singleton removed from
 	// the game loop. It needs an external error monitor because
 	// it waits until reconnecting to continue...can we improve this?

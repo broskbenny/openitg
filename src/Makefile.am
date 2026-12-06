@@ -143,7 +143,7 @@ LoadingWindow = arch/LoadingWindow/LoadingWindow.cpp arch/LoadingWindow/LoadingW
 
 USBDriver = arch/USB/USBDriver_Impl.cpp arch/USB/USBDriver_Impl.h
 
-# if HAVE_LIBUSB
+if !WEB_BUILD
 LIBS += -lusb
 
 USBIO = io/USBDriver.cpp io/USBDriver.h io/PIUIO.cpp io/PIUIO.h io/ITGIO.cpp \
@@ -152,13 +152,12 @@ USBIO = io/USBDriver.cpp io/USBDriver.h io/PIUIO.cpp io/PIUIO.h io/ITGIO.cpp \
 
 DataStructures += $(USBIO)
 USBDriver += arch/USB/USBDriver_Impl_Libusb.cpp arch/USB/USBDriver_Impl_Libusb.h
-# endif
-
 # these both use the same .h file
 if LINUX
 DataStructures += io/USBDevice.cpp
 else
 DataStructures += io/USBDevice_Libusb.cpp
+endif
 endif
 
 if HAVE_GTK
@@ -191,6 +190,7 @@ InputHandler = arch/InputHandler/InputHandler.cpp arch/InputHandler/InputHandler
 		arch/InputHandler/InputHandler_MonkeyKeyboard.cpp arch/InputHandler/InputHandler_MonkeyKeyboard.h
 
 # Add the arcade input drivers
+if !WEB_BUILD
 InputHandler += arch/InputHandler/InputHandler_PIUIO.h \
 		arch/InputHandler/InputHandler_PIUIO.cpp \
 		arch/InputHandler/InputHandler_PIUIO_Helper.h \
@@ -204,6 +204,7 @@ InputHandler += arch/InputHandler/InputHandler_PIUIO.h \
 		arch/InputHandler/InputHandler_MiniMaid.cpp \
 		arch/InputHandler/InputHandler_P3IO.h \
 		arch/InputHandler/InputHandler_P3IO.cpp
+endif
 
 MovieTexture = arch/MovieTexture/MovieTexture.cpp arch/MovieTexture/MovieTexture.h \
 		arch/MovieTexture/MovieTexture_Null.cpp arch/MovieTexture/MovieTexture_Null.h
@@ -224,11 +225,13 @@ endif
 Lights = arch/Lights/LightsDriver.cpp arch/Lights/LightsDriver.h \
 		arch/Lights/LightsDriver_SystemMessage.cpp arch/Lights/LightsDriver_SystemMessage.h \
 		arch/Lights/LightsDriver_ActorMessage.cpp arch/Lights/LightsDriver_ActorMessage.h \
-		arch/Lights/LightsDriver_External.cpp arch/Lights/LightsDriver_External.h \
-		arch/Lights/LightsDriver_PacDrive.cpp arch/Lights/LightsDriver_PacDrive.h \
+		arch/Lights/LightsDriver_External.cpp arch/Lights/LightsDriver_External.h
+if !WEB_BUILD
+Lights += arch/Lights/LightsDriver_PacDrive.cpp arch/Lights/LightsDriver_PacDrive.h \
 		arch/Lights/LightsDriver_G15.cpp arch/Lights/LightsDriver_G15.h \
 		arch/Lights/LightsDriver_EXTIO.cpp arch/Lights/LightsDriver_EXTIO.h \
 		arch/Lights/LightsDriver_Satellite.cpp arch/Lights/LightsDriver_Satellite.h
+endif
 
 MemoryCard = arch/MemoryCard/MemoryCardDriver.cpp arch/MemoryCard/MemoryCardDriver.h
 LowLevelWindow = arch/LowLevelWindow/LowLevelWindow.cpp arch/LowLevelWindow/LowLevelWindow.h
@@ -297,13 +300,16 @@ endif
 
 Arch = $(LoadingWindow) $(Sound) $(ArchHooks) $(InputHandler) $(MovieTexture) \
 	   $(Lights) $(MemoryCard) $(LowLevelWindow) $(ArchUtils) $(Dialog) $(Threads) $(USBDriver) \
-	   arch/arch_default.h arch/arch_platform.h arch/RageDriver.cpp arch/RageDriver.h \
-	   arch/ACIO/ACIO.h arch/ACIO/ACIO.cpp arch/COM/serial.h arch/COM/serial.cc arch/COM/v8stdint.h
+	   arch/arch_default.h arch/arch_platform.h arch/RageDriver.cpp arch/RageDriver.h
+
+if !WEB_BUILD
+Arch += arch/ACIO/ACIO.h arch/ACIO/ACIO.cpp arch/COM/serial.h arch/COM/serial.cc arch/COM/v8stdint.h
 
 if UNIX
 Arch += arch/COM/impl/unix.h arch/COM/impl/unix.cc arch/COM/impl/list_ports/list_ports_linux.cc
 else
 Arch += arch/COM/impl/win.h arch/COM/impl/win.cc arch/COM/impl/list_ports/list_ports_win.cc
+endif
 endif
 
 	   	   
@@ -436,11 +442,14 @@ if !WITHOUT_NETWORKING
 GlobalSingletons += ezsockets.cpp ezsockets.h HTTPHelper.cpp HTTPHelper.h
 endif
 
-ibutton = \
+ibutton = iButton.cpp iButton.h
+if !WEB_BUILD
+ibutton += \
 ibutton/owerr.c ibutton/ownetu.c ibutton/ownet.h ibutton/owllu.c \
 ibutton/owsesu.c ibutton/owtrnu.c ibutton/owfile.h ibutton/crcutil.c \
 ibutton/ds2480ut.c ibutton/ds2480.h ibutton/linuxlnk.c ibutton/sha18.c \
-ibutton/shaib.c ibutton/shaib.h iButton.cpp iButton.h
+ibutton/shaib.c ibutton/shaib.h
+endif
 
 aes = \
 aes/aescrypt.c aes/aeskey.c aes/aestab.c aes/aesopt.h aes/aes.h

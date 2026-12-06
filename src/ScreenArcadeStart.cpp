@@ -5,6 +5,7 @@
 /* diagnostics functions */
 #include "DiagnosticsUtil.h"
 
+#ifndef __EMSCRIPTEN__
 /* USBDevice tests */
 #include "io/USBDevice.h"
 
@@ -17,6 +18,7 @@
 #include "arch/InputHandler/InputHandler_PIUIO.h"
 #include "arch/InputHandler/InputHandler_MiniMaid.h"
 #include "arch/InputHandler/InputHandler_P3IO.h"
+#endif
 
 #define NEXT_SCREEN	THEME->GetMetric( m_sName, "NextScreen" )
 
@@ -52,6 +54,9 @@ void ScreenArcadeStart::Init()
 
 	/* are there any errors with loading the I/O board? */
 	m_bHandlerLoaded = LoadHandler();
+#ifdef __EMSCRIPTEN__
+	m_bHubConnected = true;
+#endif
 }
 
 ScreenArcadeStart::~ScreenArcadeStart()
@@ -121,6 +126,9 @@ void ScreenArcadeStart::DrawPrimitives()
 
 bool ScreenArcadeStart::CheckForHub()
 {
+#ifdef __EMSCRIPTEN__
+	return true; // No cabinet hub is required in the browser.
+#else
 	/* make sure we never add the tween time into the timeout text. */
 	float fTimer = m_fTimeout;
 	CLAMP( fTimer, 0.0f, TIMEOUT);
@@ -138,10 +146,14 @@ bool ScreenArcadeStart::CheckForHub()
 	}
 
 	return true;
+#endif
 }
 
 bool ScreenArcadeStart::LoadHandler()
 {
+#ifdef __EMSCRIPTEN__
+	return true; // The browser input driver is already initialized.
+#else
 	// this makes it so much easier to keep track of. --Vyhd
 	enum Board { BOARD_NONE, BOARD_ITGIO, BOARD_PIUIO, BOARD_MINIMAID, BOARD_P3IO };
 	Board iBoard = BOARD_NONE;
@@ -216,6 +228,7 @@ bool ScreenArcadeStart::LoadHandler()
 	INPUTMAPPER->SaveMappingsToDisk();
 
 	return true;
+#endif
 }
 
 /*

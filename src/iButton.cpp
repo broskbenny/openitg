@@ -3,6 +3,18 @@
 #include "RageUtil.h"
 #include "iButton.h"
 
+#ifdef __EMSCRIPTEN__
+/* Physical dongle access is not available in a browser. Fail closed;
+ * existing file-based decryption paths are unchanged. */
+bool iButton::GetAESKey( const uchar *subkey, uchar *output )
+{
+	return false;
+}
+CString iButton::GetSerialNumber()
+{
+	return CString();
+}
+#else
 extern "C" {
 #include "ibutton/shaib.h"
 }
@@ -69,6 +81,7 @@ CString iButton::GetSerialNumber()
 	
 	return sNewSerial;
 }
+#endif
 
 /*
  * (c) 2008 BoXoRRoXoRs

@@ -194,6 +194,9 @@ else
 fi
 
 AC_ARG_WITH(network, AC_HELP_STRING([--without-network], [Disable networking]), with_network=$withval, with_network=yes)
+if test "$web_build" = "yes"; then
+	with_network=no
+fi
 if test "$with_network" = "no"; then
 	AC_DEFINE(WITHOUT_NETWORKING, 1, [Networking support not available])
 fi
@@ -201,6 +204,9 @@ AM_CONDITIONAL(WITHOUT_NETWORKING, test "$with_network" = "no")
 
 
 AC_ARG_ENABLE(itg-arcade, AC_HELP_STRING([--enable-itg-arcade], [Enable arcade-specific behavior]), itg_arcade=$enableval, itg_arcade=no)
+if test "$web_build" = "yes" && test "$itg_arcade" = "yes"; then
+	AC_MSG_ERROR([Arcade hardware is not supported by the browser target])
+fi
 if test "$itg_arcade" = "yes"; then
 	AC_DEFINE(ITG_ARCADE, 1, [Use arcade mountpoints and behavior])
 fi
@@ -210,7 +216,9 @@ SM_LUA
 SM_ZLIB
 SM_AUDIO
 SM_TLS
-SM_LIBUSB
+if test "$web_build" != "yes"; then
+	SM_LIBUSB
+fi
 SM_FFMPEG
 
 # for linux joystick hotplug
