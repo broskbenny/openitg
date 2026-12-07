@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenITG browser demo</title>
+<style>
+html{color-scheme:dark;background:#101014;color:#ededf0;font:16px system-ui,sans-serif}
+body{margin:0;min-height:100vh;display:grid;place-items:center}
+main{width:min(540px,90vw);padding:24px} h1{font-size:32px;margin:0 0 16px}
+p{line-height:1.55;color:#b9bac6} #status{color:#fff} a{color:#a7d7ff}
+</style>
+</head>
+<body><main>
+<h1>OpenITG browser demo</h1>
+<p>Original OpenITG engine. Public bundled assets and a generated test chart.
+Scores and settings stay in this browser. No local installation is required.</p>
+<p id="status" role="status">Preparing browser runtime…</p>
+<p>Use desktop Chrome. Player 1 uses arrow keys; player 2 uses numpad 4/2/8/6.
+Connect standard gamepads or map other pads in the game's settings.</p>
+<p><a href="https://github.com/broskbenny/openitg">Source and local-content installation</a></p>
+</main>
+<script>
+(async () => {
+  const status = document.getElementById("status");
+  try {
+    if (!navigator.serviceWorker) throw Error("Service workers require HTTPS or localhost.");
+    await navigator.serviceWorker.register("./pages-sw.js", {scope:"./"});
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) {
+      status.textContent = "Activating browser filesystem…";
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(Error("Service worker did not activate. Reload this page.")), 15000);
+        const done = () => { if (navigator.serviceWorker.controller) {
+          clearTimeout(timeout); navigator.serviceWorker.removeEventListener("controllerchange", done); resolve();
+        }};
+        navigator.serviceWorker.addEventListener("controllerchange", done); done();
+      });
+    }
+    const manifest = await fetch("./api/manifest", {cache:"no-store"});
+    if (!manifest.ok) throw Error("Content manifest unavailable (" + manifest.status + ").");
+    location.replace("./openitg.html" + location.search);
+  } catch (e) { status.textContent = "Cannot launch: " + e.message; console.error(e); }
+})();
+</script>
+</body></html>

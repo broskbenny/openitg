@@ -1,0 +1,104 @@
+"""Verify the Pages demo on a plain static host, under a repository subpath."""
+import argparse
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import threading
+
+from playwright.sync_api import sync_playwright
+
+
+def run(site, output):
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copytree(site, root / "openitg")
+        # No Python range API or isolation headers: this is a static-only host.
+        (root / "openitg" / "probe.html").write_text("<!doctype html><title>Pages probe</title>")
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=root)) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            errors, records, result = [], [], {}
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(headless=False, args=[
+                        "--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle",
+                        "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+                    page = browser.new_page(viewport={"width":1280, "height":960})
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.on("console", lambda m: records.append({"type":m.type, "text":m.text}))
+                    base = f"http://127.0.0.1:{server.server_port}/openitg/"
+                    page.goto(base + "probe.html")
+                    assert not page.evaluate("() => crossOriginIsolated")
+                    page.evaluate("async () => { await navigator.serviceWorker.register('./pages-sw.js'); await navigator.serviceWorker.ready; }")
+                    page.wait_for_function("() => !!navigator.serviceWorker.controller")
+                    page.reload()
+                    assert page.evaluate("() => crossOriginIsolated")
+                    result["filesystem"] = page.evaluate("""async () => {
+                        const manifest = await (await fetch('./api/manifest')).json();
+                        const original = manifest.find(r => r[0] === 'content' && r[2] > 4);
+                        const url = './content/' + original[1].split('/').map(encodeURIComponent).join('/');
+                        const data = await fetch(url, {headers:{Range:'bytes=0-3'}});
+                        const forbidden = await fetch(url, {method:'PUT',body:'bad'});
+                        const write = await fetch('./state/Probe/data.bin', {method:'PUT',body:new Uint8Array([239,187,191,0,128,255])});
+                        const read = await fetch('./state/Probe/data.bin?encoding=base64', {headers:{Range:'bytes=0-5'}});
+                        const move = await fetch('./api/move', {method:'POST',headers:{'Content-Type':'application/json'},
+                            body:JSON.stringify({from:'Probe/data.bin',to:'Probe/saved.bin'})});
+                        return {contentRange:data.headers.get('Content-Range'), contentStatus:data.status,
+                            contentLength:(await data.arrayBuffer()).byteLength, readOnly:forbidden.status,
+                            write:write.status, encoded:await read.text(), move:move.status};
+                    }""")
+                    f = result["filesystem"]
+                    assert f["contentStatus"] == 206 and f["contentLength"] == 4 and f["readOnly"] == 405, f
+                    assert f["write"] == f["move"] == 204 and f["encoded"] == "77u/AID/", f
+                    page.reload()
+                    assert page.evaluate("""async () => {
+                        const r = await fetch('./state/Probe/saved.bin', {headers:{Range:'bytes=0-5'}});
+                        return JSON.stringify([...new Uint8Array(await r.arrayBuffer())]) === '[239,187,191,0,128,255]';
+                    }""")
+                    assert page.evaluate("async () => (await fetch('./state/Probe/saved.bin',{method:'DELETE'})).status") == 204
+                    # Test the normal public entrypoint, not a special engine wrapper.
+                    page.goto(base + "?diagnostics=1")
+                    page.wait_for_url("**/openitg.html?diagnostics=1", timeout=30000)
+                    page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu'", timeout=180000)
+                    assert page.evaluate("() => crossOriginIsolated")
+                    page.locator("#canvas").screenshot(path=str(output / "title.png"))
+                    def key(name):
+                        page.keyboard.press(name, delay=80)
+                        page.wait_for_timeout(500)
+                    key("Enter")
+                    page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenSelectStyle2'", timeout=60000)
+                    key("ArrowRight")
+                    key("Enter")
+                    page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenSelectMusic'", timeout=60000)
+                    assert page.evaluate("() => window.openitgDiagnostics.players") == [True, True]
+                    for _ in range(4):
+                        if page.evaluate("() => window.openitgDiagnostics.screen") != "ScreenSelectMusic":
+                            break
+                        key("Enter")
+                        page.wait_for_timeout(2200)
+                    page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenGameplay' && window.openitgDiagnostics.music > 0.3", timeout=90000)
+                    page.wait_for_timeout(2000)
+                    result["audio"] = page.evaluate("() => ({state:openitgAudio.context.state, nonzero:openitgAudio.nonzeroFrames})")
+                    assert result["audio"]["state"] == "running" and result["audio"]["nonzero"] > 22050
+                    page.locator("#canvas").screenshot(path=str(output / "gameplay.png"))
+                    result["engine"] = page.evaluate("() => window.openitgDiagnostics")
+                    assert not errors, errors
+                    result["passed"] = True
+                    browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+                (output / "result.json").write_text(json.dumps({**result,"errors":errors}, indent=2))
+                (output / "console.json").write_text(json.dumps(records, indent=2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--site", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    run(args.site, args.output)

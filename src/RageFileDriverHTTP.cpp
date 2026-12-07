@@ -24,7 +24,7 @@ const int MAX_STATE_BYTES = 32 * 1024 * 1024;
 EM_JS(int, BrowserManifestSize, (), {
 	try {
 		const xhr = new XMLHttpRequest();
-		xhr.open('GET', '/api/manifest', false);
+		xhr.open('GET', 'api/manifest', false);
 		xhr.send(null);
 		if (xhr.status !== 200) return -1;
 		const rows = JSON.parse(xhr.responseText);
@@ -57,7 +57,7 @@ EM_JS(int, BrowserManifestRead, (char *dest, int length), {
 
 EM_JS(int, BrowserReadRange, (const char *path, int state, int offset, int count, int size, void *dest), {
 	try {
-		const url = (state ? '/state' : '/content') + UTF8ToString(path).split('/').map(encodeURIComponent).join('/');
+		const url = (state ? 'state' : 'content') + UTF8ToString(path).split('/').map(encodeURIComponent).join('/');
 		const xhr = new XMLHttpRequest();
 		xhr.open('GET', url, false);
 		xhr.setRequestHeader('Range', 'bytes=' + offset + '-' + (offset + count - 1));
@@ -102,7 +102,7 @@ EM_JS(int, BrowserReadRange, (const char *path, int state, int offset, int count
 EM_JS(int, BrowserPutState, (const char *path, const void *data, int count), {
 	try {
 		const xhr = new XMLHttpRequest();
-		xhr.open('PUT', '/state' + UTF8ToString(path).split('/').map(encodeURIComponent).join('/'), false);
+		xhr.open('PUT', 'state' + UTF8ToString(path).split('/').map(encodeURIComponent).join('/'), false);
 		xhr.setRequestHeader('Content-Type', 'application/octet-stream');
 		xhr.send(HEAPU8.slice(data, data + count));
 		return xhr.status === 204 ? 1 : 0;
@@ -112,7 +112,7 @@ EM_JS(int, BrowserPutState, (const char *path, const void *data, int count), {
 EM_JS(int, BrowserDeleteState, (const char *path), {
 	try {
 		const xhr = new XMLHttpRequest();
-		xhr.open('DELETE', '/state' + UTF8ToString(path).split('/').map(encodeURIComponent).join('/'), false);
+		xhr.open('DELETE', 'state' + UTF8ToString(path).split('/').map(encodeURIComponent).join('/'), false);
 		xhr.send(null);
 		return xhr.status === 204 ? 1 : 0;
 	} catch (e) { return 0; }
@@ -121,7 +121,7 @@ EM_JS(int, BrowserDeleteState, (const char *path), {
 EM_JS(int, BrowserMoveState, (const char *oldPath, const char *newPath), {
 	try {
 		const xhr = new XMLHttpRequest();
-		xhr.open('POST', '/api/move', false);
+		xhr.open('POST', 'api/move', false);
 		xhr.setRequestHeader('Content-Type', 'application/json');
 		xhr.send(JSON.stringify({from: UTF8ToString(oldPath).slice(1), to: UTF8ToString(newPath).slice(1)}));
 		return xhr.status === 204 ? 1 : 0;
@@ -408,7 +408,7 @@ public:
 	explicit RageFileDriverHTTP(const CString &root): RageFileDriver(new BrowserFilenameDB)
 	{
 		if (!DB()->Reload()) {
-			fprintf(stderr, "OpenITG: cannot load content manifest; launch the loopback server first.\n");
+			fprintf(stderr, "OpenITG: cannot load content manifest; open the game through its launcher.\n");
 			exit(1);
 		}
 	}

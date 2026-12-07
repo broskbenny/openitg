@@ -56,6 +56,21 @@ drivers. It is under active development; a successful startup smoke test does
 not by itself verify complete gameplay or native visual/timing parity. Consult
 the gameplay verification step and artifacts before relying on a given build.
 
+### Public browser demo (GitHub Pages)
+
+The optional Pages deployment runs the same original engine with bundled public
+theme assets and a generated Ogg test song. It uses a scoped service worker for
+threaded WebAssembly isolation, bounded content ranges and browser-local
+IndexedDB state. It does not publish or access your personal song collection.
+Use the local launcher above for your own content.
+
+To publish: in repository Settings → Pages, select GitHub Actions as the source.
+Run the Browser build workflow on master with **publish_pages** checked.
+The Pages job tests the engine on a plain static host under a repository subpath
+before deployment. The expected address is https://broskbenny.github.io/openitg/
+after successful deployment. Open that root address in desktop Chrome, not
+openitg.html directly, so the service worker can initialize.
+
 ### Build and verification
 
 The existing [Browser build workflow](.github/workflows/browser-build.yml)
