@@ -14,23 +14,63 @@
 
 #include <errno.h>
 
+#ifdef __EMSCRIPTEN__
+// The SDK's SDL emulation supports range-based peeking, not SDL 1.2 masks.
+// Retain pending events in FIFO order so filtering cannot reorder key presses
+// and releases or lose window events while the input handler is running.
+static vector<SDL_Event> g_BrowserEvents;
+static bool BrowserEventMatches( const SDL_Event &event, unsigned mask )
+{
+	return unsigned(event.type) < 32 && (mask & (1u << event.type)) != 0;
+}
+static const unsigned g_BrowserHandledEvents =
+	SDL_VIDEORESIZEMASK | SDL_ACTIVEEVENTMASK | SDL_QUITMASK |
+	SDL_EVENTMASK(SDL_KEYDOWN) | SDL_EVENTMASK(SDL_KEYUP) |
+	SDL_EVENTMASK(SDL_JOYBUTTONDOWN) | SDL_EVENTMASK(SDL_JOYBUTTONUP) |
+	SDL_EVENTMASK(SDL_JOYAXISMOTION) | SDL_EVENTMASK(SDL_JOYHATMOTION);
+#endif
+
 bool SDL_GetEvent( SDL_Event &event, int mask )
 {
 	/* SDL_PeepEvents returns error if video isn't initialized. */
 	if(!SDL_WasInit(SDL_INIT_VIDEO))
 		return false;
 
+#ifdef __EMSCRIPTEN__
+	for( vector<SDL_Event>::iterator it = g_BrowserEvents.begin(); it != g_BrowserEvents.end(); ++it )
+	{
+		if( !BrowserEventMatches(*it, mask) )
+			continue;
+		event = *it;
+		g_BrowserEvents.erase(it);
+		return true;
+	}
+	while( SDL_PollEvent(&event) > 0 )
+	{
+		if( BrowserEventMatches(event, mask) )
+			return true;
+		// Ignore events no engine consumer handles, e.g. mouse motion.
+		if( BrowserEventMatches(event, g_BrowserHandledEvents) )
+			g_BrowserEvents.push_back(event);
+	}
+	return false;
+#else
 	switch(SDL_PeepEvents(&event, 1, SDL_GETEVENT, mask))
 	{
 	case 1: return true;
 	case 0: return false;
 	default: RageException::Throw("SDL_PeepEvents returned unexpected error: %s", SDL_GetError());
 	}
+#endif
 }
 
 /* Reads all currently queued SDL events, clearing them from the queue. */
 void mySDL_GetAllEvents( vector<SDL_Event> &events )
 {
+#ifdef __EMSCRIPTEN__
+	events.insert(events.end(), g_BrowserEvents.begin(), g_BrowserEvents.end());
+	g_BrowserEvents.clear();
+#endif
 	while(1)
 	{
 		SDL_Event ev;
@@ -44,8 +84,14 @@ void mySDL_GetAllEvents( vector<SDL_Event> &events )
 /* Pushes the given events onto the SDL event queue. */
 void mySDL_PushEvents( vector<SDL_Event> &events )
 {
+#ifdef __EMSCRIPTEN__
+	for( unsigned i = 0; i < events.size(); ++i )
+		if( BrowserEventMatches(events[i], g_BrowserHandledEvents) )
+			g_BrowserEvents.push_back(events[i]);
+#else
 	for(unsigned i = 0; i < events.size(); ++i)
 		SDL_PushEvent(&events[i]);
+#endif
 }
 
 /* For some bizarre reason, SDL_EventState flushes all events.  This is a pain, so
@@ -193,6 +239,7 @@ RageSurface *RageSurfaceFromSDLSurface( SDL_Surface *surf )
 		for( int index = 0; index < ret->fmt.palette->ncolors; ++index )
 			ret->fmt.palette->colors[index].a = 0xFF;
 
+#ifndef __EMSCRIPTEN__
 		/* If the surface had a color key set, transfer it. */
 		if( surf->flags & SDL_SRCCOLORKEY )
 		{
@@ -200,6 +247,9 @@ RageSurface *RageSurfaceFromSDLSurface( SDL_Surface *surf )
 			int ckey = surf->format->colorkey;
 			ret->fmt.palette->colors[ ckey ].a = 0;
 		}
+#else
+		// SDL_SetColorKey is a no-op in the SDK; no native color-key field.
+#endif
 	}
 
 	return ret;
