@@ -13,7 +13,7 @@ p{line-height:1.55;color:#b9bac6} #status{color:#fff} a{color:#a7d7ff}
 </head>
 <body><main>
 <h1>OpenITG browser demo</h1>
-<p>Original OpenITG engine. Public bundled assets and a generated test chart.
+<p>Original OpenITG engine. Songs are loaded from the repository's Songs folder.
 Scores and settings stay in this browser. No local installation is required.</p>
 <p id="status" role="status">Preparing browser runtime…</p>
 <p>Use desktop Chrome. Player 1 uses arrow keys; player 2 uses numpad 4/2/8/6.
@@ -37,7 +37,7 @@ Connect standard gamepads or map other pads in the game's settings.</p>
         navigator.serviceWorker.addEventListener("controllerchange", done); done();
       });
     }
-    const manifest = await fetch("./api/manifest", {cache:"no-store"});
+    const manifest = await fetch("./api/manifest?refresh=1", {cache:"no-store"});
     if (!manifest.ok) throw Error("Content manifest unavailable (" + manifest.status + ").");
     location.replace("./openitg.html" + location.search);
   } catch (e) { status.textContent = "Cannot launch: " + e.message; console.error(e); }

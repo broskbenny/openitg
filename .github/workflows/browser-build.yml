@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_pages:
-        description: 'Publish the verified public browser demo to GitHub Pages'
+        description: 'Publish the verified public song library to GitHub Pages'
         type: boolean
         default: false
 
@@ -173,13 +173,16 @@ jobs:
 
   pages:
     needs: wasm
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_pages && github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_pages))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       pages: write
       id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -198,10 +201,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg xvfb xauth
           python -m pip install playwright==1.51.0
           python -m playwright install --with-deps chromium
-      - name: Package public demo
-        run: python web/prepare_pages.py --build packaged-build/src --assets assets --output pages-site
-      - name: Verify static-host game under repository subpath
-        run: xvfb-run -a python web/test_pages.py --site pages-site --output pages-evidence
+      - name: Test repository song import and cache invalidation
+        run: cd web && python -m unittest -v test_prepare_pages
+      - name: Package public song library and isolated verification song
+        run: python web/prepare_pages.py --build packaged-build/src --assets assets --songs Songs --output pages-site --verification-output pages-verification
+      - name: Verify imported song in native engine under repository subpath
+        run: xvfb-run -a python web/test_pages.py --site pages-verification --output pages-evidence
       - name: Upload Pages verification evidence
         if: always()
         uses: actions/upload-artifact@v4

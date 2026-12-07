@@ -58,18 +58,46 @@ the gameplay verification step and artifacts before relying on a given build.
 
 ### Public browser demo (GitHub Pages)
 
-The optional Pages deployment runs the same original engine with bundled public
-theme assets and a generated Ogg test song. It uses a scoped service worker for
-threaded WebAssembly isolation, bounded content ranges and browser-local
-IndexedDB state. It does not publish or access your personal song collection.
-Use the local launcher above for your own content.
+Pages runs the same original engine with bundled theme assets, a generated
+test song and songs uploaded to the repository's root **Songs/** directory.
+A scoped service worker provides threaded WebAssembly isolation, bounded content
+reads and browser-local IndexedDB state. The original OpenITG song loader
+discovers uploaded songs without a custom chart parser.
 
-To publish: in repository Settings → Pages, select GitHub Actions as the source.
-Run the Browser build workflow on master with **publish_pages** checked.
-The Pages job tests the engine on a plain static host under a repository subpath
-before deployment. The expected address is https://broskbenny.github.io/openitg/
-after successful deployment. Open that root address in desktop Chrome, not
-openitg.html directly, so the service worker can initialize.
+Upload complete native song folders, for example:
+
+```text
+Songs/
+  My Pack/
+    My Song/
+      My Song.sm
+      music.ogg
+      banner.png
+      background.jpg
+```
+
+Upload using GitHub's Add file → Upload files inside Songs/ (drag in the
+pack folder, retaining the group/song hierarchy) and commit to master.
+Include the chart (.sm or .dwi), matching music file and any referenced
+graphics/video. Preserve filenames and relative paths. Do not upload a ZIP
+or audio alone. The reserved Browser Verification/Clock Test song is generated
+at build time. Other native song groups may be added, changed or removed
+directly in the repository. Only upload content you have permission to publish:
+the repository and Pages files are public.
+
+In repository Settings → Pages, select GitHub Actions as the source once.
+Every master push automatically runs the Browser build and publishes the
+updated library after verification. A manual run with **publish_pages**
+checked also publishes. The Pages job tests an isolated imported song on a
+plain static host before deployment, independent of user song selection.
+
+Open https://broskbenny.github.io/openitg/ in desktop Chrome after the Pages
+deployment succeeds. Reopen that root address after uploading songs; it
+refreshes the deployed manifest and the engine scans its native library.
+An already running game must be restarted to discover changes. Song files
+remain packed on Pages and are fetched in bounded chunks as the engine reads
+them. No Python backend or separate upload service is required. GitHub upload
+and Pages site-size limits still apply.
 
 ### Build and verification
 

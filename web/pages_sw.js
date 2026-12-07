@@ -52,21 +52,23 @@ async function mutate(fn) {
         fn(tx.objectStore("files"), status => { code = status; });
     });
 }
-function manifest() {
+function manifest(refresh = false) {
+    if (refresh) manifestPromise = undefined;
     if (!manifestPromise) manifestPromise = fetch(new URL("demo-manifest.json", base), {cache:"no-cache"})
         .then(r => { if (!r.ok) throw Error("Demo manifest unavailable"); return r.json(); })
         .catch(e => { manifestPromise = undefined; throw e; });
     return manifestPromise;
 }
 function chunk(m, i) {
-    if (chunks.has(i)) {
-        const existing = chunks.get(i); chunks.delete(i); chunks.set(i, existing); return existing;
+    const key = m.version + "/" + i;
+    if (chunks.has(key)) {
+        const existing = chunks.get(key); chunks.delete(key); chunks.set(key, existing); return existing;
     }
     const pending = fetch(new URL("packs/" + m.version + "/" + i + ".bin", base))
         .then(r => { if (!r.ok) throw Error("Content chunk unavailable: " + i); return r.arrayBuffer(); })
         .then(b => new Uint8Array(b))
-        .catch(e => { chunks.delete(i); throw e; });
-    chunks.set(i, pending);
+        .catch(e => { chunks.delete(key); throw e; });
+    chunks.set(key, pending);
     while (chunks.size > MAX_CHUNKS) chunks.delete(chunks.keys().next().value);
     return pending;
 }
@@ -91,8 +93,8 @@ function range(header, size) {
     return Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
         start >= 0 && start <= end && end < size ? [start, end, true] : null;
 }
-async function listFiles() {
-    const m = await manifest(), state = await requestDB("getAll");
+async function listFiles(refresh = false) {
+    const m = await manifest(refresh), state = await requestDB("getAll");
     return m.rows.concat(state.map(f => ["state", f.path, f.data.size, f.modified]));
 }
 async function readFile(req, url, path, state) {
@@ -156,7 +158,9 @@ async function move(req) {
 async function handle(req, url) {
     const path = decodeURIComponent(url.pathname.slice(base.pathname.length));
     if (path === "api/manifest" && (req.method === "GET" || req.method === "HEAD")) {
-        const rows = await listFiles();
+        // A fresh launch checks the currently deployed library. During
+        // engine state moves, retain the mounted manifest snapshot.
+        const rows = await listFiles(url.searchParams.get("refresh") === "1");
         return response(req.method === "HEAD" ? null : JSON.stringify(rows), 200,
                         {"Content-Type":"application/json; charset=utf-8"});
     }

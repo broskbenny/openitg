@@ -39,7 +39,17 @@ def run(site, output):
                     assert page.evaluate("() => crossOriginIsolated")
                     result["filesystem"] = page.evaluate("""async () => {
                         const manifest = await (await fetch('./api/manifest')).json();
-                        const original = manifest.find(r => r[0] === 'content' && r[2] > 4);
+                        const original = manifest.find(r => r[0] === 'content' &&
+                            r[1] === 'Songs/Browser Verification/Clock Test/clock.ogg');
+                        if (!original) throw Error("Imported song missing from native manifest");
+                        const chart = manifest.find(r => r[0] === 'content' &&
+                            r[1] === 'Songs/Browser Verification/Clock Test/clock.sm');
+                        if (!chart || !chart[3] || !original[3]) throw Error("Missing song cache hash");
+                        const chartResponse = await fetch('./content/' + chart[1].split('/').map(encodeURIComponent).join('/'),
+                            {headers:{Range:'bytes=0-' + (chart[2]-1)}});
+                        const chartText = await chartResponse.text();
+                        if (!chartText.includes('#TITLE:Browser Clock Test;') || !chartText.includes('#MUSIC:clock.ogg;'))
+                            throw Error("Imported native chart was altered");
                         const url = './content/' + original[1].split('/').map(encodeURIComponent).join('/');
                         const data = await fetch(url, {headers:{Range:'bytes=0-3'}});
                         const forbidden = await fetch(url, {method:'PUT',body:'bad'});
@@ -48,11 +58,12 @@ def run(site, output):
                         const move = await fetch('./api/move', {method:'POST',headers:{'Content-Type':'application/json'},
                             body:JSON.stringify({from:'Probe/data.bin',to:'Probe/saved.bin'})});
                         return {contentRange:data.headers.get('Content-Range'), contentStatus:data.status,
-                            contentLength:(await data.arrayBuffer()).byteLength, readOnly:forbidden.status,
+                            contentLength:(await data.clone().arrayBuffer()).byteLength,
+                            audioHeader:await data.text(), readOnly:forbidden.status,
                             write:write.status, encoded:await read.text(), move:move.status};
                     }""")
                     f = result["filesystem"]
-                    assert f["contentStatus"] == 206 and f["contentLength"] == 4 and f["readOnly"] == 405, f
+                    assert f["contentStatus"] == 206 and f["contentLength"] == 4 and f["audioHeader"] == "OggS" and f["readOnly"] == 405, f
                     assert f["write"] == f["move"] == 204 and f["encoded"] == "77u/AID/", f
                     page.reload()
                     assert page.evaluate("""async () => {
