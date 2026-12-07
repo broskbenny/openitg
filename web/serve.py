@@ -62,6 +62,9 @@ class Server(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Range headers and small payloads are written separately. Nagle plus
+    # delayed ACKs otherwise adds about 40 ms per keep-alive read on loopback.
+    disable_nagle_algorithm = True
 
     def end_headers(self):
         # SharedArrayBuffer/pthreads require cross-origin isolation.

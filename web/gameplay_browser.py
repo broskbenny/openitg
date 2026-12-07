@@ -140,30 +140,50 @@ def run(build, content, output):
                         assert any("clock.avi" in r["url"] for r in ranges), "Missing streamed AVI"
                         assert any("Browser video decoder: mpeg4" in m["text"] for m in records), "AVI decoder was not selected"
                         picture("active-gameplay")
-                        # Play real chart notes on both keyboards using the game's
-                        # published beat. Do not inject judgments or alter scoring.
+                        # Play both identical charts through two independent mapped
+                        # Gamepad API devices. Set both devices in one browser task,
+                        # avoiding the frame-sized skew of serial Playwright keys.
+                        # The native engine still handles every input and judgment.
                         import xml.etree.ElementTree as ET
-                        keys1 = ("ArrowLeft", "ArrowDown", "ArrowUp", "ArrowRight")
-                        keys2 = ("Numpad4", "Numpad2", "Numpad8", "Numpad6")
                         first = max(0, math.ceil(diagnostic()["beat"] + 0.1))
+                        page.evaluate("() => { window.fixturePadPresses = []; }")
                         for beat in range(first, 48):
                             page.wait_for_function(
-                                "(b) => window.openitgDiagnostics.screen !== 'ScreenGameplay' || window.openitgDiagnostics.beat >= b",
-                                arg=beat - 0.04, timeout=10000)
+                                """beat => {
+                                    const d = window.openitgDiagnostics;
+                                    if (d.screen !== 'ScreenGameplay') return true;
+                                    if (d.beat < beat - 0.04) return false;
+                                    const stamp = performance.now();
+                                    const direction = [14, 13, 12, 15][beat % 4];
+                                    for (const pad of window.testPads) {
+                                        pad.timestamp = stamp;
+                                        for (let i = 0; i < pad.buttons.length; i++) {
+                                            const down = i === direction;
+                                            pad.buttons[i] = {pressed:down, value:down?1:0, touched:down};
+                                        }
+                                    }
+                                    window.fixturePadPresses.push({beat, stamp, observedBeat:d.beat});
+                                    return true;
+                                }""", arg=beat, timeout=10000)
                             if diagnostic()["screen"] != "ScreenGameplay":
                                 break
-                            a, b = keys1[beat % 4], keys2[beat % 4]
-                            page.keyboard.down(a)
-                            page.keyboard.down(b)
-                            page.wait_for_timeout(40)
-                            page.keyboard.up(a)
-                            page.keyboard.up(b)
+                        result["chart_pad_presses"] = page.evaluate("() => window.fixturePadPresses")
+                        page.evaluate("""() => {
+                            const stamp = performance.now();
+                            for (const pad of window.testPads) {
+                                pad.timestamp = stamp;
+                                pad.buttons = pad.buttons.map(() => ({pressed:false,value:0,touched:false}));
+                            }
+                        }""")
                         page.wait_for_function(
                             "() => window.openitgDiagnostics?.screen.startsWith('ScreenEvaluation')", timeout=45000)
                         picture("evaluation")
                         result["judged_hits"] = diagnostic()["hits"]
                         result["scores"] = diagnostic()["scores"]
-                        assert min(result["judged_hits"]) > 0, "Both players must score actual chart judgments"
+                        attempted = len(result["chart_pad_presses"])
+                        assert attempted >= 20, "Not enough chart inputs were attempted"
+                        assert min(result["judged_hits"]) >= attempted // 2, "Both players must judge at least half the attempted chart taps"
+                        assert abs(result["judged_hits"][0] - result["judged_hits"][1]) <= 3, "Simultaneous identical gamepad inputs produced unequal judgments"
                         stats = state / "Data" / "MachineProfile" / "Stats.xml"
                         assert stats.is_file(), "No persisted machine profile"
                         root = ET.parse(stats).getroot()

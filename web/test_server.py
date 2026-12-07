@@ -56,6 +56,20 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/content/empty")[2], b"")
         self.assertEqual(self.request("GET", "/content/empty", headers={"Range": "bytes=0-"})[0], 416)
 
+    def test_keepalive_ranges(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            for start in range(0, 256, 8):
+                conn.request("GET", "/content/Songs/Test/track.ogg",
+                             headers={"Range": f"bytes={start}-{start+7}"})
+                response = conn.getresponse()
+                self.assertEqual((response.status, response.read()), (206, self.media[start:start+8]))
+                if start == 0:
+                    sock = conn.sock
+                self.assertIs(conn.sock, sock)
+        finally:
+            conn.close()
+
     def test_encoded_binary_ranges(self):
         # BOMs and arbitrary binary bytes must survive synchronous text XHR.
         payload = b"\xef\xbb\xbf" + bytes(range(256)) * 1025
