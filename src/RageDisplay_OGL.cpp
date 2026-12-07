@@ -1,7 +1,9 @@
 #include "global.h"
 
 /* ours may be more up-to-date */
+#ifndef __EMSCRIPTEN__
 #define __glext_h_
+#endif
 
 #if defined(WIN32)
 #include <windows.h>
@@ -19,8 +21,13 @@
 # include <OpenGL/glu.h>
 #endif
 
+#ifdef __EMSCRIPTEN__
+// Use the SDK declarations, which match its GL implementation.
+#include <GL/glext.h>
+#else
 #undef __glext_h_
 #include "glext.h"
+#endif
 
 #include "RageSurface.h"
 #include "RageSurfaceUtils.h"

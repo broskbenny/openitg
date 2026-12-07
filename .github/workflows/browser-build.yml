@@ -33,7 +33,12 @@ jobs:
           emcc --version
           emconfigure ./configure --build="$(sh autoconf/config.guess)" --host=wasm32-unknown-emscripten --without-network --without-ffmpeg CC=emcc CXX=em++ AR=emar RANLIB=emranlib
       - name: Compile engine
-        run: emmake make -j2
+        shell: bash
+        run: |
+          set -o pipefail
+          # Keep compiling independent translation units to expose all current
+          # blockers in one run. Preserve the full build log for diagnosis.
+          emmake make -k -j2 2>&1 | tee browser-build.log | awk '/error:|Error [0-9]|undefined reference|No rule to make|^make\[|^emmake:|^em\+\+ |^emcc / {print; fflush()}'
       - name: Verify executable output
         run: |
           test -s src/openitg.html
@@ -54,5 +59,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: browser-configure-diagnostics
-          path: config.log
+          path: |
+            config.log
+            browser-build.log
           if-no-files-found: ignore
