@@ -1,6 +1,8 @@
 /* Basic screen functions */
 #include "global.h"
 #include "ScreenArcadeStart.h"
+#include "RageLog.h"
+#include "LightsManager.h"
 
 /* diagnostics functions */
 #include "DiagnosticsUtil.h"
