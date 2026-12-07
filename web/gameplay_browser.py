@@ -13,6 +13,12 @@ import wave
 from playwright.sync_api import sync_playwright
 from serve import Server
 
+# Allow menu-transition, audio and input diagnostics before the first note.
+# The chart itself has 48 taps and must be completed from start to finish.
+FIRST_BEAT = 24
+TAP_COUNT = 48
+SONG_SECONDS = (FIRST_BEAT + TAP_COUNT) // 2 + 3
+
 def fixture(source, target):
     shutil.copytree(source, target)
     for name in ("Songs", "Cache"):
@@ -22,11 +28,12 @@ def fixture(source, target):
     with wave.open(str(song / "clock.wav"), "wb") as w:
         w.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
         w.writeframes(array.array("h", (int(7000 * math.sin(2 * math.pi * 440 * i / 44100))
-                                      for i in range(44100 * 26))).tobytes())
+                                      for i in range(44100 * SONG_SECONDS))).tobytes())
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-                    "testsrc=size=320x240:rate=15", "-t", "26", "-c:v", "mpeg4",
+                    "testsrc=size=320x240:rate=15", "-t", str(SONG_SECONDS), "-c:v", "mpeg4",
                     "-pix_fmt", "yuv420p", "-an", str(song / "clock.avi")], check=True)
-    notes = ",\n".join(["1000\n0100\n0010\n0001"] * 12)
+    notes = ",\n".join(["0000\n0000\n0000\n0000"] * (FIRST_BEAT // 4) +
+                       ["1000\n0100\n0010\n0001"] * (TAP_COUNT // 4))
     header = "#TITLE:Browser Clock Test;\n#ARTIST:Generated fixture;\n#MUSIC:clock.wav;\n#OFFSET:0;\n#BPMS:0=120;\n#SAMPLESTART:0;\n#SAMPLELENGTH:10;\n#BGCHANGES:0.000=clock.avi=1.000=0=0=1;\n"
     chart = "".join(f"#NOTES:dance-single::{difficulty}:3:0,0,0,0,0:\n{notes}\n;\n"
                     for difficulty in ("Beginner", "Easy", "Medium", "Hard"))
@@ -35,7 +42,7 @@ def fixture(source, target):
         "[Options]\nShowLogOutput=1\nWindowed=1\nCoinMode=0\nSignProfileData=0\n"
         "FastLoad=0\nShowCaution=0\nShowInstructions=0\nMenuTimer=0\nEventMode=1\n"
         "VideoRenderers=opengl\nMovieDrivers=FFMpeg\n")
-    (target / "Data" / "GamePrefs.ini").write_text("[Options]\nGame=dance\n\n[dance]\nTheme=home\nDefaultModifiers=1.5x, metal, FailOff\n")
+    (target / "Data" / "GamePrefs.ini").write_text("[Options]\nGame=dance\n\n[dance]\nTheme=home\nDefaultModifiers=1.5x, metal\n")
     metrics = target / "Themes" / "home" / "metrics.ini"
     with metrics.open("a") as out:
         out.write("\n[Common]\nInitialScreen=ScreenTitleMenu\n\n[ScreenGameplay]\nFailAfter30Misses=0\n")
@@ -140,36 +147,53 @@ def run(build, content, output):
                         assert any("clock.avi" in r["url"] for r in ranges), "Missing streamed AVI"
                         assert any("Browser video decoder: mpeg4" in m["text"] for m in records), "AVI decoder was not selected"
                         picture("active-gameplay")
-                        # Play both identical charts through two independent mapped
-                        # Gamepad API devices. Set both devices in one browser task,
-                        # avoiding the frame-sized skew of serial Playwright keys.
-                        # The native engine still handles every input and judgment.
+                        # Play identical charts with synchronized input pairs:
+                        # first half via the real DOM keyboard handler, second
+                        # half via independently mapped Gamepad API devices.
+                        # Neither path alters timing data, judgments or scores.
                         import xml.etree.ElementTree as ET
-                        first = max(0, math.ceil(diagnostic()["beat"] + 0.1))
-                        page.evaluate("() => { window.fixturePadPresses = []; }")
-                        for beat in range(first, 48):
+                        assert diagnostic()["beat"] < FIRST_BEAT - 0.1, "Diagnostics overran the chart lead-in"
+                        page.evaluate("() => { window.fixturePresses = []; window.fixtureKeys = []; }")
+                        for beat in range(FIRST_BEAT, FIRST_BEAT + TAP_COUNT):
                             page.wait_for_function(
-                                """beat => {
+                                """args => {
+                                    const [beat, first, count] = args;
                                     const d = window.openitgDiagnostics;
                                     if (d.screen !== 'ScreenGameplay') return true;
                                     if (d.beat < beat - 0.04) return false;
                                     const stamp = performance.now();
-                                    const direction = [14, 13, 12, 15][beat % 4];
+                                    const direction = beat % 4;
+                                    const keyboard = beat < first + count / 2;
+                                    const emit = (type, code) => document.dispatchEvent(
+                                        new KeyboardEvent(type, {code, bubbles:true, cancelable:true}));
+                                    for (const code of window.fixtureKeys) emit("keyup", code);
+                                    window.fixtureKeys = keyboard ? [
+                                        ["ArrowLeft","ArrowDown","ArrowUp","ArrowRight"][direction],
+                                        ["Numpad4","Numpad2","Numpad8","Numpad6"][direction]
+                                    ] : [];
+                                    for (const code of window.fixtureKeys) emit("keydown", code);
                                     for (const pad of window.testPads) {
                                         pad.timestamp = stamp;
                                         for (let i = 0; i < pad.buttons.length; i++) {
-                                            const down = i === direction;
+                                            const down = !keyboard && i === [14, 13, 12, 15][direction];
                                             pad.buttons[i] = {pressed:down, value:down?1:0, touched:down};
                                         }
                                     }
-                                    window.fixturePadPresses.push({beat, stamp, observedBeat:d.beat});
+                                    window.fixturePresses.push({beat, stamp, observedBeat:d.beat, device:keyboard?"keyboard":"gamepad"});
                                     return true;
-                                }""", arg=beat, timeout=10000)
+                                }""", arg=[beat, FIRST_BEAT, TAP_COUNT], timeout=20000)
                             if diagnostic()["screen"] != "ScreenGameplay":
                                 break
-                        result["chart_pad_presses"] = page.evaluate("() => window.fixturePadPresses")
+                            if beat == FIRST_BEAT + TAP_COUNT // 2:
+                                picture("scoring-gameplay")
+                        result["chart_presses"] = page.evaluate("() => window.fixturePresses")
+                        # Allow the native input loop to consume the final note
+                        # before releasing it (the next beat is an empty tail).
+                        page.wait_for_timeout(150)
                         page.evaluate("""() => {
                             const stamp = performance.now();
+                            for (const code of window.fixtureKeys)
+                                document.dispatchEvent(new KeyboardEvent("keyup", {code, bubbles:true}));
                             for (const pad of window.testPads) {
                                 pad.timestamp = stamp;
                                 pad.buttons = pad.buttons.map(() => ({pressed:false,value:0,touched:false}));
@@ -177,17 +201,22 @@ def run(build, content, output):
                         }""")
                         page.wait_for_function(
                             "() => window.openitgDiagnostics?.screen.startsWith('ScreenEvaluation')", timeout=45000)
+                        page.wait_for_timeout(3500)
                         picture("evaluation")
                         result["judged_hits"] = diagnostic()["hits"]
                         result["scores"] = diagnostic()["scores"]
-                        attempted = len(result["chart_pad_presses"])
-                        assert attempted >= 20, "Not enough chart inputs were attempted"
-                        assert min(result["judged_hits"]) >= attempted // 2, "Both players must judge at least half the attempted chart taps"
-                        assert abs(result["judged_hits"][0] - result["judged_hits"][1]) <= 3, "Simultaneous identical gamepad inputs produced unequal judgments"
+                        attempts = result["chart_presses"]
+                        assert len(attempts) == TAP_COUNT, "Chart ended before all taps were attempted"
+                        assert sum(a["device"] == "keyboard" for a in attempts) == TAP_COUNT // 2
+                        assert min(result["judged_hits"]) >= TAP_COUNT - 3, "Too many missed chart taps"
+                        assert abs(result["judged_hits"][0] - result["judged_hits"][1]) <= 2, "Simultaneous identical inputs produced unequal judgments"
+                        assert min(result["scores"]) > 0, "No actual score"
                         stats = state / "Data" / "MachineProfile" / "Stats.xml"
                         assert stats.is_file(), "No persisted machine profile"
                         root = ET.parse(stats).getroot()
                         assert any(node.tag == "HighScore" for node in root.iter()), "No saved high score"
+                        result["grades"] = [node.text for node in root.findall("RecentSongScores/HighScoreForASongAndSteps/HighScore/Grade")]
+                        assert len(result["grades"]) >= 2 and all(grade.startswith("Tier") for grade in result["grades"]), "Both players must pass the complete chart"
                         result["machine_profile_bytes"] = stats.stat().st_size
                         # The original XSL files include UTF-8 BOMs. Verify the
                         # engine copied their exact bytes through the HTTP VFS.
