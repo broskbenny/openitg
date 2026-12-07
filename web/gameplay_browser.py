@@ -169,6 +169,14 @@ def run(build, content, output):
                         root = ET.parse(stats).getroot()
                         assert any(node.tag == "HighScore" for node in root.iter()), "No saved high score"
                         result["machine_profile_bytes"] = stats.stat().st_size
+                        # The original XSL files include UTF-8 BOMs. Verify the
+                        # engine copied their exact bytes through the HTTP VFS.
+                        for name in ("Common", "Catalog"):
+                            source = tmp / "content" / "Themes" / "default" / "Other" / ("Profile " + name + ".xsl")
+                            saved = state / "Data" / "MachineProfile" / (name + ".xsl")
+                            assert saved.read_bytes() == source.read_bytes(), "Corrupted profile stylesheet: " + name
+                        assert not any("HTTP range read failed or file changed" in m["text"] for m in records), "Engine reported a failed range read"
+                        result["profile_stylesheets_exact"] = True
                         result["state_files"] = [str(p.relative_to(state)) for p in state.rglob("*") if p.is_file()]
                         assert any(p.lower().endswith(".ini") for p in result["state_files"]), "No persistent settings written"
                         assert not errors, errors

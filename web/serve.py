@@ -1,5 +1,6 @@
 """Loopback-only HTTP service for OpenITG browser builds (Python 3.9+)."""
 import argparse
+import base64
 import json
 import mimetypes
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 CHUNK = 64 * 1024
+MAX_ENCODED_RANGE = 256 * 1024
 MAX_STATE = 32 * 1024 * 1024
 RANGE = re.compile(r"bytes=(\d*)-(\d*)\Z")
 mimetypes.add_type("application/wasm", ".wasm")
@@ -142,6 +144,27 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     return
                 remaining = end - start + 1
+                # Synchronous main-thread XHR cannot request an arraybuffer.
+                # An ASCII representation is needed when a raw range starts
+                # with a BOM. Keep standard binary HTTP ranges unchanged.
+                if urlsplit(self.path).query == "encoding=base64":
+                    if root not in (self.server.content, self.server.state) or not partial:
+                        return self.error(400, "Encoded reads require a content or state range")
+                    if remaining > MAX_ENCODED_RANGE:
+                        return self.error(413, "Encoded range too large")
+                    file.seek(start)
+                    raw = file.read(remaining)
+                    if len(raw) != remaining:
+                        return self.error(409, "File changed during encoded read")
+                    encoded = base64.b64encode(raw)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain; charset=US-ASCII")
+                    self.send_header("Content-Length", str(len(encoded)))
+                    self.send_header("X-OpenITG-Content-Range", f"bytes {start}-{end}/{size}")
+                    self.end_headers()
+                    if body:
+                        self.wfile.write(encoded)
+                    return
                 self.send_response(206 if partial else 200)
                 self.send_header("Content-Type", mimetypes.guess_type(path.name)[0] or "application/octet-stream")
                 self.send_header("Accept-Ranges", "bytes")

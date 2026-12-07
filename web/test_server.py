@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 from pathlib import Path
@@ -54,6 +55,24 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(self.request("GET", path, headers={"Range": header})[0], 416)
         self.assertEqual(self.request("GET", "/content/empty")[2], b"")
         self.assertEqual(self.request("GET", "/content/empty", headers={"Range": "bytes=0-"})[0], 416)
+
+    def test_encoded_binary_ranges(self):
+        # BOMs and arbitrary binary bytes must survive synchronous text XHR.
+        payload = b"\xef\xbb\xbf" + bytes(range(256)) * 1025
+        (self.content / "binary").write_bytes(payload)
+        path = "/content/binary?encoding=base64"
+        for start, end in ((0, 262143), (262144, len(payload) - 1)):
+            status, headers, body = self.request("GET", path, headers={"Range": f"bytes={start}-{end}"})
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["X-OpenITG-Content-Range"], f"bytes {start}-{end}/{len(payload)}")
+            self.assertEqual(base64.b64decode(body, validate=True), payload[start:end+1])
+        self.assertEqual(self.request("GET", path)[0], 400)
+        self.assertEqual(self.request("GET", path, headers={"Range": "bytes=0-262144"})[0], 413)
+        self.assertEqual(self.request("GET", path, headers={"Range": "bytes=999999-"})[0], 416)
+        self.assertEqual(self.request("GET", "/openitg.html?encoding=base64", headers={"Range": "bytes=0-1"})[0], 400)
+        self.assertEqual(self.request("PUT", "/state/binary", payload)[0], 204)
+        status, headers, body = self.request("GET", "/state/binary?encoding=base64", headers={"Range": "bytes=0-10"})
+        self.assertEqual((status, base64.b64decode(body, validate=True)), (200, payload[:11]))
 
     def test_manifest_and_persistence(self):
         path = "/state/Save/Profiles/P1/Stats.xml"

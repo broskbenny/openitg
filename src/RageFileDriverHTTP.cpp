@@ -75,8 +75,21 @@ EM_JS(int, BrowserReadRange, (const char *path, int state, int offset, int count
 			if (bytes.length !== count) return -1;
 			HEAPU8.set(bytes, dest);
 		} else {
-			const data = xhr.responseText;
-			if (data.length !== count) return -1;
+			let data = xhr.responseText;
+			// XHR's text decoder can override x-user-defined when the
+			// bytes begin with a Unicode BOM, stripping or corrupting
+			// binary data. Retry as ASCII base64 in that case.
+			if (data.length !== count) {
+				const retry = new XMLHttpRequest();
+				retry.open('GET', url + '?encoding=base64', false);
+				retry.setRequestHeader('Range', 'bytes=' + offset + '-' + (offset + count - 1));
+				retry.send(null);
+				if (retry.status !== 200 ||
+				    retry.getResponseHeader('X-OpenITG-Content-Range') !== 'bytes ' + offset + '-' + (offset + count - 1) + '/' + size)
+					return -1;
+				data = atob(retry.responseText);
+				if (data.length !== count) return -1;
+			}
 			for (let i = 0; i < count; ++i) HEAPU8[dest + i] = data.charCodeAt(i) & 255;
 		}
 		return count;
