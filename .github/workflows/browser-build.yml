@@ -85,6 +85,16 @@ jobs:
       - name: Exercise MP3 song decoding and gameplay
         shell: bash
         run: xvfb-run -a /tmp/openitg-smoke-env/bin/python web/gameplay_browser.py --build src --content /tmp/openitg-smoke-content --output browser-gameplay-mp3 --audio-format mp3 --skip-restart
+      - name: Exercise Ogg Vorbis song decoding and gameplay
+        shell: bash
+        run: xvfb-run -a /tmp/openitg-smoke-env/bin/python web/gameplay_browser.py --build src --content /tmp/openitg-smoke-content --output browser-gameplay-ogg --audio-format ogg --skip-restart
+      - name: Upload Ogg Vorbis gameplay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-gameplay-ogg
+          path: browser-gameplay-ogg/
+          if-no-files-found: ignore
       - name: Upload MP3 gameplay evidence
         if: always()
         uses: actions/upload-artifact@v4
