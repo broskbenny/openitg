@@ -64,6 +64,16 @@ def run(build, content, output):
                         else:
                             raise AssertionError("Original engine did not render a nonblank canvas after content range reads")
                         page.screenshot(path=str(output / "browser.png"))
+                        # Fullscreen is a presentation change, not a reset of
+                        # the original engine's rendering resolution.
+                        backing = canvas.evaluate("(c) => [c.width, c.height]")
+                        page.locator("#fullscreen").click()
+                        page.wait_for_function("() => document.fullscreenElement?.id === 'stage'", timeout=10000)
+                        page.screenshot(path=str(output / "fullscreen.png"))
+                        assert canvas.evaluate("(c) => [c.width, c.height]") == backing, "Fullscreen changed native render dimensions"
+                        page.evaluate("() => document.exitFullscreen()")
+                        page.wait_for_function("() => !document.fullscreenElement", timeout=10000)
+                        result["fullscreen"] = True
                         if errors:
                             raise AssertionError("Browser exception: " + errors[-1])
                         result["passed"] = True

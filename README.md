@@ -35,6 +35,9 @@ It uses the original game data and does not upload content to a remote server.
 
 5. Open **http://127.0.0.1:8000/** in Chrome. Press a key or click the
    page to allow audio output. Keep the PowerShell window open during play.
+   Use **Fullscreen** to fit the original game to the display without changing
+   its render resolution; press Escape to return. **Diagnostics** shows the
+   latest engine log messages without cluttering the play area.
 
 The server binds only to loopback. Content is served read-only in byte ranges;
 writes are stored separately under `%LOCALAPPDATA%\OpenITG-Browser`.

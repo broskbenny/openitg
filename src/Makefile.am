@@ -513,6 +513,8 @@ endif
 
 openitg_LDADD = $(main_LDADD)
 if WEB_BUILD
+openitg_LDFLAGS = $(AM_LDFLAGS) --shell-file "$(top_srcdir)/web/shell.html"
+EXTRA_openitg_DEPENDENCIES = $(top_srcdir)/web/shell.html
 openitg_LDADD += libopenitg_lua.a
 if HAVE_MP3
 openitg_LDADD += libopenitg_mad.a
@@ -638,3 +640,5 @@ libopenitg_mad_a_SOURCES = \
 endif
 endif
 
+
+EXTRA_DIST = ../web/shell.html

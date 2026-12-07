@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenITG</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: #e7e7e7; font: 14px system-ui, sans-serif; }
+    body { display: flex; flex-direction: column; }
+    header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 8px 14px; background: #151515; border-bottom: 1px solid #353535; }
+    header strong { font-size: 15px; letter-spacing: .04em; }
+    #status { flex: 1; min-width: 180px; color: #bfbfbf; }
+    button { padding: 7px 12px; border: 1px solid #626262; border-radius: 4px; background: #262626; color: inherit; font: inherit; cursor: pointer; }
+    button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    #stage { flex: 1; min-height: 0; min-width: 0; display: grid; place-items: center; background: #000; overflow: hidden; }
+    #canvas { display: block; width: 100% !important; height: 100% !important; min-width: 0; min-height: 0; object-fit: contain; outline: none; background: #000; }
+    #stage:fullscreen { width: 100%; height: 100%; }
+    #diagnostics { position: absolute; z-index: 2; top: 54px; right: 12px; left: 12px; max-height: 40vh; margin: 0; padding: 12px; background: #111; color: #ddd; border: 1px solid #555; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>OpenITG</strong>
+    <span id="status" role="status">Loading game…</span>
+    <button id="fullscreen" type="button" title="Press Escape to exit fullscreen">Fullscreen</button>
+    <button id="show-diagnostics" type="button" aria-controls="diagnostics" aria-expanded="false">Diagnostics</button>
+  </header>
+  <main id="stage">
+    <canvas id="canvas" tabindex="0" aria-label="OpenITG game"></canvas>
+  </main>
+  <pre id="diagnostics" hidden></pre>
+  <script>
+    const canvas = document.getElementById("canvas");
+    const stage = document.getElementById("stage");
+    const status = document.getElementById("status");
+    const logPanel = document.getElementById("diagnostics");
+    const logButton = document.getElementById("show-diagnostics");
+    const logs = [];
+    let stopped = false;
+    function writeLog(error, args) {
+      const line = args.join(" ");
+      (error ? console.error : console.log)(line);
+      logs.push(line.slice(0, 2048));
+      if (logs.length > 200) logs.shift();
+      if (!logPanel.hidden) {
+        logPanel.textContent = logs.join("\n");
+        logPanel.scrollTop = logPanel.scrollHeight;
+      }
+    }
+    function stop(message) {
+      stopped = true;
+      status.textContent = message;
+    }
+    const focusGame = () => canvas.focus({preventScroll: true});
+    canvas.addEventListener("pointerdown", focusGame);
+    canvas.addEventListener("contextmenu", e => e.preventDefault());
+    canvas.addEventListener("webglcontextlost", e => {
+      e.preventDefault();
+      stop("Graphics context lost. Reload the page to restart.");
+    });
+    document.getElementById("fullscreen").addEventListener("click", async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await stage.requestFullscreen();
+        focusGame();
+      } catch (e) { writeLog(true, ["Fullscreen failed:", e.message]); }
+    });
+    document.addEventListener("fullscreenchange", focusGame);
+    logButton.addEventListener("click", () => {
+      logPanel.hidden = !logPanel.hidden;
+      logButton.setAttribute("aria-expanded", String(!logPanel.hidden));
+      if (!logPanel.hidden) logPanel.textContent = logs.join("\n");
+      else focusGame();
+    });
+    var Module = {
+      canvas,
+      print: (...args) => writeLog(false, args),
+      printErr: (...args) => writeLog(true, args),
+      setStatus: text => {
+        if (!stopped) status.textContent = text || "Press a key or click the game to enable sound.";
+      },
+      monitorRunDependencies: left => {
+        if (left) Module.setStatus("Preparing game (" + left + " remaining)");
+      },
+      onRuntimeInitialized: () => { Module.setStatus(""); focusGame(); },
+      onAbort: reason => {
+        writeLog(true, ["Engine aborted:", reason]);
+        stop("Game stopped. Open Diagnostics for details, then reload.");
+      }
+    };
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>
