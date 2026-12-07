@@ -19,7 +19,7 @@ FIRST_BEAT = 24
 TAP_COUNT = 48
 SONG_SECONDS = (FIRST_BEAT + TAP_COUNT) // 2 + 3
 
-def fixture(source, target):
+def fixture(source, target, audio_format):
     shutil.copytree(source, target)
     for name in ("Songs", "Cache"):
         shutil.rmtree(target / name, ignore_errors=True)
@@ -29,12 +29,18 @@ def fixture(source, target):
         w.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
         w.writeframes(array.array("h", (int(7000 * math.sin(2 * math.pi * 440 * i / 44100))
                                       for i in range(44100 * SONG_SECONDS))).tobytes())
+    if audio_format != "wav":
+        encoder = {"mp3": "libmp3lame", "ogg": "libvorbis"}[audio_format]
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(song / "clock.wav"),
+                        "-c:a", encoder, str(song / ("clock." + audio_format))], check=True)
+        (song / "clock.wav").unlink()
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
                     "testsrc=size=320x240:rate=15", "-t", str(SONG_SECONDS), "-c:v", "mpeg4",
                     "-pix_fmt", "yuv420p", "-an", str(song / "clock.avi")], check=True)
     notes = ",\n".join(["0000\n0000\n0000\n0000"] * (FIRST_BEAT // 4) +
                        ["1000\n0100\n0010\n0001"] * (TAP_COUNT // 4))
     header = "#TITLE:Browser Clock Test;\n#ARTIST:Generated fixture;\n#MUSIC:clock.wav;\n#OFFSET:0;\n#BPMS:0=120;\n#SAMPLESTART:0;\n#SAMPLELENGTH:10;\n#BGCHANGES:0.000=clock.avi=1.000=0=0=1;\n"
+    header = header.replace("clock.wav", "clock." + audio_format)
     chart = "".join(f"#NOTES:dance-single::{difficulty}:3:0,0,0,0,0:\n{notes}\n;\n"
                     for difficulty in ("Beginner", "Easy", "Medium", "Hard"))
     (song / "clock.sm").write_text(header + chart)
@@ -47,12 +53,13 @@ def fixture(source, target):
     with metrics.open("a") as out:
         out.write("\n[Common]\nInitialScreen=ScreenTitleMenu\n\n[ScreenGameplay]\nFailAfter30Misses=0\n")
 
-def run(build, content, output):
+def run(build, content, output, audio_format, restart):
     output.mkdir(parents=True, exist_ok=True)
     result, records, ranges, errors = {}, [], [], []
     with tempfile.TemporaryDirectory(prefix="openitg-play-") as tmp:
         tmp = Path(tmp)
-        fixture(content, tmp / "content")
+        fixture(content, tmp / "content", audio_format)
+        result["audio_format"] = audio_format
         state = tmp / "state"
         with Server(build, tmp / "content", state, port=0) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -110,6 +117,7 @@ def run(build, content, output):
                         picture("gameplay")
                         page.wait_for_function("() => window.openitgDiagnostics?.music > 0.3", timeout=30000)
                         start = diagnostic()["music"]
+                        pcm_before = page.evaluate("() => window.openitgAudio?.nonzeroFrames || 0")
                         key("ArrowLeft")
                         key("Numpad4")
                         page.evaluate("""() => {
@@ -142,8 +150,9 @@ def run(build, content, output):
                         assert {0,1}.issubset({e["controller"] for e in presses if e["device"] == 0}), "Missing independent player keyboard inputs"
                         assert {(1,0),(2,1)}.issubset({(e["device"],e["controller"]) for e in presses}), "Missing independent mapped gamepad inputs"
                         assert result["music_advance"] > 1, "Game music clock did not advance"
-                        assert result["audio"]["state"] == "running" and result["audio"]["nonzero"] > 1000, "No actual mixed PCM submitted to Web Audio"
-                        assert any("clock.wav" in r["url"] for r in ranges), "Missing streamed music"
+                        result["audio"]["gameplay_nonzero_frames"] = result["audio"]["nonzero"] - pcm_before
+                        assert result["audio"]["state"] == "running" and result["audio"]["gameplay_nonzero_frames"] > 22050, "No sustained mixed PCM during song playback"
+                        assert any(("clock." + audio_format) in r["url"] for r in ranges), "Missing streamed music"
                         assert any("clock.avi" in r["url"] for r in ranges), "Missing streamed AVI"
                         assert any("Browser video decoder: mpeg4" in m["text"] for m in records), "AVI decoder was not selected"
                         picture("active-gameplay")
@@ -239,22 +248,23 @@ def run(build, content, output):
                         assert min(saved_profile.values()) > 0, "Played song was not recorded in the machine profile"
                         result["saved_profile"] = saved_profile
                         assert all(diagnostic().get(k) == v for k, v in saved_profile.items()), "Disk and engine profile differ before restart"
-                        # Close the first page and its storage context. A fresh
-                        # runtime must read the persisted server-side data.
-                        page.context.close()
-                        page = browser.new_page(viewport={"width": 1280, "height": 960})
-                        page.on("console", lambda m: records.append({"type": m.type, "text": m.text}))
-                        page.on("pageerror", lambda e: errors.append(e.stack or str(e)))
-                        restarted_ranges = []
-                        page.on("response", lambda r: restarted_ranges.append(r.url) if r.status == 206 else None)
-                        page.goto(f"http://127.0.0.1:{server.server_port}/?diagnostics=1", timeout=60000)
-                        wait_screen("ScreenTitleMenu", 180000)
-                        result["restored_profile"] = {k: diagnostic().get(k) for k in saved_profile}
-                        assert result["restored_profile"] == saved_profile, "Native profile state was not restored"
-                        assert any("/state/Data/MachineProfile/Stats.xml" in url for url in restarted_ranges), "Restart did not read persisted profile"
-                        assert not errors, errors
-                        picture("restarted-title")
-                        result["profile_restored"] = True
+                        if restart:
+                            # Close the first page and its storage context. A fresh
+                            # runtime must read the persisted server-side data.
+                            page.context.close()
+                            page = browser.new_page(viewport={"width": 1280, "height": 960})
+                            page.on("console", lambda m: records.append({"type": m.type, "text": m.text}))
+                            page.on("pageerror", lambda e: errors.append(e.stack or str(e)))
+                            restarted_ranges = []
+                            page.on("response", lambda r: restarted_ranges.append(r.url) if r.status == 206 else None)
+                            page.goto(f"http://127.0.0.1:{server.server_port}/?diagnostics=1", timeout=60000)
+                            wait_screen("ScreenTitleMenu", 180000)
+                            result["restored_profile"] = {k: diagnostic().get(k) for k in saved_profile}
+                            assert result["restored_profile"] == saved_profile, "Native profile state was not restored"
+                            assert any("/state/Data/MachineProfile/Stats.xml" in url for url in restarted_ranges), "Restart did not read persisted profile"
+                            assert not errors, errors
+                            picture("restarted-title")
+                            result["profile_restored"] = True
                         result["passed"] = True
                     finally:
                         try:
@@ -273,5 +283,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("build", "content", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--audio-format", choices=("wav", "mp3", "ogg"), default="wav")
+    parser.add_argument("--skip-restart", action="store_true", help="Only run gameplay, not the additional cold-start persistence test")
     args = parser.parse_args()
-    run(args.build, args.content, args.output)
+    run(args.build, args.content, args.output, args.audio_format, not args.skip_restart)
