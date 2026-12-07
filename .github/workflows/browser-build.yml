@@ -125,3 +125,43 @@ jobs:
             config.log
             browser-build.log
           if-no-files-found: ignore
+
+  windows:
+    needs: wasm
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: openitg-browser
+          path: 'packaged build'
+      - name: Test HTTP content and state server on Windows
+        working-directory: web
+        run: python -m unittest -v test_server
+      - name: Install browser test dependencies
+        shell: pwsh
+        run: |
+          python -m pip install playwright==1.51.0
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $env:Path += ";C:\ProgramData\chocolatey\bin"
+          }
+          ffmpeg -version
+      - name: Prepare merged content fixture
+        shell: pwsh
+        run: python -c "import shutil; [shutil.copytree('assets/'+d, 'test content', dirs_exist_ok=True) for d in ('d4','game-data','patch-data')]"
+      - name: Exercise packaged Windows launcher and two-player Chrome gameplay
+        shell: pwsh
+        run: python web/gameplay_browser.py --build 'packaged build/src' --content 'test content' --output browser-windows --audio-format ogg --launcher 'packaged build/web/Start-OpenITG.ps1'
+      - name: Upload Windows gameplay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-windows
+          path: browser-windows/
+          if-no-files-found: ignore

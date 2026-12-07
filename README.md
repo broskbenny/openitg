@@ -62,6 +62,11 @@ The existing [Browser build workflow](.github/workflows/browser-build.yml)
 contains the reproducible Emscripten and FFmpeg build commands. Its server unit
 tests, Chromium render test, and generated-song two-player gameplay test use
 bundled theme assets and synthetic media rather than a user's song collection.
+The Windows job uses the downloaded build, its packaged PowerShell launcher,
+desktop Chrome in headless mode, and a generated Ogg chart. It verifies
+gameplay, file paths containing spaces, and profile restoration. Linux
+provides screenshot evidence using Xvfb and SwiftShader. Physical controller
+and sound-device calibration must still be checked on the actual PC.
 
 ## TODOs
 

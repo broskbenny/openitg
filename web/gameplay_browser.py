@@ -3,7 +3,11 @@ import argparse
 import array
 import json
 import math
+import os
+from contextlib import contextmanager
 from pathlib import Path
+import socket
+from urllib.request import urlopen
 import shutil
 import subprocess
 import tempfile
@@ -53,20 +57,67 @@ def fixture(source, target, audio_format):
     with metrics.open("a") as out:
         out.write("\n[Common]\nInitialScreen=ScreenTitleMenu\n\n[ScreenGameplay]\nFailAfter30Misses=0\n")
 
-def run(build, content, output, audio_format, restart):
+@contextmanager
+def game_service(build, content, state, output, launcher=None):
+    if launcher is None:
+        with Server(build, content, state, port=0) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                yield server.server_port
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+        return
+    # Exercise the exact launcher shipped in the downloaded artifact.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+               "-File", str(launcher.resolve()), "-Build", str(build.resolve()),
+               "-Content", str(content.resolve()), "-State", str(state.resolve()), "-Port", str(port)]
+    with (output / "launcher.log").open("wb") as log:
+        proc = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    raise RuntimeError("Packaged launcher exited: " + str(proc.returncode))
+                try:
+                    with urlopen(f"http://127.0.0.1:{port}/", timeout=1) as response:
+                        assert response.headers["Cross-Origin-Opener-Policy"] == "same-origin"
+                        assert response.headers["Cross-Origin-Embedder-Policy"] == "require-corp"
+                        assert response.status == 200
+                    break
+                except OSError:
+                    time.sleep(0.25)
+            else:
+                raise RuntimeError("Packaged launcher did not start")
+            yield port
+        finally:
+            # Stop the launcher and its Python child; keep the run self-contained.
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            proc.wait(timeout=15)
+
+
+def run(build, content, output, audio_format, restart, launcher=None):
     output.mkdir(parents=True, exist_ok=True)
     result, records, ranges, errors = {}, [], [], []
-    with tempfile.TemporaryDirectory(prefix="openitg-play-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="openitg play ") as tmp:
         tmp = Path(tmp)
         fixture(content, tmp / "content", audio_format)
         result["audio_format"] = audio_format
         state = tmp / "state"
-        with Server(build, tmp / "content", state, port=0) as server:
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
+        result["platform"] = os.name
+        result["packaged_launcher"] = launcher is not None
+        with game_service(build, tmp / "content", state, output, launcher) as port:
             try:
                 with sync_playwright() as pw:
-                    browser = pw.chromium.launch(headless=False, args=[
+                    # Linux captures visual evidence under Xvfb. Windows
+                    # validates the real engine via telemetry in headless Chrome.
+                    browser = pw.chromium.launch(headless=os.name == "nt",
+                                                 channel="chrome" if os.name == "nt" else None, args=[
                         "--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle",
                         "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
                     page = browser.new_page(viewport={"width": 1280, "height": 960})
@@ -95,10 +146,13 @@ def run(build, content, output, audio_format, restart):
                         page.keyboard.press(name, delay=80)
                         page.wait_for_timeout(500)
                     def picture(name):
-                        page.locator("canvas#canvas").screenshot(path=str(output / (name + ".png")), timeout=15000)
+                        if os.name != "nt":
+                            page.locator("canvas#canvas").screenshot(path=str(output / (name + ".png")), timeout=15000)
                     try:
-                        page.goto(f"http://127.0.0.1:{server.server_port}/?diagnostics=1", timeout=60000)
+                        page.goto(f"http://127.0.0.1:{port}/?diagnostics=1", timeout=60000)
                         wait_screen("ScreenTitleMenu", 180000)
+                        assert page.evaluate("() => crossOriginIsolated"), "SharedArrayBuffer isolation missing"
+                        result["browser"] = browser.version
                         picture("title")
                         key("Enter")
                         wait_screen("ScreenSelectStyle2")
@@ -263,7 +317,7 @@ def run(build, content, output, audio_format, restart):
                             page.on("pageerror", lambda e: errors.append(e.stack or str(e)))
                             restarted_ranges = []
                             page.on("response", lambda r: restarted_ranges.append(r.url) if r.status == 206 else None)
-                            page.goto(f"http://127.0.0.1:{server.server_port}/?diagnostics=1", timeout=60000)
+                            page.goto(f"http://127.0.0.1:{port}/?diagnostics=1", timeout=60000)
                             wait_screen("ScreenTitleMenu", 180000)
                             result["restored_profile"] = {k: diagnostic().get(k) for k in saved_profile}
                             assert result["restored_profile"] == saved_profile, "Native profile state was not restored"
@@ -283,8 +337,6 @@ def run(build, content, output, audio_format, restart):
                             pass
                         browser.close()
             finally:
-                server.shutdown()
-                thread.join(timeout=5)
                 for name, value in (("result", {**result, "errors": errors}), ("console", records), ("ranges", ranges)):
                     (output / (name + ".json")).write_text(json.dumps(value, indent=2))
 
@@ -294,5 +346,8 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--audio-format", choices=("wav", "mp3", "ogg"), default="wav")
     parser.add_argument("--skip-restart", action="store_true", help="Only run gameplay, not the additional cold-start persistence test")
+    parser.add_argument("--launcher", type=Path, help="Test the packaged Windows PowerShell launcher")
     args = parser.parse_args()
-    run(args.build, args.content, args.output, args.audio_format, not args.skip_restart)
+    if args.launcher and os.name != "nt":
+        parser.error("--launcher requires Windows")
+    run(args.build, args.content, args.output, args.audio_format, not args.skip_restart, args.launcher)
