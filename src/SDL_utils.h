@@ -13,10 +13,16 @@
 struct RageSurface;
 
 /* Check for an event; return true if one was waiting. */
+#ifdef __EMSCRIPTEN__
+// SDK event IDs exceed 32 bits of mask space (e.g. SDL_KEYDOWN = 0x300).
+enum BrowserSDLEventGroup { BROWSER_SDL_WINDOW, BROWSER_SDL_INPUT };
+bool SDL_GetEvent(SDL_Event &event, BrowserSDLEventGroup group);
+#else
 bool SDL_GetEvent(SDL_Event &event, int mask);
 
 /* Change the event state without dropping extra events. */
 uint8_t mySDL_EventState(uint8_t type, int state);
+#endif
 
 void mySDL_GetAllEvents(vector<SDL_Event> &events);
 void mySDL_PushEvents(vector<SDL_Event> &events);

@@ -13,6 +13,7 @@ extern Display *g_X11Display;
 
 LowLevelWindow_SDL::LowLevelWindow_SDL()
 {
+#ifndef __EMSCRIPTEN__
 	/* By default, ignore all SDL events.  We'll enable them as we need them.
 	 * We must not enable any events we don't actually want, since we won't
 	 * query for them and they'll fill up the event queue. 
@@ -24,14 +25,17 @@ LowLevelWindow_SDL::LowLevelWindow_SDL()
 	SDL_EventState( SDL_VIDEORESIZE, SDL_ENABLE );
 	SDL_EventState( SDL_ACTIVEEVENT, SDL_ENABLE );
 	SDL_EventState( SDL_QUIT, SDL_ENABLE );
+#endif
 }
 
 LowLevelWindow_SDL::~LowLevelWindow_SDL()
 {
 	SDL_QuitSubSystem(SDL_INIT_VIDEO);
+#ifndef __EMSCRIPTEN__
 	mySDL_EventState( SDL_VIDEORESIZE, SDL_IGNORE );
 	mySDL_EventState( SDL_ACTIVEEVENT, SDL_IGNORE );
 	mySDL_EventState( SDL_QUIT, SDL_IGNORE );
+#endif
 }
 
 void *LowLevelWindow_SDL::GetProcAddress(CString s)
@@ -43,6 +47,11 @@ CString LowLevelWindow_SDL::TryVideoMode( RageDisplay::VideoModeParams p, bool &
 {
 	CurrentParams = p;
 
+#ifdef __EMSCRIPTEN__
+	// Browser SDL does not implement native event-state or video reset APIs.
+	if( !SDL_WasInit(SDL_INIT_VIDEO) && SDL_InitSubSystem(SDL_INIT_VIDEO) < 0 )
+		return mySDL_GetError();
+#else
 	/* We need to preserve the event mask and all events, since they're lost by
 	 * SDL_QuitSubSystem(SDL_INIT_VIDEO). */
 	vector<SDL_Event> events;
@@ -85,6 +94,7 @@ CString LowLevelWindow_SDL::TryVideoMode( RageDisplay::VideoModeParams p, bool &
 	for( int i = 0; i < SDL_NUMEVENTS; ++i)
 		mySDL_EventState((Uint8) i, EventEnabled[i]);
 	mySDL_PushEvents(events);
+#endif
 
 	/* Set SDL window title, icon and cursor -before- creating the window */
 	SDL_WM_SetCaption( p.sWindowTitle, "");
@@ -184,7 +194,11 @@ void LowLevelWindow_SDL::Update(float fDeltaTime)
 	SDL_PumpEvents();
 
 	SDL_Event event;
+#ifdef __EMSCRIPTEN__
+	while(SDL_GetEvent(event, BROWSER_SDL_WINDOW))
+#else
 	while(SDL_GetEvent(event, SDL_VIDEORESIZEMASK|SDL_ACTIVEEVENTMASK|SDL_QUITMASK))
+#endif
 	{
 		switch(event.type)
 		{

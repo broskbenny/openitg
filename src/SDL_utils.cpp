@@ -19,18 +19,30 @@
 // Retain pending events in FIFO order so filtering cannot reorder key presses
 // and releases or lose window events while the input handler is running.
 static vector<SDL_Event> g_BrowserEvents;
-static bool BrowserEventMatches( const SDL_Event &event, unsigned mask )
+static int BrowserEventGroup( const SDL_Event &event )
 {
-	return unsigned(event.type) < 32 && (mask & (1u << event.type)) != 0;
+	switch( event.type )
+	{
+	case SDL_VIDEORESIZE:
+	case SDL_ACTIVEEVENT:
+	case SDL_QUIT:
+		return BROWSER_SDL_WINDOW;
+	case SDL_KEYDOWN:
+	case SDL_KEYUP:
+	case SDL_JOYBUTTONDOWN:
+	case SDL_JOYBUTTONUP:
+	case SDL_JOYAXISMOTION:
+	case SDL_JOYHATMOTION:
+		return BROWSER_SDL_INPUT;
+	default:
+		return -1;
+	}
 }
-static const unsigned g_BrowserHandledEvents =
-	SDL_VIDEORESIZEMASK | SDL_ACTIVEEVENTMASK | SDL_QUITMASK |
-	SDL_EVENTMASK(SDL_KEYDOWN) | SDL_EVENTMASK(SDL_KEYUP) |
-	SDL_EVENTMASK(SDL_JOYBUTTONDOWN) | SDL_EVENTMASK(SDL_JOYBUTTONUP) |
-	SDL_EVENTMASK(SDL_JOYAXISMOTION) | SDL_EVENTMASK(SDL_JOYHATMOTION);
-#endif
 
+bool SDL_GetEvent( SDL_Event &event, BrowserSDLEventGroup group )
+#else
 bool SDL_GetEvent( SDL_Event &event, int mask )
+#endif
 {
 	/* SDL_PeepEvents returns error if video isn't initialized. */
 	if(!SDL_WasInit(SDL_INIT_VIDEO))
@@ -39,7 +51,7 @@ bool SDL_GetEvent( SDL_Event &event, int mask )
 #ifdef __EMSCRIPTEN__
 	for( vector<SDL_Event>::iterator it = g_BrowserEvents.begin(); it != g_BrowserEvents.end(); ++it )
 	{
-		if( !BrowserEventMatches(*it, mask) )
+		if( BrowserEventGroup(*it) != group )
 			continue;
 		event = *it;
 		g_BrowserEvents.erase(it);
@@ -47,10 +59,10 @@ bool SDL_GetEvent( SDL_Event &event, int mask )
 	}
 	while( SDL_PollEvent(&event) > 0 )
 	{
-		if( BrowserEventMatches(event, mask) )
+		if( BrowserEventGroup(event) == group )
 			return true;
 		// Ignore events no engine consumer handles, e.g. mouse motion.
-		if( BrowserEventMatches(event, g_BrowserHandledEvents) )
+		if( BrowserEventGroup(event) >= 0 )
 			g_BrowserEvents.push_back(event);
 	}
 	return false;
@@ -86,7 +98,7 @@ void mySDL_PushEvents( vector<SDL_Event> &events )
 {
 #ifdef __EMSCRIPTEN__
 	for( unsigned i = 0; i < events.size(); ++i )
-		if( BrowserEventMatches(events[i], g_BrowserHandledEvents) )
+		if( BrowserEventGroup(events[i]) >= 0 )
 			g_BrowserEvents.push_back(events[i]);
 #else
 	for(unsigned i = 0; i < events.size(); ++i)
@@ -96,6 +108,7 @@ void mySDL_PushEvents( vector<SDL_Event> &events )
 
 /* For some bizarre reason, SDL_EventState flushes all events.  This is a pain, so
  * avoid it. */
+#ifndef __EMSCRIPTEN__
 uint8_t mySDL_EventState( uint8_t type, int state )
 {
 	if(state == SDL_QUERY)
@@ -122,6 +135,7 @@ uint8_t mySDL_EventState( uint8_t type, int state )
 
 	return ret;
 }
+#endif
 
 
 /* SDL sometimes fails to set an error, in which case we get the null string.  We

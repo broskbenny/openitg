@@ -120,11 +120,13 @@ static RageKeySym SDLSymToKeySym( SDLKey key )
 	return KEY_INVALID;
 }
 
+#ifndef __EMSCRIPTEN__
 static const Sint8 Handled_SDL_Events[] = {
 	SDL_KEYDOWN, SDL_KEYUP, SDL_JOYBUTTONDOWN, SDL_JOYBUTTONUP,
 	SDL_JOYAXISMOTION, SDL_JOYHATMOTION, -1
 };
 static int SDL_EventMask;
+#endif
 
 InputHandler_SDL::InputHandler_SDL()
 {
@@ -171,11 +173,13 @@ InputHandler_SDL::InputHandler_SDL()
 		Joysticks.push_back(pJoystick);
 	}
 
+	#ifndef __EMSCRIPTEN__
 	for(i = 0; Handled_SDL_Events[i] != -1; ++i)
 	{
 		mySDL_EventState(Handled_SDL_Events[i], SDL_ENABLE);
 		SDL_EventMask |= SDL_EVENTMASK(Handled_SDL_Events[i]);
 	}
+	#endif
 }
 
 InputHandler_SDL::~InputHandler_SDL()
@@ -186,14 +190,20 @@ InputHandler_SDL::~InputHandler_SDL()
 
 	SDL_QuitSubSystem( SDL_INIT_JOYSTICK );
 
+	#ifndef __EMSCRIPTEN__
 	for(i = 0; Handled_SDL_Events[i] != -1; ++i)
 		mySDL_EventState(Handled_SDL_Events[i], SDL_IGNORE);
+	#endif
 }
 
 void InputHandler_SDL::Update(float fDeltaTime)
 {
 	SDL_Event event;
+#ifdef __EMSCRIPTEN__
+	while(SDL_GetEvent(event, BROWSER_SDL_INPUT))
+#else
 	while(SDL_GetEvent(event, SDL_EventMask))
+#endif
 	{
 		switch(event.type)
 		{
