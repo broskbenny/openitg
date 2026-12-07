@@ -28,7 +28,11 @@ void MovieTexture_FFMpeg::ConvertFrame()
 {
 	ASSERT_M( m_ImageWaiting == FRAME_DECODED, ssprintf("%i", m_ImageWaiting ) );
 
+#ifdef __EMSCRIPTEN__
+	decoder->RenderFrame(m_img, m_AVTexfmt, m_iImageWidth, m_iImageHeight);
+#else
     decoder->RenderFrame(m_img, m_AVTexfmt);
+#endif
 	m_ImageWaiting = FRAME_WAITING;
 }
 
@@ -108,7 +112,7 @@ CString MovieTexture_FFMpeg::CreateDecoder()
 /* Delete the decoder.  The decoding thread must be stopped. */
 void MovieTexture_FFMpeg::DestroyDecoder()
 {
-	decoder->Close();
+	if (decoder) decoder->Close();
 	SAFE_DELETE( decoder );
 }
 
@@ -155,6 +159,10 @@ void MovieTexture_FFMpeg::CreateTexture()
 
 	/* Bogus assignment to shut gcc up. */
     RageDisplay::RagePixelFormat pixfmt = RageDisplay::FMT_RGBA8;
+#ifdef __EMSCRIPTEN__
+	// Use RGBA8 uploads even when a native installation requested 16-bit movies.
+	m_AVTexfmt = 0;
+#else
 	bool PreferHighColor = (TEXTUREMAN->GetPrefs().m_iMovieColorDepth == 32);
 	m_AVTexfmt = FindCompatibleAVFormat( pixfmt, PreferHighColor );
 
@@ -195,6 +203,7 @@ void MovieTexture_FFMpeg::CreateTexture()
 		}
 	}
 	
+#endif
 	if( !m_img )
 	{
 		const AVPixelFormat_t *pfd = &AVPixelFormats[m_AVTexfmt];

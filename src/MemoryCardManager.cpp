@@ -257,7 +257,9 @@ MemoryCardManager::MemoryCardManager()
 		LUA->Release( L );
 	}
 
+#ifndef __EMSCRIPTEN__
 	g_pWorker = new ThreadedMemoryCardWorker;
+#endif
 
 	m_bCardsLocked = false;
 
@@ -267,6 +269,7 @@ MemoryCardManager::MemoryCardManager()
 		m_State[p] = MEMORY_CARD_STATE_NO_CARD;
 	}
 	
+#ifndef __EMSCRIPTEN__
 	/* These can play at any time.  Preload them, so we don't cause a skip in gameplay. */
 	m_soundReady.Load( THEME->GetPathS("MemoryCardManager","ready"), true );
 	m_soundError.Load( THEME->GetPathS("MemoryCardManager","error"), true );
@@ -281,6 +284,7 @@ MemoryCardManager::MemoryCardManager()
 		FILEMAN->Mount( "dir", "/", MEM_CARD_MOUNT_POINT_INTERNAL[pn] );
 		FILEMAN->Mount( "timeout", MEM_CARD_MOUNT_POINT_INTERNAL[pn], MEM_CARD_MOUNT_POINT[pn] );
 	}
+#endif
 }
 
 MemoryCardManager::~MemoryCardManager()
@@ -288,6 +292,7 @@ MemoryCardManager::~MemoryCardManager()
 	// Unregister with Lua.
 	LUA->UnsetGlobal( "MEMCARDMAN" );
 
+#ifndef __EMSCRIPTEN__
 	ASSERT( g_pWorker != NULL );
 	SAFE_DELETE(g_pWorker);
 
@@ -296,10 +301,12 @@ MemoryCardManager::~MemoryCardManager()
 		FILEMAN->Unmount( "", "", MEM_CARD_MOUNT_POINT[pn] );
 		FILEMAN->Unmount( "", "", MEM_CARD_MOUNT_POINT_INTERNAL[pn] );
 	}
+#endif
 }
 
 void MemoryCardManager::Update()
 {
+	if (!g_pWorker) return;
 	vector<UsbStorageDevice> vOld;
 	
 	vOld = m_vStorageDevices;	// copy
@@ -498,6 +505,7 @@ void MemoryCardManager::CheckStateChanges()
 
 void MemoryCardManager::WaitForCheckingToComplete()
 {
+	if (!g_pWorker) return;
 	g_pWorker->SetTimeout( 5 );
 
 	/* If either player's card is in STATE_CHECKING, we need to give it a chance
@@ -564,6 +572,7 @@ void MemoryCardManager::LockCards()
 void MemoryCardManager::UnlockCards()
 {
 	m_bCardsLocked = false;
+	if (!g_pWorker) return;
 	
 	g_pWorker->SetMountThreadState( ThreadedMemoryCardWorker::detect_and_mount );
 
@@ -574,6 +583,7 @@ void MemoryCardManager::UnlockCards()
 /* Called just before reading or writing to the memory card.  Should block. */
 bool MemoryCardManager::MountCard( PlayerNumber pn, int iTimeout )
 {
+	if (!g_pWorker) return false;
 	LOG->Trace( "MemoryCardManager::MountCard(%i)", pn );
 	if( GetCardState(pn) != MEMORY_CARD_STATE_READY )
 		return false;
@@ -635,6 +645,7 @@ bool MemoryCardManager::MountCard( PlayerNumber pn, const UsbStorageDevice &d, i
  * will block until flushed. */
 void MemoryCardManager::UnmountCard( PlayerNumber pn )
 {
+	if (!g_pWorker) return;
 	LOG->Trace( "MemoryCardManager::UnmountCard(%i) (mounted: %i)", pn, m_bMounted[pn] );
 	if( m_Device[pn].IsBlank() )
 		return;
@@ -688,6 +699,7 @@ CString MemoryCardManager::GetName( PlayerNumber pn ) const
 
 void MemoryCardManager::PauseMountingThread( int iTimeout )
 {
+	if (!g_pWorker) return;
 	LOG->Trace( "MemoryCardManager::PauseMountingThread" );
 
 	g_pWorker->SetMountThreadState( ThreadedMemoryCardWorker::paused );
@@ -699,6 +711,7 @@ void MemoryCardManager::PauseMountingThread( int iTimeout )
 
 void MemoryCardManager::UnPauseMountingThread()
 {
+	if (!g_pWorker) return;
 	LOG->Trace( "MemoryCardManager::UnPauseMountingThread" );
 
 	g_pWorker->SetMountThreadState( ThreadedMemoryCardWorker::detect_and_mount );

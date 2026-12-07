@@ -5,7 +5,19 @@ AC_ARG_WITH(legacy-ffmpeg, AS_HELP_STRING([--with-legacy-ffmpeg],[Use bundled st
 
 have_ffmpeg=no
 
-if test "$with_ffmpeg" = "yes"; then
+if test "$with_ffmpeg" = "yes" && test "$web_build" = "yes"; then
+    # The browser build supplies a pinned, cross-compiled static FFmpeg.
+    AC_ARG_VAR([BROWSER_FFMPEG_PREFIX], [Prefix containing wasm FFmpeg static libraries])
+    if test -z "$BROWSER_FFMPEG_PREFIX" || test ! -f "$BROWSER_FFMPEG_PREFIX/lib/libavcodec.a"; then
+        AC_MSG_ERROR([Browser FFmpeg libraries missing; run web/build-ffmpeg.sh first])
+    fi
+    CFLAGS="$CFLAGS -I$BROWSER_FFMPEG_PREFIX/include"
+    CXXFLAGS="$CXXFLAGS -I$BROWSER_FFMPEG_PREFIX/include"
+    LIBS="-L$BROWSER_FFMPEG_PREFIX/lib -lavformat -lavcodec -lswscale -lavutil -lm $LIBS"
+    have_ffmpeg=yes
+    ffmpeg_option=wasm-static
+    AC_DEFINE(HAVE_FFMPEG, 1, [FFMPEG support available])
+elif test "$with_ffmpeg" = "yes"; then
     if test "$with_legacy_ffmpeg" = "no"; then
 
         if pkg-config --libs libavcodec &> /dev/null; then AVCODEC_LIBS="`pkg-config --libs libavcodec`"; else AVCODEC_LIBS="-lavcodec"; fi

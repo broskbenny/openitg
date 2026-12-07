@@ -11,7 +11,11 @@
 class FFMpeg_Helper
 {
 public:
+#ifdef __EMSCRIPTEN__
+	avcodec::AVPacket *pkt;
+#else
 	avcodec::AVPacket pkt;
+#endif
 	avcodec::AVFrame *frame;
 
 	float LastFrameDelay;
@@ -31,7 +35,11 @@ public:
 	void RegisterProtocols();
 	CString Open(CString what);
 	void Close();
+#ifdef __EMSCRIPTEN__
+	void RenderFrame(RageSurface *img, int tex_fmt, int width, int height);
+#else
 	void RenderFrame(RageSurface *img, int tex_fmt);
+#endif
 	float GetTimestamp() const;
 	int GetRawFrameNumber();
 
@@ -40,6 +48,11 @@ private:
 	 * 1 = EOF from ReadPacket
 	 * 2 = EOF from ReadPacket and DecodePacket */
 	int eof;
+#ifdef __EMSCRIPTEN__
+	bool m_havePacket;
+	bool m_sentEOF;
+	int64_t m_firstPTS;
+#endif
 
 	bool GetNextTimestamp;
 	float CurrentTimestamp, Last_IP_Timestamp;

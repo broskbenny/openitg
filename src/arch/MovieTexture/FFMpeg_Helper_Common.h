@@ -30,6 +30,7 @@ namespace avcodec
 			#include "ffmpeg/include/ffmpeg/avformat.h"
 		#else
 			#include <libavformat/avformat.h>
+			#include <libavcodec/avcodec.h>
 			#include <libswscale/swscale.h>
 			#include <libavutil/avutil.h>
 			#include <libavutil/pixdesc.h>

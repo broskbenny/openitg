@@ -224,7 +224,11 @@ MovieTexture += arch/MovieTexture/MovieTexture_FFMpeg.cpp arch/MovieTexture/Movi
 if HAVE_LEGACY_FFMPEG
 MovieTexture += arch/MovieTexture/FFMpeg_Helper_Legacy.cpp arch/MovieTexture/FFMpeg_Helper_Legacy.h
 else
+if WEB_BUILD
+MovieTexture += arch/MovieTexture/FFMpeg_Helper_Browser.cpp arch/MovieTexture/FFMpeg_Helper.h
+else
 MovieTexture += arch/MovieTexture/FFMpeg_Helper.cpp arch/MovieTexture/FFMpeg_Helper.h
+endif
 endif
 endif
 
