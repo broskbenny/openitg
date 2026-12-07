@@ -54,7 +54,7 @@ static jpeg::boolean empty_output_buffer( jpeg::j_compress_ptr cinfo )
 	dest->pub.next_output_byte = dest->buffer;
 	dest->pub.free_in_buffer = OUTPUT_BUFFER_SIZE;
 
-	return TRUE;
+	return static_cast<jpeg::boolean>(1);
 }
 
 
@@ -123,14 +123,14 @@ bool RageSurfaceUtils::SaveJPEG( RageSurface *surface, RageFile &f, bool bHighQu
 	jpeg::jpeg_set_defaults(&cinfo);
 
 	if( bHighQual )
-		jpeg::jpeg_set_quality( &cinfo, 150, TRUE );
+		jpeg::jpeg_set_quality( &cinfo, 150, static_cast<jpeg::boolean>(1) );
 	else
-		jpeg::jpeg_set_quality( &cinfo, 70, TRUE );
+		jpeg::jpeg_set_quality( &cinfo, 70, static_cast<jpeg::boolean>(1) );
 
 	jpeg_RageFile_dest( &cinfo, f );
 
 	/* Start the compressor. */
-	jpeg::jpeg_start_compress( &cinfo, TRUE );
+	jpeg::jpeg_start_compress( &cinfo, static_cast<jpeg::boolean>(1) );
 
 	/* Here we use the library's state variable cinfo.next_scanline as the
 	 * loop counter, so that we don't have to keep track ourselves.

@@ -3,7 +3,10 @@
 #ifndef RAGE_DISPLAY_OGL_EXTENSIONS_H
 #define RAGE_DISPLAY_OGL_EXTENSIONS_H
 
-/* Not in glext.h: */
+/* Use the actual extension signatures, not the imaging subset typedefs.
+ * Some GL implementations declare GL_ARB_imaging without those typedefs. */
+typedef void (APIENTRY * RageGLColorTableProc)(GLenum target, GLenum internalformat, GLsizei width, GLenum format, GLenum type, const GLvoid *table);
+typedef void (APIENTRY * RageGLGetColorTableParameterivProc)(GLenum target, GLenum pname, GLint *params);
 typedef bool (APIENTRY * PWSWAPINTERVALEXTPROC) (int interval);
 
 class LowLevelWindow;
@@ -13,8 +16,8 @@ struct GLExt_t
 	bool m_bGL_EXT_bgra;
 
 	PWSWAPINTERVALEXTPROC wglSwapIntervalEXT;
-	PFNGLCOLORTABLEPROC glColorTableEXT;
-	PFNGLCOLORTABLEPARAMETERIVPROC glGetColorTableParameterivEXT;
+	RageGLColorTableProc glColorTableEXT;
+	RageGLGetColorTableParameterivProc glGetColorTableParameterivEXT;
 	PFNGLACTIVETEXTUREARBPROC glActiveTextureARB;
 	PFNGLGENBUFFERSARBPROC glGenBuffersARB;
 	PFNGLBINDBUFFERARBPROC glBindBufferARB;

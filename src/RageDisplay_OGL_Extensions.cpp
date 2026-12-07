@@ -100,8 +100,8 @@ void GLExt_t::Load( LowLevelWindow *pWind )
 
 	if( HasExtension("GL_EXT_paletted_texture") )
 	{
-		glColorTableEXT = (PFNGLCOLORTABLEPROC) pWind->GetProcAddress("glColorTableEXT");
-		glGetColorTableParameterivEXT = (PFNGLCOLORTABLEPARAMETERIVPROC) pWind->GetProcAddress("glGetColorTableParameterivEXT");
+		glColorTableEXT = (RageGLColorTableProc) pWind->GetProcAddress("glColorTableEXT");
+		glGetColorTableParameterivEXT = (RageGLGetColorTableParameterivProc) pWind->GetProcAddress("glGetColorTableParameterivEXT");
 	}
 
 	if( HasExtension("GL_ARB_multitexture") )

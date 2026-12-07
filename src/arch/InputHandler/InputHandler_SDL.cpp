@@ -50,9 +50,16 @@ static RageKeySym SDLSymToKeySym( SDLKey key )
 	};
 
 	/* 0...127: */
-	if( key < int(ARRAYLEN(ASCIIKeySyms)) )
+	if( key >= 0 && key < int(ARRAYLEN(ASCIIKeySyms)) )
 		return ASCIIKeySyms[key];
 
+#ifdef __EMSCRIPTEN__
+	// The SDK uses SDL2-style keypad scancodes: 1..9, then 0.
+	if( key == SDLK_KP_0 )
+		return KEY_KP_C0;
+	if( key >= SDLK_KP_1 && key <= SDLK_KP_9 )
+		return (RageKeySym) (key - SDLK_KP_1 + KEY_KP_C1);
+#else
 	/* SDLK_WORLD_0 ... SDLK_WORLD_95 to KEY_OTHER_0 ... KEY_OTHER_0 + 95 */
 	if( key >= SDLK_WORLD_0 && key <= SDLK_WORLD_95 )
 		return (RageKeySym) (key - SDLK_WORLD_0 + KEY_OTHER_0);
@@ -60,6 +67,7 @@ static RageKeySym SDLSymToKeySym( SDLKey key )
 	/* SDLK_KP0 ... SDLK_KP9 to KEY_KP_C0 ... KEY_KP_C9 */
 	if( key >= SDLK_KP0 && key <= SDLK_KP9 )
 		return (RageKeySym) (key - SDLK_KP0 + KEY_KP_C0);
+#endif
 	
 	switch( key )
 	{
@@ -108,8 +116,10 @@ static RageKeySym SDLSymToKeySym( SDLKey key )
 	case SDLK_LALT:			return KEY_LALT;
 	case SDLK_RMETA:		return KEY_RMETA;
 	case SDLK_LMETA:		return KEY_LMETA;
+	#ifndef __EMSCRIPTEN__
 	case SDLK_LSUPER:		return KEY_LSUPER;
 	case SDLK_RSUPER:		return KEY_RSUPER;
+#endif
 	case SDLK_MENU:			return KEY_MENU;
 	}
 

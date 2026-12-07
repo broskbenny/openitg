@@ -3,6 +3,7 @@
 #include "RageTimer.h"
 #include "RageUtil.h"
 #include <sys/time.h>
+#include <time.h>
 #include <errno.h>
 #ifndef __EMSCRIPTEN__
 #include "arch/ArchHooks/ArchHooks_Unix.h"
@@ -242,8 +243,23 @@ bool EventImpl_Pthreads::Wait( RageTimer *pTimeout )
 	}
 
 	timespec abstime;
+#ifdef __EMSCRIPTEN__
+	// The engine timer is monotonic, but the default pthread condition
+	// variable uses CLOCK_REALTIME. Convert the remaining duration.
+	const RageTimer now;
+	const int64_t remaining =
+		(int64_t(pTimeout->m_secs) - int64_t(now.m_secs)) * 1000000 +
+		int64_t(pTimeout->m_us) - int64_t(now.m_us);
+	if( remaining <= 0 )
+		return false;
+	if( clock_gettime(CLOCK_REALTIME, &abstime) != 0 )
+		return false;
+	abstime.tv_sec += remaining / 1000000;
+	abstime.tv_nsec += (remaining % 1000000) * 1000;
+#else
 	abstime.tv_sec = pTimeout->m_secs + ArchHooks_Unix::m_iStartTime/1000000;
 	abstime.tv_nsec = (pTimeout->m_us + ArchHooks_Unix::m_iStartTime%1000000) * 1000;
+#endif
 	while(abstime.tv_nsec > 999999999)
 	{
 		abstime.tv_sec++;
