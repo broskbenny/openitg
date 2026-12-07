@@ -21,6 +21,8 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends autoconf automake gettext pkg-config make
+      - name: Test HTTP content and state server
+        run: cd web && python3 -m unittest -v test_server
       - name: Generate build configuration
         run: |
           aclocal -I autoconf/m4

@@ -382,6 +382,10 @@ RageFileDriverCrypt.cpp RageFileDriverCrypt.h \
 RageFileDriverCrypt_ITG2.cpp RageFileDriverCrypt_ITG2.h \
 RageFileDriverProbe.cpp RageFileDriverProbe.h
 
+if WEB_BUILD
+RageFile += RageFileDriverHTTP.cpp
+endif
+
 Rage = $(PCRE) $(RageFile) $(RageSoundFileReaders) \
 RageBitmapTexture.cpp RageBitmapTexture.h RageDisplay.cpp RageDisplay.h RageDisplay_OGL.cpp RageDisplay_OGL.h \
 RageDisplay_OGL_Extensions.cpp RageDisplay_OGL_Extensions.h \

@@ -15,9 +15,12 @@ class ArchHooks_Browser : public ArchHooks
 public:
 	void MountInitialFilesystems( const CString &sDirOfExecutable )
 	{
-		/* The loader sets the working directory to the game data root before
-		 * main(). argv[0] identifies the Wasm program, not its data directory. */
-		FILEMAN->Mount( "dir", GetCwd(), "/" );
+		/* The server exposes original content and the writable state overlay.
+		 * The HTTP driver indexes metadata and reads file ranges on demand. */
+		if (!FILEMAN->Mount("http", "/", "/")) {
+			fprintf(stderr, "OpenITG: browser filesystem mount failed\n");
+			exit(1);
+		}
 	}
 
 	void DumpDebugInfo()

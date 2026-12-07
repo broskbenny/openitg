@@ -66,6 +66,13 @@ class ServerTests(unittest.TestCase):
         rows = json.loads(body)
         self.assertTrue(any(row[:3] == ["content", "Songs/Test/track.ogg", len(self.media)] for row in rows))
         self.assertTrue(any(row[:3] == ["state", "Save/Profiles/P1/Stats.xml", len(payload)] for row in rows))
+        moved = "/state/Save/Profiles/P1/LastGood/Stats.xml"
+        move = json.dumps({"from": path[len("/state/"):], "to": moved[len("/state/"):]})
+        self.assertEqual(self.request("POST", "/api/move", move)[0], 204)
+        self.assertEqual(self.request("GET", moved)[2], payload)
+        self.assertEqual(self.request("GET", path)[0], 404)
+        self.assertEqual(self.request("DELETE", moved)[0], 204)
+        self.assertEqual(self.request("DELETE", "/state/Save/Profiles/P1/LastGood")[0], 204)
         self.assertEqual(self.request("DELETE", path)[0], 204)
         self.assertEqual(self.request("GET", path)[0], 404)
         self.assertEqual(self.request("PUT", "/content/empty", b"bad")[0], 405)

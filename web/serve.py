@@ -198,6 +198,30 @@ class Handler(BaseHTTPRequestHandler):
             if tmp is not None:
                 tmp.unlink(missing_ok=True)
 
+    def do_POST(self):
+        if not self.allowed():
+            return self.error(403, "Loopback same-origin requests only")
+        if urlsplit(self.path).path != "/api/move":
+            return self.error(404, "Unknown operation")
+        try:
+            length = int(self.headers.get("Content-Length", "-1"))
+            if not 0 < length <= 65536 or self.headers.get("Transfer-Encoding"):
+                return self.error(413, "Invalid move request length")
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ("from", "to")):
+                return self.error(400, "Move requires from and to state paths")
+            source = safe_path(self.server.state, data["from"])
+            dest = safe_path(self.server.state, data["to"])
+            if not source.exists():
+                return self.error(404, "State file not found")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(source, dest)
+            self.empty(204)
+        except (ValueError, UnicodeError):
+            self.error(400, "Invalid move request")
+        except OSError:
+            self.error(409, "State move failed")
+
     def do_DELETE(self):
         if not self.allowed():
             return self.error(403, "Loopback same-origin requests only")
@@ -205,7 +229,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(405, "Only state files can be removed")
         try:
             root, relative = self.route()
-            safe_path(root, relative).unlink(missing_ok=True)
+            path = safe_path(root, relative)
+            if path.is_dir():
+                path.rmdir()  # Never recursively delete an entire profile tree.
+            else:
+                path.unlink(missing_ok=True)
             self.empty(204)
         except (ValueError, UnicodeError):
             self.error(400, "Invalid path")
