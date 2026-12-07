@@ -251,8 +251,6 @@ def run(build, content, output, audio_format, restart, launcher=None):
                                 }""", arg=[beat, FIRST_BEAT, TAP_COUNT], timeout=20000)
                             if diagnostic()["screen"] != "ScreenGameplay":
                                 break
-                            if beat == FIRST_BEAT + TAP_COUNT // 2:
-                                picture("scoring-gameplay")
                         result["chart_presses"] = page.evaluate("() => window.fixturePresses")
                         # Allow the native input loop to consume the final note
                         # before releasing it (the next beat is an empty tail).
@@ -266,6 +264,10 @@ def run(build, content, output, audio_format, restart, launcher=None):
                                 pad.buttons = pad.buttons.map(() => ({pressed:false,value:0,touched:false}));
                             }
                         }""")
+                        # Canvas screenshots can stall Playwright dispatch for
+                        # nearly a second under SwiftShader. Capture the score
+                        # only after the final note, never during the tap loop.
+                        picture("scoring-gameplay")
                         page.wait_for_function(
                             "() => window.openitgDiagnostics?.screen.startsWith('ScreenEvaluation')", timeout=45000)
                         page.wait_for_timeout(3500)
@@ -275,8 +277,14 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         attempts = result["chart_presses"]
                         assert len(attempts) == TAP_COUNT, "Chart ended before all taps were attempted"
                         assert sum(a["device"] == "keyboard" for a in attempts) == TAP_COUNT // 2
-                        assert min(result["judged_hits"]) >= TAP_COUNT - 3, "Too many missed chart taps"
-                        assert abs(result["judged_hits"][0] - result["judged_hits"][1]) <= 2, "Simultaneous identical inputs produced unequal judgments"
+                        result["dispatch_offsets_ms"] = [(a["observedBeat"] - a["beat"]) * 500 for a in attempts]
+                        chart_inputs = [e for e in diagnostic()["inputs"]
+                                        if e["pressed"] and e["screen"] == "ScreenGameplay"
+                                        and e["stamp"] >= attempts[0]["stamp"] - 1]
+                        result["chart_input_ages_ms"] = [e["age"] for e in chart_inputs]
+                        assert len(chart_inputs) == TAP_COUNT * 2, "Native input handler did not deliver every chart tap to both players"
+                        assert all(-1 <= e["age"] < 1000 for e in chart_inputs), "Chart input clock origin mismatch"
+                        assert result["judged_hits"] == [TAP_COUNT, TAP_COUNT], "Both players must judge every chart tap"
                         assert min(result["scores"]) > 0, "No actual score"
                         stats = state / "Data" / "MachineProfile" / "Stats.xml"
                         assert stats.is_file(), "No persisted machine profile"
