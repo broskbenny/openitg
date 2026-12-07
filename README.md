@@ -18,6 +18,48 @@ replacement for the ITG binary on arcade cabinents.
 * Project IRC channel: #openitg on irc.badnik.com
 * Project source code: https://github.com/openitg/openitg
 
+## Browser port (Windows / desktop Chrome)
+
+The browser target compiles the original OpenITG C++ engine to WebAssembly.
+It uses the original game data and does not upload content to a remote server.
+
+1. Install Python 3.9 or later and desktop Chrome.
+2. Open the **Browser build** workflow in this fork's [Actions](https://github.com/broskbenny/openitg/actions/workflows/browser-build.yml). Choose a successful run and download the `openitg-browser` artifact.
+3. Extract the artifact. Use an existing OpenITG installation's content root
+   (the directory containing `Themes`, `NoteSkins`, `Songs`, and `Data`).
+4. In PowerShell, from the extracted artifact directory:
+
+```powershell
+.\web\Start-OpenITG.ps1 -Build .\src -Content 'C:\Games\OpenITG'
+```
+
+5. Open **http://127.0.0.1:8000/** in Chrome. Press a key or click the
+   page to allow audio output. Keep the PowerShell window open during play.
+
+The server binds only to loopback. Content is served read-only in byte ranges;
+writes are stored separately under `%LOCALAPPDATA%\OpenITG-Browser`.
+Use `-State` for a different state directory or `-Port` for a different port.
+Back up the state directory to preserve settings and profiles. Do not open the
+HTML directly from disk: threaded WebAssembly needs the server's isolation headers.
+
+Use the game's native input configuration for keyboards and pads. Standard
+Gamepad API devices receive default Dance mappings for two independent players
+when automatic joystick mapping is enabled. Nonstandard pads can be mapped
+manually. Hardware latency calibration still needs to be performed on the
+target PC, using the game's synchronization settings.
+
+The browser target excludes network play, cabinet hardware, and USB memory-card
+drivers. It is under active development; a successful startup smoke test does
+not by itself verify complete gameplay or native visual/timing parity. Consult
+the gameplay verification step and artifacts before relying on a given build.
+
+### Build and verification
+
+The existing [Browser build workflow](.github/workflows/browser-build.yml)
+contains the reproducible Emscripten and FFmpeg build commands. Its server unit
+tests, Chromium render test, and generated-song two-player gameplay test use
+bundled theme assets and synthetic media rather than a user's song collection.
+
 ## TODOs
 
 ### Short-term

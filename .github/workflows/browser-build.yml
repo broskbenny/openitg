@@ -62,6 +62,9 @@ jobs:
             src/openitg.js
             src/openitg.wasm
             src/openitg.worker.js
+            web/serve.py
+            web/Start-OpenITG.ps1
+            README.md
       - name: Install Chromium smoke-test tools
         run: |
           apt-get install -y --no-install-recommends python3-venv xvfb xauth ffmpeg
