@@ -54,7 +54,12 @@ DriverList InputHandler::m_pDriverList;
 
 void InputHandler::Create( const CString &sDrivers, vector<InputHandler*> &Add )
 {
+#ifdef __EMSCRIPTEN__
+	// Native driver preferences in an existing installation cannot select browser devices.
+	const CString drivers(DEFAULT_INPUT_DRIVER_LIST);
+#else
 	const CString drivers = sDrivers.empty() ? CString(DEFAULT_INPUT_DRIVER_LIST) : sDrivers;
+#endif
 	vector<CString> DriversToTry;
 	split( drivers, ",", DriversToTry, true );
 

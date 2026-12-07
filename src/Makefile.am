@@ -193,6 +193,10 @@ ArchHooks = arch/ArchHooks/ArchHooks.cpp arch/ArchHooks/ArchHooks.h
 InputHandler = arch/InputHandler/InputHandler.cpp arch/InputHandler/InputHandler.h \
 		arch/InputHandler/InputHandler_MonkeyKeyboard.cpp arch/InputHandler/InputHandler_MonkeyKeyboard.h
 
+if WEB_BUILD
+InputHandler += arch/InputHandler/InputHandler_Browser.cpp
+endif
+
 # Add the arcade input drivers
 if !WEB_BUILD
 InputHandler += arch/InputHandler/InputHandler_PIUIO.h \

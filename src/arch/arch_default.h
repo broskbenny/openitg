@@ -4,7 +4,7 @@
 /* Define the default driver sets. */
 #if defined(__EMSCRIPTEN__)
 	#include "LowLevelWindow/LowLevelWindow_SDL.h"
-	#define DEFAULT_INPUT_DRIVER_LIST "SDL"
+	#define DEFAULT_INPUT_DRIVER_LIST "Browser"
 	#define DEFAULT_MOVIE_DRIVER_LIST "FFMpeg,Null"
 	#define DEFAULT_SOUND_DRIVER_LIST "Browser,Null"
 
