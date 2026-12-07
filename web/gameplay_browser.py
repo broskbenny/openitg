@@ -200,6 +200,32 @@ def run(build, content, output):
                         result["state_files"] = [str(p.relative_to(state)) for p in state.rglob("*") if p.is_file()]
                         assert any(p.lower().endswith(".ini") for p in result["state_files"]), "No persistent settings written"
                         assert not errors, errors
+                        # Save evidence before restarting; diagnostics are from
+                        # the real Profile object, not the HTTP file itself.
+                        result["gameplay_diagnostics"] = diagnostic()
+                        saved_profile = {
+                            "profileSongs": int(root.findtext("GeneralData/NumTotalSongsPlayed", "0")),
+                            "profileRecent": len(root.findall("RecentSongScores/HighScoreForASongAndSteps")),
+                        }
+                        assert min(saved_profile.values()) > 0, "Played song was not recorded in the machine profile"
+                        result["saved_profile"] = saved_profile
+                        assert all(diagnostic().get(k) == v for k, v in saved_profile.items()), "Disk and engine profile differ before restart"
+                        # Close the first page and its storage context. A fresh
+                        # runtime must read the persisted server-side data.
+                        page.context.close()
+                        page = browser.new_page(viewport={"width": 1280, "height": 960})
+                        page.on("console", lambda m: records.append({"type": m.type, "text": m.text}))
+                        page.on("pageerror", lambda e: errors.append(e.stack or str(e)))
+                        restarted_ranges = []
+                        page.on("response", lambda r: restarted_ranges.append(r.url) if r.status == 206 else None)
+                        page.goto(f"http://127.0.0.1:{server.server_port}/?diagnostics=1", timeout=60000)
+                        wait_screen("ScreenTitleMenu", 180000)
+                        result["restored_profile"] = {k: diagnostic().get(k) for k in saved_profile}
+                        assert result["restored_profile"] == saved_profile, "Native profile state was not restored"
+                        assert any("/state/Data/MachineProfile/Stats.xml" in url for url in restarted_ranges), "Restart did not read persisted profile"
+                        assert not errors, errors
+                        picture("restarted-title")
+                        result["profile_restored"] = True
                         result["passed"] = True
                     finally:
                         try:
