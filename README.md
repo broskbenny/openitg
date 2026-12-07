@@ -60,8 +60,12 @@ the gameplay verification step and artifacts before relying on a given build.
 
 Pages runs the same original engine with bundled theme assets, a generated
 test song and songs uploaded to the repository's root **Songs/** directory.
-A scoped service worker provides threaded WebAssembly isolation, bounded content
-reads and browser-local IndexedDB state. The original OpenITG song loader
+A scoped service worker provides threaded WebAssembly isolation and asynchronous
+IndexedDB persistence. Native content reads fetch immutable static chunks
+directly; synchronous XHR cannot call service-worker virtual endpoints.
+The engine keeps its writable state in a shared native memory overlay, with
+asynchronous browser-local saves. Reopen the game after deployment updates.
+The original OpenITG song loader
 discovers uploaded songs without a custom chart parser.
 
 Upload complete native song folders, for example:

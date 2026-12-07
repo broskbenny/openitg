@@ -74,8 +74,15 @@ def run(site, output):
                     # Test the normal public entrypoint, not a special engine wrapper.
                     page.goto(base + "?diagnostics=1")
                     page.wait_for_url("**/openitg.html?diagnostics=1", timeout=30000)
-                    page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu'", timeout=180000)
+                    page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu' || window.openitgPagesError", timeout=180000)
+                    assert not page.evaluate("() => window.openitgPagesError || null"), records[-20:]
                     assert page.evaluate("() => crossOriginIsolated")
+                    assert page.evaluate("() => openitgStaticChunks.size > 0"), "Native engine did not read direct static packs"
+                    page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)
+                    assert page.evaluate("() => !openitgPages.error"), "Native state persistence failed"
+                    result["native_state"] = page.evaluate("""async () =>
+                        (await (await fetch('./api/manifest')).json()).filter(r => r[0] === 'state').map(r => r[1])""")
+                    assert any(p.startswith("Data/") for p in result["native_state"]), "Native state was not saved"
                     page.locator("#canvas").screenshot(path=str(output / "title.png"))
                     def key(name):
                         page.keyboard.press(name, delay=80)
@@ -98,6 +105,13 @@ def run(site, output):
                     page.locator("#canvas").screenshot(path=str(output / "gameplay.png"))
                     result["engine"] = page.evaluate("() => window.openitgDiagnostics")
                     assert not errors, errors
+                    page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)
+                    assert page.evaluate("() => !openitgPages.error")
+                    page.reload()
+                    page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu' || window.openitgPagesError", timeout=180000)
+                    assert not page.evaluate("() => window.openitgPagesError || null")
+                    assert page.evaluate("() => openitgPages.stateRows.some(r => r[1].startsWith('Data/'))"), "Saved state not restored on native restart"
+                    result["native_restart"] = True
                     result["passed"] = True
                     browser.close()
             finally:

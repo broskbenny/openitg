@@ -43,7 +43,7 @@ def merge_songs(source, target):
 
 def pack(content, output):
     rows, files, offset = [], {}, 0
-    digest = hashlib.sha256()
+    digest = hashlib.sha256(b"OpenITG sentinel pack v2\0")
     packs = output / "packs"
     packs.mkdir(parents=True)
     with tempfile.TemporaryDirectory(dir=packs) as tmp:
@@ -67,7 +67,7 @@ def pack(content, output):
                     file_digest.update(data)
                     buffer.extend(data)
                     if len(buffer) == CHUNK_SIZE:
-                        (tmp / f"{index}.bin").write_bytes(buffer)
+                        (tmp / f"{index}.bin").write_bytes(b"\x01" + buffer)
                         index += 1
                         buffer.clear()
             # Stable per-file hash in the manifest's mtime field. Native
@@ -75,7 +75,7 @@ def pack(content, output):
             file_hash = int.from_bytes(file_digest.digest()[:4], "big") % 2147483647
             rows.append(["content", name, size, file_hash])
         if buffer:
-            (tmp / f"{index}.bin").write_bytes(buffer)
+            (tmp / f"{index}.bin").write_bytes(b"\x01" + buffer)
         # Content-addressed chunk paths avoid mixing releases in CDN caches.
         digest.update(json.dumps(files, ensure_ascii=False, sort_keys=True).encode())
         version = digest.hexdigest()[:24]
@@ -89,8 +89,17 @@ def pack(content, output):
 def publish(build, content, output):
     output.mkdir(parents=True, exist_ok=False)
     here = Path(__file__).resolve().parent
-    for name in ("openitg.html", "openitg.js", "openitg.wasm"):
+    for name in ("openitg.js", "openitg.wasm"):
         shutil.copyfile(build / name, output / name)
+    # Delay the native entrypoint until the static manifest and saved state
+    # are available. The packaged loopback HTML remains unchanged.
+    html = (build / "openitg.html").read_text(encoding="utf-8")
+    engine = '<script async type="text/javascript" src="openitg.js"></script>'
+    if html.count(engine) != 1:
+        raise ValueError("Unexpected Emscripten engine script tag")
+    (output / "openitg.html").write_text(
+        html.replace(engine, '<script src="pages-runtime.js"></script>'), encoding="utf-8")
+    shutil.copyfile(here / "pages_runtime.js", output / "pages-runtime.js")
     for worker in build.glob("openitg*.worker.js"):
         shutil.copyfile(worker, output / worker.name)
     shutil.copyfile(here / "pages_index.html", output / "index.html")

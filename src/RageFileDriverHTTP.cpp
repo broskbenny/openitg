@@ -18,16 +18,93 @@
 namespace {
 const int RANGE_BYTES = 256 * 1024;
 const int MAX_STATE_BYTES = 32 * 1024 * 1024;
+bool g_pages = false;
+char g_pagesVersion[64] = {0};
+int g_pagesChunkSize = 0;
+
+// Synchronous XHR bypasses service workers. Pages reads actual immutable
+// static pack files; only asynchronous persistence uses the service worker.
+EM_JS(int, BrowserPagesInfo, (char *version, int length), {
+    const p = globalThis.openitgPages;
+    if (!p) return 0;
+    if (!/^[a-f0-9]{24}$/.test(p.manifest.version) ||
+        p.manifest.chunkSize !== 1048576) return -1;
+    stringToUTF8(p.manifest.version, version, length);
+    return p.manifest.chunkSize;
+});
+
+EM_JS(int, BrowserPagesStateRead, (const char *path, void *dest, int length), {
+    const bytes = globalThis.openitgPages.stateFiles.get(UTF8ToString(path).slice(1));
+    if (!bytes || bytes.length !== length) return 0;
+    HEAPU8.set(bytes, dest);
+    return 1;
+});
+
+EM_JS(void, BrowserPagesReleaseSnapshot, (), {
+    globalThis.openitgPages.stateFiles.clear();
+});
+
+EM_JS(void, BrowserPagesPersist, (int type, const char *path, const char *target,
+                                  const void *data, int count), {
+    globalThis.openitgPages.enqueue(type, UTF8ToString(path),
+        target ? UTF8ToString(target) : "", type === 0 ? HEAPU8.slice(data, data + count) : null);
+});
+
+EM_JS(int, BrowserReadPagesRange, (const char *version, int chunkSize,
+                                   int start, int count, void *dest), {
+    try {
+        const cache = globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks = new Map());
+        const prefix = "packs/" + UTF8ToString(version) + "/";
+        let done = 0;
+        while (done < count) {
+            const absolute = start + done, index = Math.floor(absolute / chunkSize);
+            const key = prefix + index + ".bin";
+            let bytes = cache.get(key);
+            if (bytes) cache.delete(key);
+            else {
+                const xhr = new XMLHttpRequest();
+                xhr.open("GET", key, false);
+                const worker = typeof Window === "undefined";
+                if (worker) xhr.responseType = "arraybuffer";
+                else xhr.overrideMimeType("text/plain; charset=x-user-defined");
+                xhr.send(null);
+                if (xhr.status !== 200) return -1;
+                if (worker) bytes = new Uint8Array(xhr.response);
+                else {
+                    const text = xhr.responseText;
+                    bytes = new Uint8Array(text.length);
+                    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 255;
+                }
+                // The pack's first byte is an ASCII sentinel, not payload.
+                // This prevents XHR's text decoder from interpreting a BOM.
+                if (bytes[0] !== 1 || bytes.length > chunkSize + 1) return -1;
+            }
+            cache.set(key, bytes);
+            while (cache.size > 24) cache.delete(cache.keys().next().value);
+            const offset = absolute % chunkSize + 1;
+            const length = Math.min(count - done, bytes.length - offset);
+            if (length <= 0) return -1;
+            HEAPU8.set(bytes.subarray(offset, offset + length), dest + done);
+            done += length;
+        }
+        return count;
+    } catch (e) { console.error("OpenITG static pack read failed", e); return -1; }
+});
 
 // Transfer a length-checked NUL-delimited manifest into Wasm memory.
 // No asset bytes are read here. JSON is parsed by the browser.
 EM_JS(int, BrowserManifestSize, (), {
 	try {
-		const xhr = new XMLHttpRequest();
-		xhr.open('GET', 'api/manifest', false);
-		xhr.send(null);
-		if (xhr.status !== 200) return -1;
-		const rows = JSON.parse(xhr.responseText);
+        const p = globalThis.openitgPages;
+        let rows;
+        if (p) rows = p.manifest.rows.concat(p.stateRows);
+        else {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', 'api/manifest', false);
+            xhr.send(null);
+            if (xhr.status !== 200) return -1;
+            rows = JSON.parse(xhr.responseText);
+        }
 		const fields = [];
 		for (const row of rows) {
 			if (!Array.isArray(row) || (row[0] !== 'content' && row[0] !== 'state') ||
@@ -35,8 +112,12 @@ EM_JS(int, BrowserManifestSize, (), {
 			if (row[2] !== null && (!Number.isSafeInteger(row[2]) || row[2] < 0 || row[2] > 2147483647)) continue;
 			const parts = row[1].split('/');
 			if (parts.some(p => !p || p === '.' || p === '..' || p.includes(String.fromCharCode(92)))) continue;
-			fields.push(row[0], row[1], String(row[2] === null ? -1 : row[2]),
-			            String(Math.trunc(Number(row[3]) || 0) % 2147483647));
+            const offset = p && row[0] === 'content' && row[2] !== null ?
+                p.manifest.files[row[1]]?.[0] : 0;
+            if (!Number.isSafeInteger(offset) || offset < 0 ||
+                offset + (row[2] || 0) > 2147483647) return -1;
+            fields.push(row[0], row[1], String(row[2] === null ? -1 : row[2]),
+                        String(Math.trunc(Number(row[3]) || 0) % 2147483647), String(offset));
 		}
 		const bytes = new TextEncoder().encode(fields.length ? fields.join(String.fromCharCode(0)) + String.fromCharCode(0) : '');
 		globalThis.openitgManifestBytes = bytes;
@@ -139,10 +220,11 @@ CString Key(CString path)
 struct Entry
 {
 	CString path;
-	int size, hash;
+	int size, hash, packOffset;
 	bool state;
-	Entry(): size(-1), hash(0), state(false) {}
-	Entry(const CString &p, int s, int h, bool st): path(p), size(s), hash(h), state(st) {}
+	Entry(): size(-1), hash(0), packOffset(0), state(false) {}
+	Entry(const CString &p, int s, int h, bool st, int offset = 0):
+        path(p), size(s), hash(h), packOffset(offset), state(st) {}
 };
 
 typedef map<CString, Entry> Children;
@@ -178,6 +260,16 @@ class BrowserFilenameDB : public FilenameDB
 {
 	DirectoryIndex m_content, m_state;
 	RageMutex m_metadata, m_mutation;
+    typedef map<CString, vector<unsigned char> > PageFiles;
+    PageFiles m_pagesFiles;
+    struct PageMutation {
+        int type;
+        CString path, target;
+        vector<unsigned char> data;
+        PageMutation(int t, const CString &p, const CString &to = ""):
+            type(t), path(p), target(to) {}
+    };
+    vector<PageMutation> m_pending;
 
 	void Merge(FileSet &fs, const DirectoryIndex &index, const CString &dir)
 	{
@@ -214,8 +306,8 @@ public:
 		const char *p = &buffer[0], *end = p + len;
 		DirectoryIndex content, state;
 		while (p < end) {
-			const char *fields[4];
-			for (int i = 0; i < 4; ++i) {
+			const char *fields[5];
+			for (int i = 0; i < 5; ++i) {
 				if (p >= end) return false;
 				fields[i] = p;
 				const char *zero = static_cast<const char *>(memchr(p, 0, end-p));
@@ -223,7 +315,13 @@ public:
 				p = zero + 1;
 			}
 			const bool st = strcmp(fields[0], "state") == 0;
-			Entry e(CString("/") + fields[1], atoi(fields[2]), atoi(fields[3]), st);
+			Entry e(CString("/") + fields[1], atoi(fields[2]), atoi(fields[3]), st, atoi(fields[4]));
+            if (g_pages && st && e.size >= 0) {
+                vector<unsigned char> &data = m_pagesFiles[e.path];
+                data.resize(e.size);
+                if (!BrowserPagesStateRead(e.path, data.empty() ? NULL : &data[0], e.size))
+                    return false;
+            }
 			AddEntry(st ? state : content, e);
 		}
 		{
@@ -231,9 +329,37 @@ public:
 			m_content.swap(content);
 			m_state.swap(state);
 		}
+        if (g_pages) BrowserPagesReleaseSnapshot();
 		FlushDirCache();
 		return true;
 	}
+
+    int ReadPagesState(const CString &path, int start, int count, void *dest)
+    {
+        LockMut(m_mutation);
+        PageFiles::const_iterator it = m_pagesFiles.find(path);
+        if (it == m_pagesFiles.end() || start < 0 || count < 0 ||
+            size_t(start) + count > it->second.size()) return -1;
+        if (count) memcpy(dest, &it->second[start], count);
+        return count;
+    }
+
+    void FlushPagesState()
+    {
+        if (!g_pages) return;
+        // Move pending operations out under the native lock. The main
+        // browser thread schedules persistence without waiting for JS I/O.
+        vector<PageMutation> pending;
+        {
+            LockMut(m_mutation);
+            pending.swap(m_pending);
+        }
+        for (size_t i = 0; i < pending.size(); ++i) {
+            const PageMutation &p = pending[i];
+            BrowserPagesPersist(p.type, p.path, p.target,
+                p.data.empty() ? NULL : &p.data[0], p.data.size());
+        }
+    }
 
 	bool Find(const CString &path, Entry &entry)
 	{
@@ -257,7 +383,11 @@ public:
 	bool Save(const CString &path, const vector<unsigned char> &data)
 	{
 		LockMut(m_mutation);
-		if (!BrowserPutState(path, data.empty() ? NULL : &data[0], data.size())) return false;
+        if (g_pages) {
+            m_pagesFiles[path] = data;
+            m_pending.push_back(PageMutation(0, path));
+            m_pending.back().data = data;
+        } else if (!BrowserPutState(path, data.empty() ? NULL : &data[0], data.size())) return false;
 		{
 			LockMut(m_metadata);
 			AddEntry(m_state, Entry(path, data.size(), int(time(NULL)), true));
@@ -274,7 +404,15 @@ public:
 			LockMut(m_metadata);
 			if (!Lookup(m_state, path, e)) return false;
 		}
-		if (!BrowserDeleteState(e.path)) return false;
+        if (g_pages) {
+            if (e.size < 0) {
+                const CString prefix = e.path + "/";
+                for (PageFiles::const_iterator it = m_pagesFiles.begin(); it != m_pagesFiles.end(); ++it)
+                    if (it->first.compare(0, prefix.size(), prefix) == 0) return false;
+            }
+            m_pagesFiles.erase(e.path);
+            m_pending.push_back(PageMutation(1, e.path));
+        } else if (!BrowserDeleteState(e.path)) return false;
 		{
 			LockMut(m_metadata);
 			m_state[Key(Dirname(e.path))].erase(Key(Basename(e.path)));
@@ -292,7 +430,33 @@ public:
 			LockMut(m_metadata);
 			if (!Lookup(m_state, oldPath, e)) return false;
 		}
-		if (!BrowserMoveState(e.path, CanonicalPath(newPath))) return false;
+        const CString target = CanonicalPath(newPath);
+        if (g_pages) {
+            if (e.path == target) return true;
+            const CString prefix = e.path + "/";
+            if (target.compare(0, prefix.size(), prefix) == 0) return false;
+            PageFiles moved;
+            for (PageFiles::iterator it = m_pagesFiles.begin(); it != m_pagesFiles.end();) {
+                if (it->first == e.path || it->first.compare(0, prefix.size(), prefix) == 0) {
+                    const CString dest = target + it->first.substr(e.path.size());
+                    moved[dest].swap(it->second);
+                    m_pagesFiles.erase(it++);
+                } else ++it;
+            }
+            if (moved.empty()) return false;
+            for (PageFiles::iterator it = moved.begin(); it != moved.end(); ++it)
+                m_pagesFiles[it->first].swap(it->second);
+            {
+                LockMut(m_metadata);
+                m_state.clear();
+                for (PageFiles::const_iterator it = m_pagesFiles.begin(); it != m_pagesFiles.end(); ++it)
+                    AddEntry(m_state, Entry(it->first, it->second.size(), int(time(NULL)), true));
+            }
+            m_pending.push_back(PageMutation(2, e.path, target));
+            FlushDirCache();
+            return true;
+        }
+        if (!BrowserMoveState(e.path, target)) return false;
 		if (!Reload()) {
 			fprintf(stderr, "OpenITG: state moved but manifest reload failed\n");
 			return false;
@@ -301,14 +465,17 @@ public:
 	}
 };
 
+BrowserFilenameDB *g_pagesDB = NULL;
+
 class HTTPReadFile : public RageFileObj
 {
+    BrowserFilenameDB *m_db;
 	Entry m_entry;
 	int m_pos, m_blockStart;
 	vector<unsigned char> m_block;
 
 public:
-	explicit HTTPReadFile(const Entry &e): m_entry(e), m_pos(0), m_blockStart(-1) {}
+	HTTPReadFile(BrowserFilenameDB *db, const Entry &e): m_db(db), m_entry(e), m_pos(0), m_blockStart(-1) {}
 	int GetFileSize() const { return m_entry.size; }
 	CString GetDisplayPath() const { return m_entry.path; }
 	RageFileBasic *Copy() const { return new HTTPReadFile(*this); }
@@ -327,7 +494,11 @@ protected:
 			if (start != m_blockStart) {
 				const int length = min(RANGE_BYTES, m_entry.size - start);
 				m_block.resize(length);
-				if (BrowserReadRange(m_entry.path, m_entry.state, start, length, m_entry.size, &m_block[0]) != length) {
+                const int read = g_pages ?
+                    (m_entry.state ? m_db->ReadPagesState(m_entry.path, start, length, &m_block[0]) :
+                     BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, m_entry.packOffset + start, length, &m_block[0])) :
+                    BrowserReadRange(m_entry.path, m_entry.state, start, length, m_entry.size, &m_block[0]);
+                if (read != length) {
 					m_blockStart = -1;
 					SetError("HTTP range read failed or file changed");
 					return -1;
@@ -401,17 +572,33 @@ protected:
 };
 } // namespace
 
+void FlushBrowserPagesState()
+{
+    if (g_pagesDB) g_pagesDB->FlushPagesState();
+}
+
 class RageFileDriverHTTP : public RageFileDriver
 {
 	BrowserFilenameDB *DB() { return static_cast<BrowserFilenameDB *>(FDB); }
 public:
 	explicit RageFileDriverHTTP(const CString &root): RageFileDriver(new BrowserFilenameDB)
 	{
-		if (!DB()->Reload()) {
+        g_pagesChunkSize = BrowserPagesInfo(g_pagesVersion, sizeof(g_pagesVersion));
+        g_pages = g_pagesChunkSize > 0;
+		if (g_pagesChunkSize < 0 || !DB()->Reload()) {
 			fprintf(stderr, "OpenITG: cannot load content manifest; open the game through its launcher.\n");
 			exit(1);
 		}
+        if (g_pages) g_pagesDB = DB();
 	}
+
+    ~RageFileDriverHTTP()
+    {
+        if (g_pagesDB == DB()) {
+            DB()->FlushPagesState();
+            g_pagesDB = NULL;
+        }
+    }
 
 	RageFileBasic *Open(const CString &path, int mode, int &err)
 	{
@@ -424,7 +611,7 @@ public:
 		}
 		if (!exists) { err = ENOENT; return NULL; }
 		err = 0;
-		return new HTTPReadFile(e);
+		return new HTTPReadFile(DB(), e);
 	}
 
 	bool Remove(const CString &path) { return DB()->RemoveState(path); }

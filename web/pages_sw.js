@@ -66,7 +66,11 @@ function chunk(m, i) {
     }
     const pending = fetch(new URL("packs/" + m.version + "/" + i + ".bin", base))
         .then(r => { if (!r.ok) throw Error("Content chunk unavailable: " + i); return r.arrayBuffer(); })
-        .then(b => new Uint8Array(b))
+        .then(b => {
+            const bytes = new Uint8Array(b);
+            if (bytes[0] !== 1) throw Error("Invalid static pack sentinel");
+            return bytes.subarray(1);
+        })
         .catch(e => { chunks.delete(key); throw e; });
     chunks.set(key, pending);
     while (chunks.size > MAX_CHUNKS) chunks.delete(chunks.keys().next().value);

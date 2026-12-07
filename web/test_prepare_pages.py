@@ -29,9 +29,10 @@ class TestPagesSongs(unittest.TestCase):
             self.assertNotIn("Songs/.gitkeep", m["files"])
             offset, length = m["files"][path]
             chunks = out / "packs" / m["version"]
-            packed = b"".join((chunks / f"{i}.bin").read_bytes()
+            packed = b"".join((chunks / f"{i}.bin").read_bytes()[1:]
                               for i in range(len(list(chunks.glob("*.bin")))))
             self.assertEqual(packed[offset:offset+length], media)
+            self.assertTrue(all(p.read_bytes()[0] == 1 for p in chunks.glob("*.bin")))
             chart.write_bytes(b"#TITLE:Other;\n#MUSIC:music.ogg;")
             second = root / "second"
             merge_songs(source, second / "Songs")

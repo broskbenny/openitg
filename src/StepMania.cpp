@@ -3,6 +3,7 @@
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
+void FlushBrowserPagesState();
 #endif
 
 //
@@ -1674,6 +1675,7 @@ static void BrowserGameFrame( void *pTimer )
             initialized = true;
         }
         GameFrame( *static_cast<RageTimer *>(pTimer) );
+        FlushBrowserPagesState();
         if (g_bBrowserDiagnostics && !g_bQuitting) {
             Screen *screen = SCREENMAN->GetTopScreen();
             if (screen) {
@@ -1697,6 +1699,7 @@ static void BrowserGameFrame( void *pTimer )
 	{
 		emscripten_cancel_main_loop();
 		GAMESTATE->EndGame();
+        FlushBrowserPagesState();
 		FinishGame();
 	}
 }
