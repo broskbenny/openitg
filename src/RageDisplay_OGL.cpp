@@ -1,7 +1,9 @@
 #include "global.h"
 
 /* ours may be more up-to-date */
-#ifndef __EMSCRIPTEN__
+#ifdef __EMSCRIPTEN__
+#define GL_GLEXT_PROTOTYPES 1
+#else
 #define __glext_h_
 #endif
 
@@ -438,7 +440,9 @@ CString RageDisplay_OGL::Init( VideoModeParams p, bool bAllowUnacceleratedRender
 	LOG->Info( "OGL Max texture size: %i", GetMaxTextureSize() );
 	LOG->Info( "OGL Texture units: %i", g_iMaxTextureUnits );
 	LOG->Info( "OGL Extensions: %s", glGetString(GL_EXTENSIONS) );
+#ifndef __EMSCRIPTEN__
 	LOG->Info( "GLU Version: %s", gluGetString(GLU_VERSION) );
+#endif
 
 	LogGLXDebugInformation();
 
@@ -625,11 +629,17 @@ static void CheckReversePackedPixels()
 
 void SetupExtensions()
 {
+#ifdef __EMSCRIPTEN__
+	// WebGL 1 provides OpenGL ES 2.0 functionality; GLU is not available.
+	g_glVersion = 20;
+	g_gluVersion = 0;
+#else
 	const float fGLVersion = strtof( (const char *) glGetString(GL_VERSION), NULL );
 	g_glVersion = int(roundf(fGLVersion * 10));
 
 	const float fGLUVersion = strtof( (const char *) gluGetString(GLU_VERSION), NULL );
 	g_gluVersion = int(roundf(fGLUVersion * 10));
+#endif
 
 	GLExt.Load( wind );
 
@@ -637,6 +647,14 @@ void SetupExtensions()
 	if( GLExt.glActiveTextureARB != NULL )
 		glGetIntegerv( GL_MAX_TEXTURE_UNITS_ARB, (GLint *) &g_iMaxTextureUnits );
 
+#ifdef __EMSCRIPTEN__
+	// WebGL cannot use desktop proxy textures, color index tables or BGRA uploads.
+	g_bColorIndexTableWorks = false;
+	g_bReversePackedPixelsWorks = false;
+	GLExt.glColorTableEXT = NULL;
+	GLExt.glGetColorTableParameterivEXT = NULL;
+	GLExt.m_bGL_EXT_bgra = false;
+#else
 	CheckPalettedTextures();
 	CheckReversePackedPixels();
 
@@ -654,6 +672,7 @@ void SetupExtensions()
 		else
 			g_bColorIndexTableWorks = true;
 	}
+#endif
 }
 
 void RageDisplay_OGL::ResolutionChanged()
@@ -753,8 +772,10 @@ RageSurface* RageDisplay_OGL::CreateScreenshot()
 
 	FlushGLErrors();
 
+#ifndef __EMSCRIPTEN__
 	glReadBuffer( GL_FRONT );
 	AssertNoGLError();
+#endif
 	
 	glReadPixels(0, 0, wind->GetVideoModeParams().width, wind->GetVideoModeParams().height, GL_RGBA,
 	             GL_UNSIGNED_BYTE, image->pixels);
@@ -1529,11 +1550,20 @@ void RageDisplay_OGL::SetMaterial(
 
 	if( bLighting )
 	{
+#ifdef __EMSCRIPTEN__
+		// The SDK's fixed-function emulation supports ambient but not emission.
+		glMaterialfv( GL_FRONT, GL_AMBIENT, ambient + emissive );
+#else
 		glMaterialfv( GL_FRONT, GL_EMISSION, emissive );
 		glMaterialfv( GL_FRONT, GL_AMBIENT, ambient );
+#endif
 		glMaterialfv( GL_FRONT, GL_DIFFUSE, diffuse );
 		glMaterialfv( GL_FRONT, GL_SPECULAR, specular );
+#ifdef __EMSCRIPTEN__
+		glMaterialfv( GL_FRONT, GL_SHININESS, &shininess );
+#else
 		glMaterialf( GL_FRONT, GL_SHININESS, shininess );
+#endif
 	}
 	else
 	{
@@ -1646,6 +1676,7 @@ RageDisplay::RagePixelFormat RageDisplay_OGL::GetImgPixelFormat( RageSurface* &i
 	return pixfmt;
 }
 
+#ifndef __EMSCRIPTEN__
 /* If we're sending a paletted surface to a non-paletted texture, set the palette. */
 void SetPixelMapForSurface( int glImageFormat, int glTexFormat, const RageSurfacePalette *palette )
 {
@@ -1676,6 +1707,20 @@ void SetPixelMapForSurface( int glImageFormat, int glTexFormat, const RageSurfac
 	ASSERT_M( error == GL_NO_ERROR, GLToString(error) );
 }
 
+#else
+// WebGL 1 lacks UNPACK_ROW_LENGTH. Pack rows only when the input has padding.
+static const void *BrowserTexturePixels(const RageSurface *img, int width, int height, vector<uint8_t> &packed)
+{
+	const size_t row = size_t(width) * 4;
+	if (size_t(img->pitch) == row)
+		return img->pixels;
+	packed.resize(row * size_t(height));
+	for (int y = 0; y < height; ++y)
+		memcpy(&packed[size_t(y) * row], img->pixels + size_t(y) * img->pitch, row);
+	return packed.data();
+}
+#endif
+
 unsigned RageDisplay_OGL::CreateTexture( 
 	RagePixelFormat pixfmt,
 	RageSurface* img,
@@ -1685,10 +1730,19 @@ unsigned RageDisplay_OGL::CreateTexture(
 	ASSERT( img->w == power_of_two(img->w) && img->h == power_of_two(img->h) );
 
 
+#ifdef __EMSCRIPTEN__
+	// Keep all texture allocations compatible with WebGL 1 RGBA/UNSIGNED_BYTE.
+	pixfmt = FMT_RGBA8;
+#endif
 	/* Find the pixel format of the image we've been given. */
 	bool FreeImg;
 	RagePixelFormat imgpixfmt = GetImgPixelFormat( img, FreeImg, img->w, img->h, pixfmt == FMT_PAL );
 
+#ifdef __EMSCRIPTEN__
+	GLenum glTexFormat = GL_RGBA;
+	GLenum glImageFormat = GL_RGBA;
+	GLenum glImageType = GL_UNSIGNED_BYTE;
+#else
 	GLenum glTexFormat = GL_PIXFMT_INFO[pixfmt].internalfmt;
 	GLenum glImageFormat = GL_PIXFMT_INFO[imgpixfmt].format;
 	GLenum glImageType = GL_PIXFMT_INFO[imgpixfmt].type;
@@ -1718,6 +1772,7 @@ unsigned RageDisplay_OGL::CreateTexture(
 		}
 	}
 
+#endif
 	// allocate OpenGL texture resource
 	unsigned int uTexHandle;
 	glGenTextures(1, reinterpret_cast<GLuint*>(&uTexHandle));
@@ -1749,6 +1804,7 @@ unsigned RageDisplay_OGL::CreateTexture(
 
 	SetTextureWrapping( false );
 
+#ifndef __EMSCRIPTEN__
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, img->pitch / img->format->BytesPerPixel);
 
 
@@ -1774,13 +1830,18 @@ unsigned RageDisplay_OGL::CreateTexture(
 		GLExt.glGetColorTableParameterivEXT(GL_TEXTURE_2D, GL_COLOR_TABLE_FORMAT, &RealFormat);
 		ASSERT( RealFormat == GL_RGBA8);	/* This is a case I don't expect to happen. */
 	}
+#endif
 
 
 	
 	{
 		ostringstream s;
 		
+#ifdef __EMSCRIPTEN__
+		s << (bGenerateMipMaps? "glGenerateMipmap":"glTexImage2D");
+#else
 		s << (bGenerateMipMaps? "gluBuild2DMipmaps":"glTexImage2D");
+#endif
 		s << "(format " << GLToString(glTexFormat) <<
 				", " << img->w << "x" <<  img->h <<
 				", format " << GLToString(glImageFormat) <<
@@ -1793,6 +1854,17 @@ unsigned RageDisplay_OGL::CreateTexture(
 
 	FlushGLErrors();
 
+#ifdef __EMSCRIPTEN__
+	vector<uint8_t> packed;
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img->w, img->h, 0,
+		GL_RGBA, GL_UNSIGNED_BYTE, BrowserTexturePixels(img, img->w, img->h, packed));
+	AssertNoGLError();
+	if (bGenerateMipMaps)
+	{
+		glGenerateMipmap(GL_TEXTURE_2D);
+		AssertNoGLError();
+	}
+#else
 	if( bGenerateMipMaps )
 	{
 		GLenum error = gluBuild2DMipmaps(
@@ -1823,6 +1895,7 @@ unsigned RageDisplay_OGL::CreateTexture(
 	}
 
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+#endif
 	glFlush();
 
 	if( FreeImg )
@@ -1842,6 +1915,11 @@ void RageDisplay_OGL::UpdateTexture(
 	bool FreeImg;
 	RagePixelFormat pixfmt = GetImgPixelFormat( img, FreeImg, width, height, false );
 
+#ifdef __EMSCRIPTEN__
+	vector<uint8_t> packed;
+	glTexSubImage2D(GL_TEXTURE_2D, 0, xoffset, yoffset, width, height,
+		GL_RGBA, GL_UNSIGNED_BYTE, BrowserTexturePixels(img, width, height, packed));
+#else
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, img->pitch / img->format->BytesPerPixel);
 
 //	GLenum glTexFormat = GL_PIXFMT_INFO[pixfmt].internalfmt;
@@ -1855,6 +1933,7 @@ void RageDisplay_OGL::UpdateTexture(
 
 	/* Must unset PixelStore when we're done! */
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+#endif
 	glFlush();
 
 	if( FreeImg )
@@ -1909,6 +1988,9 @@ void RageDisplay_OGL::SetAlphaTest( bool b )
  */
 bool RageDisplay_OGL::SupportsSurfaceFormat( RagePixelFormat pixfmt )
 {
+#ifdef __EMSCRIPTEN__
+	return pixfmt == FMT_RGBA8;
+#else
 	switch( GL_PIXFMT_INFO[pixfmt].type )
 	{
 	case GL_UNSIGNED_SHORT_1_5_5_5_REV:
@@ -1916,11 +1998,15 @@ bool RageDisplay_OGL::SupportsSurfaceFormat( RagePixelFormat pixfmt )
 	default:
 		return true;
 	}
+#endif
 }
 
 
 bool RageDisplay_OGL::SupportsTextureFormat( RagePixelFormat pixfmt, bool realtime )
 {
+#ifdef __EMSCRIPTEN__
+	return pixfmt == FMT_RGBA8;
+#else
 	/* If we support a pixfmt for texture formats but not for surface formats, then
 	 * we'll have to convert the texture to a supported surface format before uploading.
 	 * This is too slow for dynamic textures. */
@@ -1937,6 +2023,7 @@ bool RageDisplay_OGL::SupportsTextureFormat( RagePixelFormat pixfmt, bool realti
 	default:
 		return true;
 	}
+#endif
 }
 
 void RageDisplay_OGL::SetSphereEnvironmentMapping( bool b )
