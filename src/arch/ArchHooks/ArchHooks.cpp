@@ -34,11 +34,15 @@ ArchHooks *MakeArchHooks()
 	return new ArchHooks_Browser;
 }
 
-/* Emscripten synchronizes this clock across pthreads. Use the same time
- * base from startup onward, including timers constructed before HOOKS. */
+/* The pthread SDK returns an absolute monotonic epoch (timeOrigin + now).
+ * Keep a shared page-relative origin, initialized by the main runtime's
+ * static timers, so DOM event.timeStamp and game timestamps agree. */
+EM_JS(double, BrowserClockOrigin, (), { return performance.timeOrigin; });
+
 int64_t ArchHooks::GetMicrosecondsSinceStart( bool /* bAccurate */ )
 {
-	return static_cast<int64_t>( emscripten_get_now() * 1000.0 );
+    static const double origin = BrowserClockOrigin();
+    return static_cast<int64_t>((emscripten_get_now() - origin) * 1000.0);
 }
 #else
 #include "Selector_ArchHooks.h"

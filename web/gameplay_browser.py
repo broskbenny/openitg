@@ -58,6 +58,10 @@ def run(build, content, output):
                     page = browser.new_page(viewport={"width": 1280, "height": 960})
                     page.add_init_script("""(() => {
                         window.testPads = [];
+                        window.addEventListener("error", e => {
+                            window.openitgFatal = e.message;
+                            console.error("Runtime exception:", e.message, e.filename, e.lineno, e.colno, e.error?.stack || "");
+                        });
                         Object.defineProperty(navigator, 'getGamepads', {
                             value: () => window.testPads
                         });
@@ -69,9 +73,10 @@ def run(build, content, output):
                     def diagnostic():
                         return page.evaluate("() => window.openitgDiagnostics || {}")
                     def wait_screen(name, timeout=60000):
-                        page.wait_for_function("(name) => window.openitgDiagnostics?.screen === name",
+                        page.wait_for_function("(name) => window.openitgFatal || window.openitgDiagnostics?.screen === name",
                                                arg=name, timeout=timeout)
                         page.wait_for_timeout(1200)
+                        assert not errors, errors
                     def key(name):
                         page.keyboard.press(name, delay=80)
                         page.wait_for_timeout(500)
@@ -125,6 +130,8 @@ def run(build, content, output):
                         }""")
                         result["input_events"] = d["inputs"]
                         presses = [e for e in d["inputs"] if e["pressed"] and e["screen"] == "ScreenGameplay"]
+                        assert all(-1 <= e["age"] < 1000 for e in presses), "Input timestamps use a different clock origin"
+                        result["input_ages_ms"] = [e["age"] for e in presses]
                         assert {0,1}.issubset({e["controller"] for e in presses if e["device"] == 0}), "Missing independent player keyboard inputs"
                         assert {(1,0),(2,1)}.issubset({(e["device"],e["controller"]) for e in presses}), "Missing independent mapped gamepad inputs"
                         assert result["music_advance"] > 1, "Game music clock did not advance"

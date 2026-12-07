@@ -67,6 +67,41 @@
 static bool g_bReversePackedPixelsWorks = true;
 static bool g_bColorIndexTableWorks = true;
 
+#ifdef __EMSCRIPTEN__
+static bool g_bBrowserSphereMap = false;
+static bool g_bBrowserLighting = false;
+static RageMatrix g_BrowserModelView;
+
+/* OpenGL sphere-map texgen, evaluated per vertex rather than calling
+ * Emscripten's unimplemented glTexGeni. Transform normals with the
+ * inverse transpose of the linear model-view transform. */
+static RageVector2 BrowserSphereUV(const RageVector3 &position, const RageVector3 &normal)
+{
+    const float *m = (const float*)&g_BrowserModelView;
+    const RageVector3 a(m[0],m[1],m[2]), b(m[4],m[5],m[6]), c(m[8],m[9],m[10]);
+    const RageVector3 bc(b.y*c.z-b.z*c.y,b.z*c.x-b.x*c.z,b.x*c.y-b.y*c.x);
+    const RageVector3 ca(c.y*a.z-c.z*a.y,c.z*a.x-c.x*a.z,c.x*a.y-c.y*a.x);
+    const RageVector3 ab(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);
+    const float det = a.x*bc.x + a.y*bc.y + a.z*bc.z;
+    RageVector3 u, n;
+    RageVec3TransformCoord(&u, &position, &g_BrowserModelView);
+    if (fabsf(det) < 1e-12f) return RageVector2(0.5f,0.5f);
+    n.x = (bc.x*normal.x+ca.x*normal.y+ab.x*normal.z)/det;
+    n.y = (bc.y*normal.x+ca.y*normal.y+ab.y*normal.z)/det;
+    n.z = (bc.z*normal.x+ca.z*normal.y+ab.z*normal.z)/det;
+    const float un = sqrtf(u.x*u.x+u.y*u.y+u.z*u.z);
+    const float nn = sqrtf(n.x*n.x+n.y*n.y+n.z*n.z);
+    if (un < 1e-12f || nn < 1e-12f) return RageVector2(0.5f,0.5f);
+    u.x/=un; u.y/=un; u.z/=un;
+    n.x/=nn; n.y/=nn; n.z/=nn;
+    const float d = 2*(u.x*n.x+u.y*n.y+u.z*n.z);
+    const float x=u.x-d*n.x, y=u.y-d*n.y, z=u.z-d*n.z+1;
+    const float scale=2*sqrtf(x*x+y*y+z*z);
+    if (scale < 1e-12f) return RageVector2(0.5f,0.5f);
+    return RageVector2(x/scale+0.5f,y/scale+0.5f);
+}
+#endif
+
 /* OpenGL system information that generally doesn't change at runtime. */
 
 /* Range and granularity of points and lines: */
@@ -844,6 +879,9 @@ void RageDisplay_OGL::SendCurrentMatrices()
 	// OpenGL has just "modelView", whereas D3D has "world" and "view"
 	RageMatrix modelView;
 	RageMatrixMultiply( &modelView, GetViewTop(), GetWorldTop() );
+#ifdef __EMSCRIPTEN__
+    g_BrowserModelView = modelView;
+#endif
 	glMatrixMode( GL_MODELVIEW );
 	glLoadMatrixf( (const float*)&modelView );
 
@@ -900,6 +938,18 @@ public:
 		glDisableClientState(GL_COLOR_ARRAY);
 
 		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+#ifdef __EMSCRIPTEN__
+        // Keep indices relative to the original shared vertex arrays.
+        static vector<RageVector2> sphere;
+        if (g_bBrowserSphereMap)
+        {
+            sphere.resize(m_vTexture.size());
+            for (int i = meshInfo.iVertexStart; i < meshInfo.iVertexStart + meshInfo.iVertexCount; ++i)
+                sphere[i] = BrowserSphereUV(m_vPosition[i], m_vNormal[i]);
+            glTexCoordPointer(2, GL_FLOAT, 0, &sphere[0]);
+        }
+        else
+#endif
 		glTexCoordPointer(2, GL_FLOAT, 0, &m_vTexture[0]);
 
 		glEnableClientState(GL_NORMAL_ARRAY);
@@ -1232,10 +1282,15 @@ void RageCompiledGeometryHWOGL::Draw( int iMeshIndex ) const
 
 RageCompiledGeometry* RageDisplay_OGL::CreateCompiledGeometry()
 {
+#ifdef __EMSCRIPTEN__
+    // Client arrays allow per-draw sphere coordinates with the original mesh.
+    return new RageCompiledGeometrySWOGL;
+#else
 	if( GLExt.glGenBuffersARB )
 		return new RageCompiledGeometryHWOGL;
 	else
 		return new RageCompiledGeometrySWOGL;
+#endif
 }
 
 void RageDisplay_OGL::DeleteCompiledGeometry( RageCompiledGeometry* p )
@@ -1380,14 +1435,23 @@ void RageDisplay_OGL::ClearAllTextures()
 
 int RageDisplay_OGL::GetNumTextureUnits()
 {
+#ifdef __EMSCRIPTEN__
+    // Model.cpp already implements diffuse/additive rendering in two passes.
+    return 1;
+#else
 	if( GLExt.glActiveTextureARB == NULL )
 		return 1;
 	else
 		return g_iMaxTextureUnits;
+#endif
 }
 
 void RageDisplay_OGL::SetTexture( int iTextureUnitIndex, RageTexture* pTexture )
 {
+#ifdef __EMSCRIPTEN__
+    if (iTextureUnitIndex != 0) return;
+    if (!pTexture) g_bBrowserSphereMap = false;
+#endif
 	if( GLExt.glActiveTextureARB == NULL )
 	{
 		// multitexture isn't supported.  Ignore all textures except for 0.
@@ -1545,8 +1609,12 @@ void RageDisplay_OGL::SetMaterial(
 	// want Models to have basic color and transparency.
 	// We can do this fake lighting by setting the vertex color.
 	// XXX: unintended: SetLighting must be called before SetMaterial
+#ifdef __EMSCRIPTEN__
+    const bool bLighting = g_bBrowserLighting;
+#else
 	GLboolean bLighting;
 	glGetBooleanv( GL_LIGHTING, &bLighting );
+#endif
 
 	if( bLighting )
 	{
@@ -1573,6 +1641,9 @@ void RageDisplay_OGL::SetMaterial(
 
 void RageDisplay_OGL::SetLighting( bool b )
 {
+#ifdef __EMSCRIPTEN__
+    g_bBrowserLighting = b;
+#endif
 	if( b )	glEnable( GL_LIGHTING );
 	else	glDisable( GL_LIGHTING );
 }
@@ -2028,6 +2099,9 @@ bool RageDisplay_OGL::SupportsTextureFormat( RagePixelFormat pixfmt, bool realti
 
 void RageDisplay_OGL::SetSphereEnvironmentMapping( bool b )
 {
+#ifdef __EMSCRIPTEN__
+    g_bBrowserSphereMap = b;
+#else
 	if( b )
 	{
 		glTexGeni(GL_S, GL_TEXTURE_GEN_MODE, GL_SPHERE_MAP);
@@ -2040,6 +2114,7 @@ void RageDisplay_OGL::SetSphereEnvironmentMapping( bool b )
 		glDisable(GL_TEXTURE_GEN_S);
 		glDisable(GL_TEXTURE_GEN_T);
 	}
+#endif
 }
 
 /*
