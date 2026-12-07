@@ -34,7 +34,7 @@ EM_JS(int, BrowserManifestSize, (), {
 			    typeof row[1] !== 'string' || row[1].includes('\0')) continue;
 			if (row[2] !== null && (!Number.isSafeInteger(row[2]) || row[2] < 0 || row[2] > 2147483647)) continue;
 			const parts = row[1].split('/');
-			if (parts.some(p => !p || p === '.' || p === '..' || p.includes('\\'))) continue;
+			if (parts.some(p => !p || p === '.' || p === '..' || p.includes(String.fromCharCode(92)))) continue;
 			fields.push(row[0], row[1], String(row[2] === null ? -1 : row[2]),
 			            String(Math.trunc(Number(row[3]) || 0) % 2147483647));
 		}

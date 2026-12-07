@@ -40,7 +40,10 @@ jobs:
           set -o pipefail
           # Keep compiling independent translation units to expose all current
           # blockers in one run. Preserve the full build log for diagnosis.
-          emmake make -k -j2 2>&1 | tee browser-build.log | awk '/error:|Error [0-9]|undefined reference|No rule to make|^make\[|^emmake:|^em\+\+ |^emcc / {print; fflush()}'
+          emmake make -k -j4 2>&1 | tee browser-build.log | awk '/error:|Error [0-9]|undefined reference|No rule to make|^make\[|^emmake:|^em\+\+ |^emcc / {print; fflush()}'
+      - name: Show final compiler diagnostics
+        if: failure()
+        run: tail -n 100 browser-build.log 2>/dev/null || true
       - name: Verify executable output
         run: |
           test -s src/openitg.html
