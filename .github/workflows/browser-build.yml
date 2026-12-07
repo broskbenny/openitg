@@ -64,7 +64,7 @@ jobs:
             src/openitg.worker.js
       - name: Install Chromium smoke-test tools
         run: |
-          apt-get install -y --no-install-recommends python3-venv xvfb xauth
+          apt-get install -y --no-install-recommends python3-venv xvfb xauth ffmpeg
           python3 -m venv /tmp/openitg-smoke-env
           /tmp/openitg-smoke-env/bin/pip install playwright==1.51.0 Pillow==11.1.0
           /tmp/openitg-smoke-env/bin/python -m playwright install --with-deps chromium
@@ -76,6 +76,16 @@ jobs:
           cp -a assets/game-data/. /tmp/openitg-smoke-content/
           cp -a assets/patch-data/. /tmp/openitg-smoke-content/
           xvfb-run -a /tmp/openitg-smoke-env/bin/python web/smoke_browser.py --build src --content /tmp/openitg-smoke-content --output browser-smoke
+      - name: Exercise original gameplay and two-player inputs
+        shell: bash
+        run: xvfb-run -a /tmp/openitg-smoke-env/bin/python web/gameplay_browser.py --build src --content /tmp/openitg-smoke-content --output browser-gameplay
+      - name: Upload gameplay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-gameplay
+          path: browser-gameplay/
+          if-no-files-found: ignore
       - name: Upload browser smoke evidence
         if: always()
         uses: actions/upload-artifact@v4

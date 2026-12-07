@@ -72,9 +72,11 @@ EM_JS(int, QueueBrowserAudio, (const int16_t *pcm, int frames, double when), {
         const left = buffer.getChannelData(0);
         const right = buffer.getChannelData(1);
         const offset = pcm >> 1;
+        let nonzero = 0;
         for (let i = 0; i < frames; ++i) {
             left[i] = HEAP16[offset + i * 2] / 32768;
             right[i] = HEAP16[offset + i * 2 + 1] / 32768;
+            if (left[i] || right[i]) nonzero++;
         }
         const node = c.createBufferSource();
         node.buffer = buffer;
@@ -82,6 +84,8 @@ EM_JS(int, QueueBrowserAudio, (const int16_t *pcm, int frames, double when), {
         state.nodes.add(node);
         node.onended = () => { state.nodes.delete(node); node.disconnect(); };
         node.start(when);
+        state.queuedFrames = (state.queuedFrames || 0) + frames;
+        state.nonzeroFrames = (state.nonzeroFrames || 0) + nonzero;
         return 1;
     } catch (e) {
         console.error("OpenITG audio queue failed", e);

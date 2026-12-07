@@ -1446,6 +1446,30 @@ bool HandleGlobalInputs( DeviceInput DeviceI, InputEventType type, GameInput Gam
 	return false;
 }
 
+#ifdef __EMSCRIPTEN__
+// Read-only, opt-in telemetry used by the real-engine integration test.
+EM_JS(int, BrowserDiagnosticsEnabled, (), {
+    return new URLSearchParams(location.search).has("diagnostics") ? 1 : 0;
+});
+EM_JS(void, BrowserDiagnosticsFrame, (const char *name, int p1, int p2, double music, double beat), {
+    const d = globalThis.openitgDiagnostics || (globalThis.openitgDiagnostics = {frames: 0, inputs: [], screens: []});
+    const screen = UTF8ToString(name);
+    if (screen !== d.screen) d.screens.push(screen);
+    d.screen = screen;
+    d.players = [!!p1, !!p2];
+    d.music = music;
+    d.beat = beat;
+    d.frames++;
+});
+EM_JS(void, BrowserDiagnosticsInput, (int device, int button, int pressed, int controller, double stamp, double age), {
+    const d = globalThis.openitgDiagnostics;
+    if (!d) return;
+    d.inputs.push({device, button, pressed: !!pressed, controller, stamp, age, screen: d.screen});
+    if (d.inputs.length > 512) d.inputs.shift();
+});
+static bool g_bBrowserDiagnostics = false;
+#endif
+
 static void HandleInputEvents(float fDeltaTime)
 {
 	INPUTFILTER->Update( fDeltaTime );
@@ -1474,6 +1498,12 @@ static void HandleInputEvents(float fDeltaTime)
 		StyleInput StyleI;
 
 		INPUTMAPPER->DeviceToGame( DeviceI, GameI );
+#ifdef __EMSCRIPTEN__
+        if (g_bBrowserDiagnostics && (type == IET_FIRST_PRESS || type == IET_RELEASE))
+            BrowserDiagnosticsInput(DeviceI.device, DeviceI.button, type == IET_FIRST_PRESS,
+                GameI.IsValid() ? int(GameI.controller) : -1,
+                DeviceI.ts.m_secs * 1000.0 + DeviceI.ts.m_us / 1000.0, DeviceI.ts.Ago() * 1000.0);
+#endif
 		
 		if( GameI.IsValid()  &&  type == IET_FIRST_PRESS )
 			INPUTQUEUE->RememberInput( GameI );
@@ -1617,7 +1647,20 @@ static void GameFrame( RageTimer &timer )
 static void BrowserGameFrame( void *pTimer )
 {
 	if( !g_bQuitting )
-		GameFrame( *static_cast<RageTimer *>(pTimer) );
+    {
+        static bool initialized = false;
+        if (!initialized) {
+            g_bBrowserDiagnostics = BrowserDiagnosticsEnabled();
+            initialized = true;
+        }
+        GameFrame( *static_cast<RageTimer *>(pTimer) );
+        if (g_bBrowserDiagnostics && !g_bQuitting) {
+            Screen *screen = SCREENMAN->GetTopScreen();
+            if (screen)
+                BrowserDiagnosticsFrame(screen->GetName().c_str(), GAMESTATE->IsHumanPlayer(PLAYER_1),
+                    GAMESTATE->IsHumanPlayer(PLAYER_2), GAMESTATE->m_fMusicSeconds, GAMESTATE->m_fSongBeat);
+        }
+    }
 
 	if( g_bQuitting )
 	{

@@ -1,0 +1,157 @@
+"""Exercise the actual WASM engine using a generated song, never user content."""
+import argparse
+import array
+import json
+import math
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import wave
+from playwright.sync_api import sync_playwright
+from serve import Server
+
+def fixture(source, target):
+    shutil.copytree(source, target)
+    for name in ("Songs", "Cache"):
+        shutil.rmtree(target / name, ignore_errors=True)
+    song = target / "Songs" / "Browser Verification" / "Clock Test"
+    song.mkdir(parents=True)
+    with wave.open(str(song / "clock.wav"), "wb") as w:
+        w.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+        w.writeframes(array.array("h", (int(7000 * math.sin(2 * math.pi * 440 * i / 44100))
+                                      for i in range(44100 * 26))).tobytes())
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "testsrc=size=320x240:rate=15", "-t", "26", "-c:v", "mpeg4",
+                    "-pix_fmt", "yuv420p", "-an", str(song / "clock.avi")], check=True)
+    notes = ",\n".join(["1000\n0100\n0010\n0001"] * 12)
+    header = "#TITLE:Browser Clock Test;\n#ARTIST:Generated fixture;\n#MUSIC:clock.wav;\n#OFFSET:0;\n#BPMS:0=120;\n#SAMPLESTART:0;\n#SAMPLELENGTH:10;\n#BGCHANGES:0.000=clock.avi=1.000=0=0=1;\n"
+    chart = "".join(f"#NOTES:dance-single::{difficulty}:3:0,0,0,0,0:\n{notes}\n;\n"
+                    for difficulty in ("Beginner", "Easy", "Medium", "Hard"))
+    (song / "clock.sm").write_text(header + chart)
+    (target / "Data" / "Static.ini").write_text(
+        "[Options]\nShowLogOutput=1\nWindowed=1\nCoinMode=0\nSignProfileData=0\n"
+        "FastLoad=0\nShowCaution=0\nShowInstructions=0\nMenuTimer=0\nEventMode=1\n"
+        "VideoRenderers=opengl\nMovieDrivers=FFMpeg\n")
+    metrics = target / "Themes" / "home" / "metrics.ini"
+    with metrics.open("a") as out:
+        out.write("\n[Common]\nInitialScreen=ScreenTitleMenu\n")
+
+def run(build, content, output):
+    output.mkdir(parents=True, exist_ok=True)
+    result, records, ranges, errors = {}, [], [], []
+    with tempfile.TemporaryDirectory(prefix="openitg-play-") as tmp:
+        tmp = Path(tmp)
+        fixture(content, tmp / "content")
+        state = tmp / "state"
+        with Server(build, tmp / "content", state, port=0) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(headless=False, args=[
+                        "--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle",
+                        "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+                    page = browser.new_page(viewport={"width": 1280, "height": 960})
+                    page.add_init_script("""() => {
+                        window.testPads = [];
+                        Object.defineProperty(navigator, 'getGamepads', {
+                            value: () => window.testPads
+                        });
+                    }""")
+                    page.on("console", lambda m: records.append({"type": m.type, "text": m.text}))
+                    page.on("pageerror", lambda e: errors.append(e.stack or str(e)))
+                    page.on("response", lambda r: ranges.append({"url": r.url, "range": r.headers.get("content-range")})
+                            if r.status == 206 else None)
+                    def diagnostic():
+                        return page.evaluate("() => window.openitgDiagnostics || {}")
+                    def wait_screen(name, timeout=60000):
+                        page.wait_for_function("(name) => window.openitgDiagnostics?.screen === name",
+                                               arg=name, timeout=timeout)
+                        page.wait_for_timeout(1200)
+                    def key(name):
+                        page.keyboard.press(name, delay=80)
+                        page.wait_for_timeout(500)
+                    def picture(name):
+                        page.locator("canvas#canvas").screenshot(path=str(output / (name + ".png")), timeout=15000)
+                    try:
+                        page.goto(f"http://127.0.0.1:{server.server_port}/?diagnostics=1", timeout=60000)
+                        wait_screen("ScreenTitleMenu", 180000)
+                        picture("title")
+                        key("Enter")
+                        wait_screen("ScreenSelectStyle2")
+                        key("ArrowRight")
+                        key("Enter")
+                        wait_screen("ScreenSelectMusic")
+                        result["players"] = diagnostic().get("players")
+                        assert result["players"] == [True, True], "Versus style did not join both players"
+                        picture("song-select")
+                        for _ in range(4):
+                            if diagnostic().get("screen") != "ScreenSelectMusic":
+                                break
+                            key("Enter")
+                            page.wait_for_timeout(2200)
+                        wait_screen("ScreenGameplay", 90000)
+                        picture("gameplay")
+                        page.wait_for_function("() => window.openitgDiagnostics?.music > 0.3", timeout=30000)
+                        start = diagnostic()["music"]
+                        key("ArrowLeft")
+                        key("Numpad4")
+                        page.evaluate("""() => {
+                            window.testPads = [0,1].map(index => ({
+                                index, id:'Verification pad '+index, connected:true, mapping:'standard',
+                                timestamp:performance.now(), axes:[0,0,0,0],
+                                buttons:Array.from({length:17}, (_, i) => ({
+                                    pressed:i===0,value:i===0?1:0,touched:i===0
+                                }))
+                            }));
+                        }""")
+                        page.wait_for_timeout(500)
+                        page.evaluate("""() => window.testPads.forEach(p => {
+                            p.timestamp=performance.now();
+                            p.buttons[0]={pressed:false,value:0,touched:false};
+                        })""")
+                        page.wait_for_timeout(1000)
+                        d = diagnostic()
+                        result["music_advance"] = d["music"] - start
+                        result["audio"] = page.evaluate("""() => {
+                            const a = window.openitgAudio;
+                            return a && {state:a.context.state, output:a.lastOutput,
+                                queued:a.queuedFrames, nonzero:a.nonzeroFrames,
+                                baseLatency:a.context.baseLatency, outputLatency:a.context.outputLatency};
+                        }""")
+                        result["input_events"] = d["inputs"]
+                        presses = [e for e in d["inputs"] if e["pressed"] and e["screen"] == "ScreenGameplay"]
+                        assert {0,1}.issubset({e["controller"] for e in presses if e["device"] == 0}), "Missing independent player keyboard inputs"
+                        assert {1,2}.issubset({e["device"] for e in presses}), "Missing independent gamepad inputs"
+                        assert result["music_advance"] > 1, "Game music clock did not advance"
+                        assert result["audio"]["state"] == "running" and result["audio"]["nonzero"] > 1000, "No actual mixed PCM submitted to Web Audio"
+                        assert any("clock.wav" in r["url"] for r in ranges), "Missing streamed music"
+                        assert any("clock.avi" in r["url"] for r in ranges), "Missing streamed AVI"
+                        assert any("Browser video decoder: mpeg4" in m["text"] for m in records), "AVI decoder was not selected"
+                        picture("active-gameplay")
+                        result["state_files"] = [str(p.relative_to(state)) for p in state.rglob("*") if p.is_file()]
+                        assert any(p.lower().endswith(".ini") for p in result["state_files"]), "No persistent settings written"
+                        assert not errors, errors
+                        result["passed"] = True
+                    finally:
+                        try:
+                            result["last_diagnostics"] = diagnostic()
+                            picture("last-frame")
+                        except Exception:
+                            pass
+                        browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+                for name, value in (("result", {**result, "errors": errors}), ("console", records), ("ranges", ranges)):
+                    (output / (name + ".json")).write_text(json.dumps(value, indent=2))
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("build", "content", "output"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    args = parser.parse_args()
+    run(args.build, args.content, args.output)
