@@ -1447,6 +1447,18 @@ bool HandleGlobalInputs( DeviceInput DeviceI, InputEventType type, GameInput Gam
 }
 
 #ifdef __EMSCRIPTEN__
+// Emscripten SDL force-runs a frame on window unload. Chrome prohibits
+// synchronous XHR during dismissal, so do not run native shutdown there.
+// Preferences and mappings are saved when committed, scores at evaluation.
+EM_JS(void, BrowserInstallPageLifecycle, (), {
+    globalThis.openitgPageDismissing = false;
+    window.addEventListener("pagehide", () => { globalThis.openitgPageDismissing = true; }, true);
+    window.addEventListener("unload", () => { globalThis.openitgPageDismissing = true; }, true);
+    window.addEventListener("pageshow", () => { globalThis.openitgPageDismissing = false; }, true);
+});
+EM_JS(int, BrowserPageDismissing, (), {
+    return globalThis.openitgPageDismissing ? 1 : 0;
+});
 // Read-only, opt-in telemetry used by the real-engine integration test.
 EM_JS(int, BrowserDiagnosticsEnabled, (), {
     return new URLSearchParams(location.search).has("diagnostics") ? 1 : 0;
@@ -1650,6 +1662,10 @@ static void GameFrame( RageTimer &timer )
 /* Let the browser dispatch input, audio and rendering events between frames. */
 static void BrowserGameFrame( void *pTimer )
 {
+    // Browser disposal releases Wasm memory, workers and audio. Native
+    // FinishGame is reserved for an explicit in-game quit while the page
+    // is active, when synchronous reads and writes are still permitted.
+    if (BrowserPageDismissing()) return;
 	if( !g_bQuitting )
     {
         static bool initialized = false;
@@ -1694,6 +1710,7 @@ static void GameLoop()
 	timer.Touch();
 	/* With fps=0, Emscripten uses requestAnimationFrame. The call does not
 	 * return; BrowserGameFrame owns normal shutdown on this platform. */
+    BrowserInstallPageLifecycle();
 	emscripten_set_main_loop_arg( BrowserGameFrame, &timer, 0, true );
 #else
 	RageTimer timer;

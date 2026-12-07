@@ -149,6 +149,10 @@ def run(build, content, output, audio_format, restart):
                         result["input_ages_ms"] = [e["age"] for e in presses]
                         assert {0,1}.issubset({e["controller"] for e in presses if e["device"] == 0}), "Missing independent player keyboard inputs"
                         assert {(1,0),(2,1)}.issubset({(e["device"],e["controller"]) for e in presses}), "Missing independent mapped gamepad inputs"
+                        keymaps = state / "Data" / "Keymaps.ini"
+                        saved_keymaps = keymaps.read_bytes()
+                        assert b"Joy1" in saved_keymaps and b"Joy2" in saved_keymaps, "Hot-plug mappings were not persisted while the page was active"
+                        result["pad_mappings_persisted"] = True
                         assert result["music_advance"] > 1, "Game music clock did not advance"
                         result["audio"]["gameplay_nonzero_frames"] = result["audio"]["nonzero"] - pcm_before
                         assert result["audio"]["state"] == "running" and result["audio"]["gameplay_nonzero_frames"] > 22050, "No sustained mixed PCM during song playback"
@@ -252,6 +256,8 @@ def run(build, content, output, audio_format, restart):
                             # Close the first page and its storage context. A fresh
                             # runtime must read the persisted server-side data.
                             page.context.close()
+                            assert keymaps.read_bytes() == saved_keymaps, "Page dismissal changed committed keymaps"
+                            assert not any("Synchronous XHR in page dismissal" in m["text"] for m in records), "Native engine attempted synchronous I/O during browser dismissal"
                             page = browser.new_page(viewport={"width": 1280, "height": 960})
                             page.on("console", lambda m: records.append({"type": m.type, "text": m.text}))
                             page.on("pageerror", lambda e: errors.append(e.stack or str(e)))
@@ -262,6 +268,9 @@ def run(build, content, output, audio_format, restart):
                             result["restored_profile"] = {k: diagnostic().get(k) for k in saved_profile}
                             assert result["restored_profile"] == saved_profile, "Native profile state was not restored"
                             assert any("/state/Data/MachineProfile/Stats.xml" in url for url in restarted_ranges), "Restart did not read persisted profile"
+                            assert any("/state/Data/Keymaps.ini" in url for url in restarted_ranges), "Restart did not read persisted input mappings"
+                            assert keymaps.read_bytes() == saved_keymaps, "Restart did not preserve saved mappings"
+                            result["dismissal_io_errors"] = 0
                             assert not errors, errors
                             picture("restarted-title")
                             result["profile_restored"] = True

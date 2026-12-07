@@ -179,6 +179,7 @@ public:
             m_game = game;
         }
         int standardIndex = 0;
+        bool mappingsChanged = false;
         for (int i = 0; i < NUM_JOYSTICKS; ++i) {
             float buttons[32], axes[8];
             float levels[NUM_JOYSTICK_BUTTONS] = {};
@@ -187,7 +188,7 @@ public:
             if (padType == 2) {
                 if (!m_seen[i] && game && INPUTMAPPER && PREFSMAN) {
                     if (PREFSMAN->m_bAutoMapOnJoyChange && !strcmp(game->m_szName, "dance"))
-                        MapStandardPad(InputDevice(DEVICE_JOY1+i), standardIndex);
+                        mappingsChanged = MapStandardPad(InputDevice(DEVICE_JOY1+i), standardIndex) || mappingsChanged;
                     m_seen[i] = true;
                 }
                 ++standardIndex;
@@ -212,6 +213,8 @@ public:
                     levels[b] > 0.5f);
             }
         }
+        // Persist both hot-plug mappings in one write, not at page dismissal.
+        if (mappingsChanged) INPUTMAPPER->SaveMappingsToDisk();
         UpdateTimer();
     }
 
@@ -232,11 +235,12 @@ public:
 private:
     // Preserve all existing manual bindings. Standard pads can be used
     // immediately, including when first exposed by Chrome after a button press.
-    void MapStandardPad(InputDevice device, int index)
+    bool MapStandardPad(InputDevice device, int index)
     {
-        if (index >= GAME_CONTROLLER_INVALID) return;
+        if (index >= GAME_CONTROLLER_INVALID) return false;
         for (int b = 0; b < NUM_JOYSTICK_BUTTONS; ++b)
-            if (INPUTMAPPER->IsMapped(DeviceInput(device, b))) return;
+            if (INPUTMAPPER->IsMapped(DeviceInput(device, b))) return false;
+        bool changed = false;
         const GameController controller = static_cast<GameController>(index);
         const struct { int source; GameButton target; } mappings[] = {
             {JOY_15, DANCE_BUTTON_LEFT}, {JOY_16, DANCE_BUTTON_RIGHT},
@@ -253,11 +257,14 @@ private:
                 DeviceInput existing;
                 if (!INPUTMAPPER->GameToDevice(target, slot, existing)) {
                     INPUTMAPPER->SetInputMap(DeviceInput(device, mappings[i].source), target, slot);
+                    changed = true;
                     break;
                 }
             }
         }
-        LOG->Info("Browser standard pad %d mapped to player %d", int(device - DEVICE_JOY1), index+1);
+        if (changed)
+            LOG->Info("Browser standard pad %d mapped to player %d", int(device - DEVICE_JOY1), index+1);
+        return changed;
     }
     const Game *m_game;
     bool m_seen[NUM_JOYSTICKS];
