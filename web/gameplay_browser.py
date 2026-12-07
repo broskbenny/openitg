@@ -35,9 +35,10 @@ def fixture(source, target):
         "[Options]\nShowLogOutput=1\nWindowed=1\nCoinMode=0\nSignProfileData=0\n"
         "FastLoad=0\nShowCaution=0\nShowInstructions=0\nMenuTimer=0\nEventMode=1\n"
         "VideoRenderers=opengl\nMovieDrivers=FFMpeg\n")
+    (target / "Data" / "GamePrefs.ini").write_text("[Options]\nGame=dance\n\n[dance]\nTheme=home\nDefaultModifiers=1.5x, metal, FailOff\n")
     metrics = target / "Themes" / "home" / "metrics.ini"
     with metrics.open("a") as out:
-        out.write("\n[Common]\nInitialScreen=ScreenTitleMenu\n")
+        out.write("\n[Common]\nInitialScreen=ScreenTitleMenu\n\n[ScreenGameplay]\nFailAfter30Misses=0\n")
 
 def run(build, content, output):
     output.mkdir(parents=True, exist_ok=True)
@@ -55,12 +56,12 @@ def run(build, content, output):
                         "--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle",
                         "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
                     page = browser.new_page(viewport={"width": 1280, "height": 960})
-                    page.add_init_script("""() => {
+                    page.add_init_script("""(() => {
                         window.testPads = [];
                         Object.defineProperty(navigator, 'getGamepads', {
                             value: () => window.testPads
                         });
-                    }""")
+                    })()""")
                     page.on("console", lambda m: records.append({"type": m.type, "text": m.text}))
                     page.on("pageerror", lambda e: errors.append(e.stack or str(e)))
                     page.on("response", lambda r: ranges.append({"url": r.url, "range": r.headers.get("content-range")})
@@ -132,6 +133,35 @@ def run(build, content, output):
                         assert any("clock.avi" in r["url"] for r in ranges), "Missing streamed AVI"
                         assert any("Browser video decoder: mpeg4" in m["text"] for m in records), "AVI decoder was not selected"
                         picture("active-gameplay")
+                        # Play real chart notes on both keyboards using the game's
+                        # published beat. Do not inject judgments or alter scoring.
+                        import xml.etree.ElementTree as ET
+                        keys1 = ("ArrowLeft", "ArrowDown", "ArrowUp", "ArrowRight")
+                        keys2 = ("Numpad4", "Numpad2", "Numpad8", "Numpad6")
+                        first = max(0, math.ceil(diagnostic()["beat"] + 0.1))
+                        for beat in range(first, 48):
+                            page.wait_for_function(
+                                "(b) => window.openitgDiagnostics.screen !== 'ScreenGameplay' || window.openitgDiagnostics.beat >= b",
+                                arg=beat - 0.04, timeout=10000)
+                            if diagnostic()["screen"] != "ScreenGameplay":
+                                break
+                            a, b = keys1[beat % 4], keys2[beat % 4]
+                            page.keyboard.down(a)
+                            page.keyboard.down(b)
+                            page.wait_for_timeout(40)
+                            page.keyboard.up(a)
+                            page.keyboard.up(b)
+                        page.wait_for_function(
+                            "() => window.openitgDiagnostics?.screen.startsWith('ScreenEvaluation')", timeout=45000)
+                        picture("evaluation")
+                        result["judged_hits"] = diagnostic()["hits"]
+                        result["scores"] = diagnostic()["scores"]
+                        assert min(result["judged_hits"]) > 0, "Both players must score actual chart judgments"
+                        stats = state / "Data" / "MachineProfile" / "Stats.xml"
+                        assert stats.is_file(), "No persisted machine profile"
+                        root = ET.parse(stats).getroot()
+                        assert any(node.tag == "HighScore" for node in root.iter()), "No saved high score"
+                        result["machine_profile_bytes"] = stats.stat().st_size
                         result["state_files"] = [str(p.relative_to(state)) for p in state.rglob("*") if p.is_file()]
                         assert any(p.lower().endswith(".ini") for p in result["state_files"]), "No persistent settings written"
                         assert not errors, errors

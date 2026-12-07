@@ -1451,7 +1451,7 @@ bool HandleGlobalInputs( DeviceInput DeviceI, InputEventType type, GameInput Gam
 EM_JS(int, BrowserDiagnosticsEnabled, (), {
     return new URLSearchParams(location.search).has("diagnostics") ? 1 : 0;
 });
-EM_JS(void, BrowserDiagnosticsFrame, (const char *name, int p1, int p2, double music, double beat), {
+EM_JS(void, BrowserDiagnosticsFrame, (const char *name, int p1, int p2, double music, double beat, int hits1, int hits2, int score1, int score2), {
     const d = globalThis.openitgDiagnostics || (globalThis.openitgDiagnostics = {frames: 0, inputs: [], screens: []});
     const screen = UTF8ToString(name);
     if (screen !== d.screen) d.screens.push(screen);
@@ -1459,6 +1459,8 @@ EM_JS(void, BrowserDiagnosticsFrame, (const char *name, int p1, int p2, double m
     d.players = [!!p1, !!p2];
     d.music = music;
     d.beat = beat;
+    d.hits = [hits1, hits2];
+    d.scores = [score1, score2];
     d.frames++;
 });
 EM_JS(void, BrowserDiagnosticsInput, (int device, int button, int pressed, int controller, double stamp, double age), {
@@ -1656,9 +1658,18 @@ static void BrowserGameFrame( void *pTimer )
         GameFrame( *static_cast<RageTimer *>(pTimer) );
         if (g_bBrowserDiagnostics && !g_bQuitting) {
             Screen *screen = SCREENMAN->GetTopScreen();
-            if (screen)
+            if (screen) {
+                const PlayerStageStats &p1 = STATSMAN->m_CurStageStats.m_player[PLAYER_1];
+                const PlayerStageStats &p2 = STATSMAN->m_CurStageStats.m_player[PLAYER_2];
+                int hits1 = 0, hits2 = 0;
+                for (int judgment = TNS_GOOD; judgment <= TNS_MARVELOUS; ++judgment) {
+                    hits1 += p1.iTapNoteScores[judgment];
+                    hits2 += p2.iTapNoteScores[judgment];
+                }
                 BrowserDiagnosticsFrame(screen->GetName().c_str(), GAMESTATE->IsHumanPlayer(PLAYER_1),
-                    GAMESTATE->IsHumanPlayer(PLAYER_2), GAMESTATE->m_fMusicSeconds, GAMESTATE->m_fSongBeat);
+                    GAMESTATE->IsHumanPlayer(PLAYER_2), GAMESTATE->m_fMusicSeconds, GAMESTATE->m_fSongBeat,
+                    hits1, hits2, p1.iScore, p2.iScore);
+            }
         }
     }
 

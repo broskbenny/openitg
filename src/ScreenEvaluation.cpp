@@ -267,6 +267,12 @@ void ScreenEvaluation::Init()
 	PerDifficultyAward pdaToShow[NUM_PLAYERS];
 	PeakComboAward pcaToShow[NUM_PLAYERS];
 	CommitScores( stageStats, iPersonalHighScoreIndex, iMachineHighScoreIndex, rc, pdaToShow, pcaToShow );
+#ifdef __EMSCRIPTEN__
+    // Closing a browser tab does not reliably execute native shutdown.
+    // Persist completed stages here, outside the timing-sensitive play loop.
+    if (!PREFSMAN->m_bScreenTestMode && !GAMESTATE->m_bDemonstrationOrJukebox)
+        PROFILEMAN->SaveAllProfiles();
+#endif
 
 	m_bTryExtraStage = 
 		GAMESTATE->HasEarnedExtraStage()  && 

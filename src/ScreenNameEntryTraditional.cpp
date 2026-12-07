@@ -594,6 +594,9 @@ void ScreenNameEntryTraditional::Finish( PlayerNumber pn )
 	TrimLeft( selection, " " );
 
 	GAMESTATE->StoreRankingName( pn, selection );
+#ifdef __EMSCRIPTEN__
+    PROFILEMAN->SaveAllProfiles();
+#endif
 
 	OFF_COMMAND( m_Keyboard[pn] );
 	for( int i = 0; i < (int)m_textAlphabet[pn].size(); ++i )
