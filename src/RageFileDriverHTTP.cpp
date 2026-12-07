@@ -31,14 +31,14 @@ EM_JS(int, BrowserManifestSize, (), {
 		const fields = [];
 		for (const row of rows) {
 			if (!Array.isArray(row) || (row[0] !== 'content' && row[0] !== 'state') ||
-			    typeof row[1] !== 'string' || row[1].includes('\0')) continue;
+			    typeof row[1] !== 'string' || row[1].includes(String.fromCharCode(0))) continue;
 			if (row[2] !== null && (!Number.isSafeInteger(row[2]) || row[2] < 0 || row[2] > 2147483647)) continue;
 			const parts = row[1].split('/');
 			if (parts.some(p => !p || p === '.' || p === '..' || p.includes(String.fromCharCode(92)))) continue;
 			fields.push(row[0], row[1], String(row[2] === null ? -1 : row[2]),
 			            String(Math.trunc(Number(row[3]) || 0) % 2147483647));
 		}
-		const bytes = new TextEncoder().encode(fields.length ? fields.join('\0') + '\0' : '');
+		const bytes = new TextEncoder().encode(fields.length ? fields.join(String.fromCharCode(0)) + String.fromCharCode(0) : '');
 		globalThis.openitgManifestBytes = bytes;
 		return bytes.length;
 	} catch (e) {
@@ -305,23 +305,29 @@ protected:
 
 	int ReadInternal(void *dest, size_t count)
 	{
-		if (!count || m_pos >= m_entry.size) return 0;
-		const int start = (m_pos / RANGE_BYTES) * RANGE_BYTES;
-		if (start != m_blockStart) {
-			const int length = min(RANGE_BYTES, m_entry.size - start);
-			m_block.resize(length);
-			if (BrowserReadRange(m_entry.path, m_entry.state, start, length, m_entry.size, &m_block[0]) != length) {
-				m_blockStart = -1;
-				SetError("HTTP range read failed or file changed");
-				return -1;
+		// RageFileObj may return immediately after one ReadInternal call.
+		// Fill the whole requested span unless we reach actual EOF.
+		const size_t wanted = min(count, size_t(m_entry.size - m_pos));
+		size_t done = 0;
+		while (done < wanted) {
+			const int start = (m_pos / RANGE_BYTES) * RANGE_BYTES;
+			if (start != m_blockStart) {
+				const int length = min(RANGE_BYTES, m_entry.size - start);
+				m_block.resize(length);
+				if (BrowserReadRange(m_entry.path, m_entry.state, start, length, m_entry.size, &m_block[0]) != length) {
+					m_blockStart = -1;
+					SetError("HTTP range read failed or file changed");
+					return -1;
+				}
+				m_blockStart = start;
 			}
-			m_blockStart = start;
+			const int offset = m_pos - m_blockStart;
+			const size_t length = min(wanted - done, m_block.size() - size_t(offset));
+			memcpy(static_cast<unsigned char *>(dest) + done, &m_block[offset], length);
+			m_pos += length;
+			done += length;
 		}
-		const int offset = m_pos - m_blockStart;
-		const size_t length = min(count, m_block.size() - size_t(offset));
-		memcpy(dest, &m_block[offset], length);
-		m_pos += length;
-		return length;
+		return done;
 	}
 
 	int WriteInternal(const void *, size_t) { SetError("Read-only file handle"); return -1; }

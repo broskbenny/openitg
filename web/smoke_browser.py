@@ -29,7 +29,7 @@ def run(build, content, output):
                     ])
                     page = browser.new_page(viewport={"width": 1280, "height": 960})
                     page.on("console", lambda m: records.append({"type": m.type, "text": m.text}))
-                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.on("pageerror", lambda e: errors.append(e.stack or str(e)))
                     def response(res):
                         if res.status == 206 and "/content/" in res.url:
                             ranges.append({"url": res.url, "range": res.headers.get("content-range")})

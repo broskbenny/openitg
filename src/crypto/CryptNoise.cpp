@@ -77,7 +77,7 @@ static int read_dev_urandom(char *buf, int len)
 	while (ngot < len)
 	{
 		ret = read(fd, buf+ngot, len-ngot);
-		if (ret < 0) {
+		if (ret <= 0) {
 			close(fd);
 			return 0;
 		}
@@ -101,19 +101,26 @@ void noise_get_heavy(void (*func) (void *, int))
 	if (read_dev_urandom(buf, 32))
 		func(buf, 32);
 
-#if defined(UNIX)
+#if defined(__EMSCRIPTEN__)
+	// Emscripten backs /dev/urandom with browser cryptographic randomness.
+	// There are no native process pipes; popen returns NULL in the browser.
+#elif defined(UNIX)
 	FILE *fp;
 	int ret;
 
 	fp = popen("ps -axu 2>/dev/null", "r");
-	while ( (ret = fread(buf, 1, sizeof(buf), fp)) > 0)
-		func(buf, ret);
-	pclose(fp);
+	if (fp) {
+		while ( (ret = fread(buf, 1, sizeof(buf), fp)) > 0)
+			func(buf, ret);
+		pclose(fp);
+	}
 
 	fp = popen("ls -al /tmp 2>/dev/null", "r");
-	while ( (ret = fread(buf, 1, sizeof(buf), fp)) > 0)
-		func(buf, ret);
-	pclose(fp);
+	if (fp) {
+		while ( (ret = fread(buf, 1, sizeof(buf), fp)) > 0)
+			func(buf, ret);
+		pclose(fp);
+	}
 #endif
 }
 
