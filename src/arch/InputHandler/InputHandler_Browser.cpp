@@ -4,6 +4,10 @@
  */
 #include "global.h"
 #include "InputHandler.h"
+#include "InputMapper.h"
+#include "GameState.h"
+#include "Game.h"
+#include "PrefsManager.h"
 #include "SDL_utils.h"
 #include "RageLog.h"
 #include <emscripten/emscripten.h>
@@ -82,7 +86,7 @@ EM_JS(int, BrowserReadPad, (int index, float *buttons, float *axes, double *stam
     const now = performance.now();
     const t = pad.timestamp;
     HEAPF64[stamp >> 3] = t > 0 && t <= now ? t : now;
-    return 1;
+    return pad.mapping === "standard" ? 2 : 1;
 });
 
 EM_JS(int, BrowserPadName, (int index, char *name, int capacity), {
@@ -144,9 +148,10 @@ static int BrowserKey(const char *code)
 class InputHandler_Browser : public InputHandler
 {
 public:
-    InputHandler_Browser()
+    InputHandler_Browser(): m_game(NULL)
     {
         memset(m_levels, 0, sizeof(m_levels));
+        memset(m_seen, 0, sizeof(m_seen));
         BrowserInputOpen();
         BrowserScanPads();
     }
@@ -168,11 +173,28 @@ public:
         }
 
         BrowserScanPads();
+        const Game *game = GAMESTATE ? GAMESTATE->GetCurrentGame() : NULL;
+        if (game != m_game) {
+            memset(m_seen, 0, sizeof(m_seen));
+            m_game = game;
+        }
+        int standardIndex = 0;
         for (int i = 0; i < NUM_JOYSTICKS; ++i) {
             float buttons[32], axes[8];
             float levels[NUM_JOYSTICK_BUTTONS] = {};
             RageTimer ts;
-            if (BrowserReadPad(i, buttons, axes, &stamp)) {
+            const int padType = BrowserReadPad(i, buttons, axes, &stamp);
+            if (padType == 2) {
+                if (!m_seen[i] && game && INPUTMAPPER && PREFSMAN) {
+                    if (PREFSMAN->m_bAutoMapOnJoyChange && !strcmp(game->m_szName, "dance"))
+                        MapStandardPad(InputDevice(DEVICE_JOY1+i), standardIndex);
+                    m_seen[i] = true;
+                }
+                ++standardIndex;
+            } else if (!padType) {
+                m_seen[i] = false;
+            }
+            if (padType) {
                 ts = BrowserInputTime(stamp);
                 for (int b = 0; b < 32; ++b)
                     levels[JOY_1 + b] = buttons[b];
@@ -208,6 +230,37 @@ public:
     }
 
 private:
+    // Preserve all existing manual bindings. Standard pads can be used
+    // immediately, including when first exposed by Chrome after a button press.
+    void MapStandardPad(InputDevice device, int index)
+    {
+        if (index >= GAME_CONTROLLER_INVALID) return;
+        for (int b = 0; b < NUM_JOYSTICK_BUTTONS; ++b)
+            if (INPUTMAPPER->IsMapped(DeviceInput(device, b))) return;
+        const GameController controller = static_cast<GameController>(index);
+        const struct { int source; GameButton target; } mappings[] = {
+            {JOY_15, DANCE_BUTTON_LEFT}, {JOY_16, DANCE_BUTTON_RIGHT},
+            {JOY_13, DANCE_BUTTON_UP}, {JOY_14, DANCE_BUTTON_DOWN},
+            {JOY_LEFT, DANCE_BUTTON_LEFT}, {JOY_RIGHT, DANCE_BUTTON_RIGHT},
+            {JOY_UP, DANCE_BUTTON_UP}, {JOY_DOWN, DANCE_BUTTON_DOWN},
+            {JOY_10, GAME_BUTTON_START}, {JOY_9, GAME_BUTTON_SELECT},
+            {JOY_2, GAME_BUTTON_BACK}
+        };
+        for (unsigned i = 0; i < sizeof(mappings)/sizeof(mappings[0]); ++i) {
+            const GameInput target(controller, mappings[i].target);
+            for (int slot = 0; slot < NUM_GAME_TO_DEVICE_SLOTS; ++slot) {
+                if (slot == 2) continue; // Reserved native keyboard defaults.
+                DeviceInput existing;
+                if (!INPUTMAPPER->GameToDevice(target, slot, existing)) {
+                    INPUTMAPPER->SetInputMap(DeviceInput(device, mappings[i].source), target, slot);
+                    break;
+                }
+            }
+        }
+        LOG->Info("Browser standard pad %d mapped to player %d", int(device - DEVICE_JOY1), index+1);
+    }
+    const Game *m_game;
+    bool m_seen[NUM_JOYSTICKS];
     float m_levels[NUM_JOYSTICKS][NUM_JOYSTICK_BUTTONS];
 };
 

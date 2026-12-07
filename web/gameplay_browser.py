@@ -104,14 +104,14 @@ def run(build, content, output):
                                 index, id:'Verification pad '+index, connected:true, mapping:'standard',
                                 timestamp:performance.now(), axes:[0,0,0,0],
                                 buttons:Array.from({length:17}, (_, i) => ({
-                                    pressed:i===0,value:i===0?1:0,touched:i===0
+                                    pressed:i===14,value:i===14?1:0,touched:i===14
                                 }))
                             }));
                         }""")
                         page.wait_for_timeout(500)
                         page.evaluate("""() => window.testPads.forEach(p => {
                             p.timestamp=performance.now();
-                            p.buttons[0]={pressed:false,value:0,touched:false};
+                            p.buttons[14]={pressed:false,value:0,touched:false};
                         })""")
                         page.wait_for_timeout(1000)
                         d = diagnostic()
@@ -125,7 +125,7 @@ def run(build, content, output):
                         result["input_events"] = d["inputs"]
                         presses = [e for e in d["inputs"] if e["pressed"] and e["screen"] == "ScreenGameplay"]
                         assert {0,1}.issubset({e["controller"] for e in presses if e["device"] == 0}), "Missing independent player keyboard inputs"
-                        assert {1,2}.issubset({e["device"] for e in presses}), "Missing independent gamepad inputs"
+                        assert {(1,0),(2,1)}.issubset({(e["device"],e["controller"]) for e in presses}), "Missing independent mapped gamepad inputs"
                         assert result["music_advance"] > 1, "Game music clock did not advance"
                         assert result["audio"]["state"] == "running" and result["audio"]["nonzero"] > 1000, "No actual mixed PCM submitted to Web Audio"
                         assert any("clock.wav" in r["url"] for r in ranges), "Missing streamed music"
