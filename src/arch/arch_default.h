@@ -6,8 +6,7 @@
 	#include "LowLevelWindow/LowLevelWindow_SDL.h"
 	#define DEFAULT_INPUT_DRIVER_LIST "SDL"
 	#define DEFAULT_MOVIE_DRIVER_LIST "FFMpeg,Null"
-	/* A browser audio driver is still required. */
-	#define DEFAULT_SOUND_DRIVER_LIST "Null"
+	#define DEFAULT_SOUND_DRIVER_LIST "Browser,Null"
 
 #elif defined(WINDOWS)
 	#include "ArchHooks/ArchHooks_Win32.h"
