@@ -56,6 +56,27 @@ jobs:
             src/openitg.js
             src/openitg.wasm
             src/openitg.worker.js
+      - name: Install Chromium smoke-test tools
+        run: |
+          apt-get install -y --no-install-recommends python3-venv xvfb xauth
+          python3 -m venv /tmp/openitg-smoke-env
+          /tmp/openitg-smoke-env/bin/pip install playwright==1.51.0 Pillow==11.1.0
+          /tmp/openitg-smoke-env/bin/python -m playwright install --with-deps chromium
+      - name: Render original engine in Chromium
+        shell: bash
+        run: |
+          mkdir -p /tmp/openitg-smoke-content browser-smoke
+          cp -a assets/d4/. /tmp/openitg-smoke-content/
+          cp -a assets/game-data/. /tmp/openitg-smoke-content/
+          cp -a assets/patch-data/. /tmp/openitg-smoke-content/
+          xvfb-run -a /tmp/openitg-smoke-env/bin/python web/smoke_browser.py --build src --content /tmp/openitg-smoke-content --output browser-smoke
+      - name: Upload browser smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-smoke
+          path: browser-smoke/
+          if-no-files-found: ignore
       - name: Upload configure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
