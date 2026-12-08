@@ -37,6 +37,7 @@
 #include "RageSurface_Load.h"
 #include "RageSurfaceUtils_Zoom.h"
 #include <map>
+#include <cmath>
 #include "ScreenDimensions.h" // XXX
 
 /* Windows's broken gl.h defines GL_EXT_paletted_texture incompletely: */
@@ -75,6 +76,10 @@ static bool g_bColorIndexTableWorks = true;
 static bool g_bBrowserSphereMap = false;
 static bool g_bBrowserLighting = false;
 static RageMatrix g_BrowserModelView;
+static RageMatrix g_BrowserProjection;
+static PolygonMode g_BrowserPolygonMode=POLYGON_FILL;
+static CullMode g_BrowserCullMode=CULL_NONE;
+static float g_BrowserLineWidth=1;
 static RageMatrix g_BrowserTextureMatrix;
 // Remember each texture's requested minification mode even when an actor
 // temporarily selects point sampling. Update mipmaps on dynamic uploads.
@@ -933,6 +938,40 @@ CString RageDisplay_OGL::Init( VideoModeParams p, bool bAllowUnacceleratedRender
         DrawCompiledGeometryInternal(geometry,1);
         const bool materialAlphaOK=pixel(left,32,64,96) && pixel(right,0,0,0);
         LOG->Trace("Browser model alpha: %i",materialAlphaOK);
+
+        // A genuine polygon-line draw must leave the interior empty,
+        // cover the requested four framebuffer pixels, honor face culling,
+        // and restore fill drawing afterward. WebGL's no-op glPolygonMode
+        // previously rendered the entire triangle in this first pass.
+        SetMaterial(RageColor(0,0,0,0),RageColor(0,0,0,0),
+            RageColor(1,1,1,1),RageColor(0,0,0,0),0);
+        SetPolygonMode(POLYGON_LINE);
+        SetLineWidth(4);
+        SetCullMode(CULL_BACK);
+        BeginFrame();
+        SetZWrite(false);
+        DrawCompiledGeometryInternal(geometry,1);
+        const int edgeX=video.width/8;
+        const bool outlineWidth=pixel(edgeX-1,255,255,255) &&
+            pixel(edgeX+1,255,255,255) && pixel(edgeX-4,0,0,0) &&
+            pixel(edgeX+4,0,0,0);
+        const bool outlineInterior=pixel(left,0,0,0);
+        SetCullMode(CULL_FRONT);
+        BeginFrame();
+        SetZWrite(false);
+        DrawCompiledGeometryInternal(geometry,1);
+        const bool outlineCull=pixel(edgeX,0,0,0);
+        SetCullMode(CULL_BACK);
+        SetPolygonMode(POLYGON_FILL);
+        SetLineWidth(1);
+        BeginFrame();
+        SetZWrite(false);
+        DrawCompiledGeometryInternal(geometry,1);
+        const bool outlineFill=pixel(left,255,255,255) && pixel(edgeX-4,0,0,0);
+        const bool outlineGL=glGetError()==GL_NO_ERROR;
+        SetCullMode(CULL_NONE);
+        LOG->Trace("Browser outline checks: width=%i interior=%i cull=%i fill=%i GL=%i",
+            outlineWidth,outlineInterior,outlineCull,outlineFill,outlineGL);
         DeleteCompiledGeometry(geometry);
 
         // A visible final quad after the batch boundary ensures no dropped
@@ -1454,6 +1493,202 @@ struct BrowserModelVertex
     RageVector2 t;
 };
 static_assert(sizeof(BrowserModelVertex)==32,"Unexpected browser model layout");
+
+// Invert the complete projection/model-view matrix so line expansion in
+// framebuffer pixels can be submitted through the original fixed-function
+// pipeline. Unlike drawing in identity clip space this retains lighting,
+// texture matrices and perspective interpolation.
+static bool BrowserInverseMatrix(const RageMatrix& matrix,RageMatrix& inverse)
+{
+    double a[4][8]={};
+    for (int r=0;r<4;++r)
+    {
+        for (int c=0;c<4;++c) a[r][c]=matrix.m[r][c];
+        a[r][r+4]=1;
+    }
+    for (int c=0;c<4;++c)
+    {
+        int pivot=c;
+        for (int r=c+1;r<4;++r)
+            if (std::fabs(a[r][c])>std::fabs(a[pivot][c])) pivot=r;
+        if (!(std::fabs(a[pivot][c])>1e-14)) return false;
+        for (int k=0;k<8;++k) std::swap(a[c][k],a[pivot][k]);
+        const double divisor=a[c][c];
+        for (int k=0;k<8;++k) a[c][k]/=divisor;
+        for (int r=0;r<4;++r)
+        {
+            if (r==c) continue;
+            const double factor=a[r][c];
+            for (int k=0;k<8;++k) a[r][k]-=factor*a[c][k];
+        }
+    }
+    for (int r=0;r<4;++r)
+        for (int c=0;c<4;++c)
+            inverse.m[r][c]=float(a[r][c+4]);
+    return true;
+}
+
+struct BrowserOutlineVertex
+{
+    RageVector4 clip;
+    RageVector3 normal;
+    RageVector2 uv;
+};
+
+static float BrowserClipDistance(const RageVector4& p,int plane)
+{
+    switch (plane)
+    {
+        case 0: return p.w+p.x;
+        case 1: return p.w-p.x;
+        case 2: return p.w+p.y;
+        case 3: return p.w-p.y;
+        case 4: return p.w+p.z;
+        default: return p.w-p.z;
+    }
+}
+
+// Clip before dividing by w. Edges crossing the eye/near plane must
+// never produce enormous or reversed screen-space line triangles.
+static int BrowserClipTriangle(BrowserOutlineVertex (&polygon)[12])
+{
+    int count=3;
+    BrowserOutlineVertex clipped[12];
+    for (int plane=0;plane<6 && count;++plane)
+    {
+        int out=0;
+        BrowserOutlineVertex previous=polygon[count-1];
+        float d0=BrowserClipDistance(previous.clip,plane);
+        for (int i=0;i<count;++i)
+        {
+            const BrowserOutlineVertex& current=polygon[i];
+            const float d1=BrowserClipDistance(current.clip,plane);
+            if ((d0>=0)!=(d1>=0))
+            {
+                const float t=d0/(d0-d1);
+                ASSERT(out<12);
+                BrowserOutlineVertex& intersection=clipped[out++];
+                intersection.clip=previous.clip*(1-t)+current.clip*t;
+                intersection.normal=previous.normal*(1-t)+current.normal*t;
+                intersection.uv=previous.uv*(1-t)+current.uv*t;
+            }
+            if (d1>=0)
+            {
+                ASSERT(out<12);
+                clipped[out++]=current;
+            }
+            previous=current;
+            d0=d1;
+        }
+        count=out;
+        std::copy(clipped,clipped+count,polygon);
+    }
+    return count;
+}
+
+static bool BrowserOutlineCorner(const BrowserOutlineVertex& source,float x,float y,
+                                 const RageMatrix& inverse,BrowserModelVertex& target)
+{
+    RageVector4 clip=source.clip,object;
+    clip.x+=x*clip.w;
+    clip.y+=y*clip.w;
+    RageVec4TransformCoord(&object,&clip,&inverse);
+    if (!(fabsf(object.w)>1e-8f)) return false;
+    target.p=RageVector3(object.x/object.w,object.y/object.w,object.z/object.w);
+    target.n=source.normal;
+    target.t=source.uv;
+    return std::isfinite(target.p.x) && std::isfinite(target.p.y) && std::isfinite(target.p.z);
+}
+
+static void BrowserDrawModelOutline(const BrowserModelVertex* vertices,
+                                    const msTriangle* triangles,int count)
+{
+    RageMatrix mvp,inverse;
+    RageMatrixMultiply(&mvp,&g_BrowserProjection,&g_BrowserModelView);
+    if (!BrowserInverseMatrix(mvp,inverse)) return;
+    GLint viewport[4];
+    glGetIntegerv(GL_VIEWPORT,viewport);
+    if (viewport[2]<=0 || viewport[3]<=0) return;
+    const float width=viewport[2],height=viewport[3];
+    // Clip/cull the source polygon, not the triangles used to rasterize
+    // its boundary. Keep original GL culling for the subsequent fill pass.
+    glDisable(GL_CULL_FACE);
+    static vector<BrowserModelVertex> batch;
+    batch.clear();
+    auto flush=[&]() {
+        if (batch.empty()) return;
+        const GLsizei stride=sizeof(BrowserModelVertex);
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glVertexPointer(3,GL_FLOAT,stride,&batch[0].p);
+        glDisableClientState(GL_COLOR_ARRAY);
+        glEnableClientState(GL_NORMAL_ARRAY);
+        glNormalPointer(GL_FLOAT,stride,&batch[0].n);
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        glTexCoordPointer(2,GL_FLOAT,stride,&batch[0].t);
+        glDrawArrays(GL_TRIANGLES,0,batch.size());
+        batch.clear();
+    };
+    for (int i=0;i<count;++i)
+    {
+        BrowserOutlineVertex polygon[12];
+        for (int k=0;k<3;++k)
+        {
+            const BrowserModelVertex& v=vertices[triangles[i].nVertexIndices[k]];
+            const RageVector4 object(v.p.x,v.p.y,v.p.z,1);
+            RageVec4TransformCoord(&polygon[k].clip,&object,&mvp);
+            polygon[k].normal=v.n;
+            polygon[k].uv=v.t;
+        }
+        const int corners=BrowserClipTriangle(polygon);
+        if (corners<3) continue;
+        bool valid=true;
+        for (int k=0;k<corners;++k)
+            valid=valid && polygon[k].clip.w>1e-7f;
+        if (!valid) continue;
+        float area=0;
+        for (int k=0;k<corners;++k)
+        {
+            const RageVector4& a=polygon[k].clip;
+            const RageVector4& b=polygon[(k+1)%corners].clip;
+            area+=(a.x*b.y-a.y*b.x)/(a.w*b.w);
+        }
+        if (!(fabsf(area)>1e-12f) ||
+            (g_BrowserCullMode==CULL_BACK && area<0) ||
+            (g_BrowserCullMode==CULL_FRONT && area>0))
+            continue;
+
+        for (int k=0;k<corners;++k)
+        {
+            const BrowserOutlineVertex& a=polygon[k];
+            const BrowserOutlineVertex& b=polygon[(k+1)%corners];
+            const float dx=(b.clip.x/b.clip.w-a.clip.x/a.clip.w)*width*0.5f;
+            const float dy=(b.clip.y/b.clip.w-a.clip.y/a.clip.w)*height*0.5f;
+            const float length=sqrtf(dx*dx+dy*dy);
+            if (!(length>1e-6f)) continue;
+            // Half-width expressed in NDC; use square caps so adjoining
+            // polygon edges do not leave small holes at their vertices.
+            const float tx=dx/length*g_BrowserLineWidth/width;
+            const float ty=dy/length*g_BrowserLineWidth/height;
+            const float nx=-dy/length*g_BrowserLineWidth/width;
+            const float ny=dx/length*g_BrowserLineWidth/height;
+            BrowserModelVertex v[4];
+            if (!BrowserOutlineCorner(a,-tx+nx,-ty+ny,inverse,v[0]) ||
+                !BrowserOutlineCorner(a,-tx-nx,-ty-ny,inverse,v[1]) ||
+                !BrowserOutlineCorner(b, tx-nx, ty-ny,inverse,v[2]) ||
+                !BrowserOutlineCorner(b, tx+nx, ty+ny,inverse,v[3]))
+                continue;
+            batch.push_back(v[0]); batch.push_back(v[1]); batch.push_back(v[2]);
+            batch.push_back(v[0]); batch.push_back(v[2]); batch.push_back(v[3]);
+            if (batch.size()>=8190) flush();
+        }
+    }
+    flush();
+    if (g_BrowserCullMode!=CULL_NONE)
+    {
+        glEnable(GL_CULL_FACE);
+        glCullFace(g_BrowserCullMode==CULL_BACK?GL_BACK:GL_FRONT);
+    }
+}
 #endif
 
 void RageDisplay_OGL::SendCurrentMatrices()
@@ -1468,6 +1703,7 @@ void RageDisplay_OGL::SendCurrentMatrices()
 	RageMatrixMultiply( &modelView, GetViewTop(), GetWorldTop() );
 #ifdef __EMSCRIPTEN__
     g_BrowserModelView = modelView;
+    g_BrowserProjection = projection;
     g_BrowserTextureMatrix = *GetTextureTop();
 #endif
 	glMatrixMode( GL_MODELVIEW );
@@ -1583,14 +1819,20 @@ public:
             glMatrixMode(GL_TEXTURE);
             glLoadIdentity();
         }
-        // Each local uint16 vertex address fits the 2 MiB vertex upload.
-        // Bound index uploads independently, including unusually large meshes.
-        const int limit=8192;
-        for (int first=0; first<meshInfo.iTriangleCount; first+=limit)
+        if (g_BrowserPolygonMode==POLYGON_LINE)
+            BrowserDrawModelOutline(vertices,&m_vTriangles[meshInfo.iTriangleStart],
+                                    meshInfo.iTriangleCount);
+        else
         {
-            const int n=min(limit,meshInfo.iTriangleCount-first);
-            glDrawElements(GL_TRIANGLES,n*3,GL_UNSIGNED_SHORT,
-                &m_vTriangles[meshInfo.iTriangleStart+first]);
+            // Each local uint16 vertex address fits the 2 MiB vertex upload.
+            // Bound index uploads independently, including unusually large meshes.
+            const int limit=8192;
+            for (int first=0; first<meshInfo.iTriangleCount; first+=limit)
+            {
+                const int n=min(limit,meshInfo.iTriangleCount-first);
+                glDrawElements(GL_TRIANGLES,n*3,GL_UNSIGNED_SHORT,
+                    &m_vTriangles[meshInfo.iTriangleStart+first]);
+            }
         }
         if (scaled)
             glLoadMatrixf((const float*)&g_BrowserTextureMatrix);
@@ -2379,6 +2621,9 @@ void RageDisplay_OGL::SetLightDirectional(
 
 void RageDisplay_OGL::SetCullMode( CullMode mode )
 {
+#ifdef __EMSCRIPTEN__
+    g_BrowserCullMode=mode;
+#endif
 	switch( mode )
 	{
 	case CULL_BACK:
@@ -2725,6 +2970,9 @@ void RageDisplay_OGL::UpdateTexture(
 
 void RageDisplay_OGL::SetPolygonMode( PolygonMode pm )
 {
+#ifdef __EMSCRIPTEN__
+    g_BrowserPolygonMode=pm;
+#else
 	GLenum m;
 	switch( pm )
 	{
@@ -2733,11 +2981,16 @@ void RageDisplay_OGL::SetPolygonMode( PolygonMode pm )
 	default:	ASSERT(0);	return;
 	}
 	glPolygonMode( GL_FRONT_AND_BACK, m );
+#endif
 }
 
 void RageDisplay_OGL::SetLineWidth( float fWidth )
 {
+#ifdef __EMSCRIPTEN__
+    g_BrowserLineWidth=std::isfinite(fWidth) && fWidth>0 ? fWidth : 1;
+#else
 	glLineWidth( fWidth );
+#endif
 }
 
 CString RageDisplay_OGL::GetTextureDiagnostics( unsigned id ) const

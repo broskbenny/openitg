@@ -101,6 +101,13 @@ Remaining 03: test JPEG (RGB/gray), real decoded-image GPU pixel output, alpha i
 - Resolve parent hierarchy independent of file order, reject missing/cyclic parents and referenced bone indices, map animation bones by bind name, re-evaluate same-animation restarts, normalize reverse/large frame changes. Native fixtures load two actors sharing mesh, animate translation-only parent with unkeyed rotated child, check positions/normals, restart, reverse, switch to reordered bones and verify original data unchanged. This batch is unverified until exact CI passes.
 - Next: verify c217b0e and this batch, then cel outline (not generic 1px lines), actual model noteskins and glyph/actor paths. Remaining broad audit not complete.
 
+## Batch 02/04 continued — polygon-line outlines
+
+- Recovery c217b0e artifact 16208597298: same isolated compiled-function probe passes eight seeks, including -.125 → .875 seconds and UV 2.875, -2.125, exact loops and a large positive seek. Native WAV gameplay passed at time of this batch; MP3/Ogg and remaining targets still running.
+- Actual SDK _glPolygonMode is empty; WebGL supports only narrow aliased lines on tested implementation. Confirmed direct caller Model::DrawCelShaded via DancingCharacters when CelShadeModels is enabled; the cel noteskin name alone is not evidence that it uses this path.
+- Emulate polygon line in browser compiled-model path using projected polygon boundaries, clip homogeneous vertices before perspective divide, cull source faces, expand into requested pixel-width triangles with square caps, transform back through inverse MVP so original material/UV/depth pipeline remains active. Bounded interleaved batches; restore culling and normal fill path. Desktop GL path unchanged. Native framebuffer oracle checks 4px thickness, empty interior, culling, fill restoration and no GL errors. Perspective/near-plane and actual cel-character capture still require verification; rasterization is not claimed pixel-identical to desktop.
+- Next: verify skinning 3a66cce (48145481307) and outline exact builds; audit remaining material blend/scroll and font/actor paths. No user song changes.
+
 ## Resume procedure
 
 1. Read this ledger and check master + current Browser build Actions results. Find current batch commit in git history; check wasm, Windows, Pages job logs and artifacts. Do not claim pixel tests passed until exact commit did. If a new check fails, inspect output and fix real defect or incorrect test premise, never just remove assertions.
