@@ -50,6 +50,9 @@ public:
 
 	void	AdvanceFrame (float dt);
 	void	DrawCelShaded();
+#ifdef __EMSCRIPTEN__
+    static void CheckBrowserSkinning(const CString& directory);
+#endif
 
 	virtual int GetNumStates() const;
 	virtual void SetState( int iNewState );
@@ -74,8 +77,15 @@ private:
 	map<CString,msAnimation>	m_mapNameToAnimation;
 	const msAnimation*				m_pCurAnimation;
 
-	static void SetBones( const msAnimation* pAnimation, float fFrame, vector<myBone_t> &vpBones );
+	void SetBones( const msAnimation* pAnimation, float fFrame, vector<myBone_t> &vpBones );
 	vector<myBone_t>	m_vpBones;
+    // The geometry cache contains original model-space positions/normals.
+    // Bind pose and animation transforms belong to this model instance.
+    bool m_bBindPoseReady;
+    vector<CString> m_vBindNames;
+    vector<RageMatrix> m_vBindInverse, m_vSkinMatrices;
+    vector<int> m_vBindToAnimation, m_vBoneParents, m_vBoneOrder;
+    void UpdateSkinMatrices();
 
 	// If any vertex has a bone weight, then then render from m_pTempGeometry.  
 	// Otherwise, render directly from m_pGeometry.

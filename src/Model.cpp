@@ -8,6 +8,8 @@
 #include <cerrno>
 #include "ModelManager.h"
 #include "Foreach.h"
+#include "RageLog.h"
+#include <cmath>
 
 // lua start
 LUA_REGISTER_CLASS( Model )
@@ -29,6 +31,7 @@ Model::Model ()
 	m_fDefaultAnimationRate = 1;
 	m_fCurAnimationRate = 1;
 	m_pTempGeometry = NULL;
+    m_bBindPoseReady = false;
 }
 
 Model::~Model ()
@@ -44,6 +47,13 @@ void Model::Clear ()
 		m_pGeometry = NULL;
 	}
 	m_vpBones.clear();
+    m_bBindPoseReady=false;
+    m_vBindNames.clear();
+    m_vBindInverse.clear();
+    m_vSkinMatrices.clear();
+    m_vBindToAnimation.clear();
+    m_vBoneParents.clear();
+    m_vBoneOrder.clear();
 	m_Materials.clear();
 	m_mapNameToAnimation.clear();
 	m_pCurAnimation = NULL;
@@ -125,12 +135,8 @@ void Model::LoadPieces( CString sMeshesPath, CString sMaterialsPath, CString sBo
 				sMeshesPath.c_str(), pMesh->szName, pMesh->nMaterialIndex, m_Materials.size() );
 	}
 
-	if( LoadMilkshapeAsciiBones( DEFAULT_ANIMATION_NAME, sBonesPath ) )
-		PlayAnimation( DEFAULT_ANIMATION_NAME );
-
-
 	//
-    // Setup temp vertices (if necessary)
+    // Allocate the per-instance geometry before evaluating the first pose.
 	//
 	if( m_pGeometry->HasAnyPerVertexBones() )
 	{
@@ -138,6 +144,8 @@ void Model::LoadPieces( CString sMeshesPath, CString sMaterialsPath, CString sBo
 		m_pTempGeometry = DISPLAY->CreateCompiledGeometry();
 		m_pTempGeometry->Set( m_vTempMeshes, this->MaterialsNeedNormals() );
 	}
+    if (LoadMilkshapeAsciiBones(DEFAULT_ANIMATION_NAME,sBonesPath))
+        PlayAnimation(DEFAULT_ANIMATION_NAME);
 }
 
 void Model::LoadFromNode( const CString& sDir, const XNode* pNode )
@@ -509,7 +517,7 @@ void Model::DrawMesh( int i ) const
 	{
 		DISPLAY->PushMatrix();
 
-		const RageMatrix &mat = m_vpBones[pMesh->nBoneIndex].mFinal;
+		const RageMatrix &mat = m_vSkinMatrices[pMesh->nBoneIndex];
 		DISPLAY->PreMultMatrix( mat );
 	}
 
@@ -527,80 +535,129 @@ void Model::SetDefaultAnimation( CString sAnimation, float fPlayRate )
 	m_fDefaultAnimationRate = fPlayRate;
 }
 
+// Parent-first order is required for both rest and animated transforms.
+static void BuildBoneOrder(const msAnimation& animation,vector<int>& parents,vector<int>& order)
+{
+    const int count=animation.Bones.size();
+    parents.resize(count);
+    order.clear();
+    vector<bool> done(count,false);
+    for (int i=0;i<count;++i)
+    {
+        const msBone& bone=animation.Bones[i];
+        if (!bone.szName[0] || animation.FindBoneByName(bone.szName)!=i)
+            RageException::Throw("Empty or duplicate model bone name '%s'",bone.szName);
+        parents[i]=bone.szParentName[0]?animation.FindBoneByName(bone.szParentName):-1;
+        if (bone.szParentName[0] && parents[i]<0)
+            RageException::Throw("Model bone '%s' has unknown parent '%s'",bone.szName,bone.szParentName);
+    }
+    while (int(order.size())<count)
+    {
+        const size_t before=order.size();
+        for (int i=0;i<count;++i)
+            if (!done[i] && (parents[i]<0 || done[parents[i]]))
+            {
+                order.push_back(i);
+                done[i]=true;
+            }
+        if (before==order.size())
+            RageException::Throw("Cyclic model bone hierarchy");
+    }
+}
+
+// The rest transform is rigid (rotation + translation). Transpose only
+// the rotation, then transform the negative translation by that inverse.
+static RageMatrix InverseBindMatrix(const RageMatrix& absolute)
+{
+    RageMatrix inv;
+    RageMatrixIdentity(&inv);
+    for (int r=0;r<3;++r)
+        for (int c=0;c<3;++c)
+            inv.m[r][c]=absolute.m[c][r];
+    const RageVector3 negative(-absolute.m[3][0],-absolute.m[3][1],-absolute.m[3][2]);
+    RageVector3 offset;
+    RageVec3TransformNormal(&offset,&negative,&inv);
+    inv.m[3][0]=offset.x; inv.m[3][1]=offset.y; inv.m[3][2]=offset.z;
+    return inv;
+}
+
 void Model::PlayAnimation( CString sAniName, float fPlayRate )
 {
-	if( m_mapNameToAnimation.find(sAniName) == m_mapNameToAnimation.end() )
-		return;
+    const auto found=m_mapNameToAnimation.find(sAniName);
+    if (!m_pGeometry || found==m_mapNameToAnimation.end())
+        return;
+    const msAnimation* next=&found->second;
+    m_fCurFrame=0;
+    m_fCurAnimationRate=fPlayRate;
 
-	const msAnimation *pNewAnimation = &m_mapNameToAnimation[sAniName];
+    if (m_pCurAnimation!=next || !m_bBindPoseReady)
+    {
+        BuildBoneOrder(*next,m_vBoneParents,m_vBoneOrder);
+        m_vpBones.resize(next->Bones.size());
+        for (int i : m_vBoneOrder)
+        {
+            const msBone& bone=next->Bones[i];
+            myBone_t& transform=m_vpBones[i];
+            RageMatrixAngles(&transform.mRelative,bone.Rotation);
+            transform.mRelative.m[3][0]=bone.Position.x;
+            transform.mRelative.m[3][1]=bone.Position.y;
+            transform.mRelative.m[3][2]=bone.Position.z;
+            const int parent=m_vBoneParents[i];
+            if (parent<0)
+                transform.mAbsolute=transform.mRelative;
+            else
+                RageMatrixMultiply(&transform.mAbsolute,&m_vpBones[parent].mAbsolute,&transform.mRelative);
+        }
 
-	m_fCurFrame = 0;
-	m_fCurAnimationRate = fPlayRate;
+        // Capture the original mesh's bind skeleton only once, not every
+        // time an animation changes or a second actor loads the same mesh.
+        if (!m_bBindPoseReady)
+        {
+            m_vBindNames.resize(next->Bones.size());
+            m_vBindInverse.resize(next->Bones.size());
+            for (unsigned i=0;i<next->Bones.size();++i)
+            {
+                m_vBindNames[i]=next->Bones[i].szName;
+                m_vBindInverse[i]=InverseBindMatrix(m_vpBones[i].mAbsolute);
+            }
+            m_vSkinMatrices.resize(m_vBindInverse.size());
+            m_bBindPoseReady=true;
+        }
+        m_vBindToAnimation.resize(m_vBindNames.size());
+        for (unsigned i=0;i<m_vBindNames.size();++i)
+            m_vBindToAnimation[i]=next->FindBoneByName(m_vBindNames[i].c_str());
 
-	if ( m_pCurAnimation == pNewAnimation )
-		return;
+        // Mesh indices refer to bind-skeleton order, not the current
+        // animation's file order. Reject missing weighted bones.
+        auto validate=[&](int bone) {
+            if (bone!=-1 && (bone<0 || bone>=int(m_vBindToAnimation.size()) ||
+                m_vBindToAnimation[bone]<0))
+                RageException::Throw("Animation '%s' lacks referenced model bone %i",sAniName.c_str(),bone);
+        };
+        for (const msMesh& mesh : m_pGeometry->m_Meshes)
+        {
+            validate(mesh.nBoneIndex);
+            for (const RageModelVertex& vertex : mesh.Vertices)
+                validate(vertex.bone);
+        }
+        m_pCurAnimation=next;
+    }
+    // Restarting the same animation also evaluates frame zero immediately.
+    SetBones(m_pCurAnimation,m_fCurFrame,m_vpBones);
+    UpdateSkinMatrices();
+    UpdateTempGeometry();
+}
 
-	m_pCurAnimation = pNewAnimation;
-
-	// setup bones
-	unsigned nBoneCount = m_pCurAnimation->Bones.size();
-	m_vpBones.resize( nBoneCount );
-
-	for( unsigned i = 0; i < nBoneCount; i++ )
-	{
-		const msBone *pBone = &m_pCurAnimation->Bones[i];
-		const RageVector3 &vRot = pBone->Rotation;
-
-		RageMatrixAngles( &m_vpBones[i].mRelative, vRot );
-		
-		m_vpBones[i].mRelative.m[3][0] = pBone->Position[0];
-		m_vpBones[i].mRelative.m[3][1] = pBone->Position[1];
-		m_vpBones[i].mRelative.m[3][2] = pBone->Position[2];
-		
-		int nParentBone = m_pCurAnimation->FindBoneByName( pBone->szParentName );
-		if (nParentBone != -1)
-		{
-			RageMatrixMultiply( &m_vpBones[i].mAbsolute, &m_vpBones[nParentBone].mAbsolute, &m_vpBones[i].mRelative );
-
-			m_vpBones[i].mFinal = m_vpBones[i].mAbsolute;
-		}
-		else
-		{
-			m_vpBones[i].mAbsolute = m_vpBones[i].mRelative;
-			m_vpBones[i].mFinal = m_vpBones[i].mRelative;
-		}
-	}
-
-	// subtract out the bone's resting position
-	for ( unsigned i = 0; i < m_pGeometry->m_Meshes.size(); ++i )
-	{
-		msMesh *pMesh = &m_pGeometry->m_Meshes[i];
-		vector<RageModelVertex> &Vertices = pMesh->Vertices;
-		for (unsigned j = 0; j < Vertices.size(); j++)
-		{
-//			int nBoneIndex = (pMesh->nBoneIndex!=-1) ? pMesh->nBoneIndex : bone;
-			RageVector3 &pos = Vertices[j].p;
-			int8_t bone = Vertices[j].bone;
-			if( bone != -1 )
-			{
-				pos[0] -= m_vpBones[bone].mAbsolute.m[3][0];
-				pos[1] -= m_vpBones[bone].mAbsolute.m[3][1];
-				pos[2] -= m_vpBones[bone].mAbsolute.m[3][2];
-
-				RageVector3 vTmp;
-
-				RageMatrix inverse;
-				RageMatrixTranspose( &inverse, &m_vpBones[bone].mAbsolute );	// transpose = inverse for rotation matrices
-				RageVec3TransformNormal( &vTmp, &pos, &inverse );
-				
-				pos = vTmp;
-			}
-		}
-	}
-	
-	/* Set up m_vpBones, just in case we're drawn without being Update()d. */
-	SetBones( m_pCurAnimation, m_fCurFrame, m_vpBones );
-	UpdateTempGeometry();
+void Model::UpdateSkinMatrices()
+{
+    for (unsigned i=0;i<m_vBindToAnimation.size();++i)
+    {
+        const int animationBone=m_vBindToAnimation[i];
+        if (animationBone<0)
+            RageMatrixIdentity(&m_vSkinMatrices[i]); // unused bind bone
+        else
+            RageMatrixMultiply(&m_vSkinMatrices[i],&m_vpBones[animationBone].mFinal,&m_vBindInverse[i]);
+    }
 }
 
 void Model::AdvanceFrame( float fDeltaTime )
@@ -614,27 +671,30 @@ void Model::AdvanceFrame( float fDeltaTime )
 
 //	LOG->Trace( "m_fCurFrame = %f", m_fCurFrame );
 
-	m_fCurFrame += FRAMES_PER_SECOND * fDeltaTime * m_fCurAnimationRate;
-	if( m_fCurFrame >= m_pCurAnimation->nTotalFrames )
-	{
-		if( m_bRevertToDefaultAnimation && m_sDefaultAnimation != "" )
-		{
-			this->PlayAnimation( m_sDefaultAnimation, m_fDefaultAnimationRate );
-			/* XXX: add to m_fCurFrame the wrapover from the previous
-			 * m_fCurFrame-m_pCurAnimation->nTotalFrames, so it doesn't skip */
-		}
-		else
-			m_fCurFrame -= m_pCurAnimation->nTotalFrames;
-	}
-
-	SetBones( m_pCurAnimation, m_fCurFrame, m_vpBones );
-	UpdateTempGeometry();
+    const double length=m_pCurAnimation->nTotalFrames;
+    const double frame=double(m_fCurFrame)+FRAMES_PER_SECOND*double(fDeltaTime)*m_fCurAnimationRate;
+    if (length>0 && std::isfinite(frame))
+    {
+        if (frame>=length && m_bRevertToDefaultAnimation && !m_sDefaultAnimation.empty() &&
+            m_mapNameToAnimation.find(m_sDefaultAnimation)!=m_mapNameToAnimation.end())
+        {
+            PlayAnimation(m_sDefaultAnimation,m_fDefaultAnimationRate);
+            return;
+        }
+        double remaining=std::fmod(std::fabs(frame),length);
+        if (frame<0 && remaining>0) remaining=length-remaining;
+        m_fCurFrame=remaining>=length?0:float(remaining);
+    }
+    else
+        m_fCurFrame=0;
+    SetBones(m_pCurAnimation,m_fCurFrame,m_vpBones);
+    UpdateSkinMatrices();
+    UpdateTempGeometry();
 }
 
 void Model::SetBones( const msAnimation* pAnimation, float fFrame, vector<myBone_t> &vpBones )
 {
-	unsigned nBoneCount = pAnimation->Bones.size();
-	for( unsigned i = 0; i < nBoneCount; i++ )
+	for( int i : m_vBoneOrder )
 	{
 		const msBone *pBone = &pAnimation->Bones[i];
 		int nPositionKeyCount = pBone->PositionKeys.size();
@@ -643,7 +703,7 @@ void Model::SetBones( const msAnimation* pAnimation, float fFrame, vector<myBone
 		{
             // A stationary child still follows its animated parent.
             vpBones[i].mRelativeFinal = vpBones[i].mRelative;
-            const int parent = pAnimation->FindBoneByName(pBone->szParentName);
+            const int parent = m_vBoneParents[i];
             if (parent == -1)
                 vpBones[i].mFinal = vpBones[i].mRelativeFinal;
             else
@@ -724,7 +784,7 @@ void Model::SetBones( const msAnimation* pAnimation, float fFrame, vector<myBone
 
 			RageMatrixMultiply( &vpBones[i].mRelativeFinal, &vpBones[i].mRelative, &m );
 
-			int nParentBone = pAnimation->FindBoneByName( pBone->szParentName );
+			int nParentBone = m_vBoneParents[i];
 			if( nParentBone == -1 )
 				vpBones[i].mFinal = vpBones[i].mRelativeFinal;
 			else
@@ -759,8 +819,8 @@ void Model::UpdateTempGeometry()
 			}
 			else
 			{
-				RageVec3TransformNormal( &tempNormal, &originalNormal, &m_vpBones[bone].mFinal );
-				RageVec3TransformCoord( &tempPos, &originalPos, &m_vpBones[bone].mFinal );
+				RageVec3TransformNormal( &tempNormal, &originalNormal, &m_vSkinMatrices[bone] );
+				RageVec3TransformCoord( &tempPos, &originalPos, &m_vSkinMatrices[bone] );
 			}
 		}
 	}
@@ -768,6 +828,70 @@ void Model::UpdateTempGeometry()
 	// send the new vertices to the graphics card
 	m_pTempGeometry->Change( m_vTempMeshes );
 }
+
+#ifdef __EMSCRIPTEN__
+// Use the real Model/ModelManager path, not a separate skinning algorithm.
+void Model::CheckBrowserSkinning(const CString& directory)
+{
+    Model first,second;
+    first.Load(directory+"skin.txt");
+    const vector<msMesh> source=first.m_pGeometry->m_Meshes;
+    second.Load(directory+"skin.txt");
+    auto close=[](const RageVector3& a,const RageVector3& b) {
+        return fabsf(a.x-b.x)<0.001f && fabsf(a.y-b.y)<0.001f && fabsf(a.z-b.z)<0.001f;
+    };
+    auto immutable=[&]() {
+        if (first.m_pGeometry!=second.m_pGeometry) return false;
+        for (unsigned i=0;i<source.size();++i)
+            for (unsigned j=0;j<source[i].Vertices.size();++j)
+            {
+                const RageModelVertex& v=first.m_pGeometry->m_Meshes[i].Vertices[j];
+                if (!close(v.p,source[i].Vertices[j].p) || !close(v.n,source[i].Vertices[j].n))
+                    return false;
+            }
+        return true;
+    };
+    auto pose=[&](const Model& model,float translation) {
+        for (unsigned i=0;i<source.size();++i)
+            for (unsigned j=0;j<source[i].Vertices.size();++j)
+            {
+                const RageModelVertex& original=source[i].Vertices[j];
+                const int rigid=source[i].nBoneIndex;
+                RageVector3 p,n;
+                if (rigid!=-1)
+                {
+                    RageVec3TransformCoord(&p,&original.p,&model.m_vSkinMatrices[rigid]);
+                    RageVec3TransformNormal(&n,&original.n,&model.m_vSkinMatrices[rigid]);
+                }
+                else
+                {
+                    p=model.m_vTempMeshes[i].Vertices[j].p;
+                    n=model.m_vTempMeshes[i].Vertices[j].n;
+                }
+                if (!close(p,original.p+RageVector3(translation,0,0)) || !close(n,original.n))
+                    return false;
+            }
+        return true;
+    };
+    const bool rest=source.size()==2 && source[0].nBoneIndex==-1 &&
+        source[1].nBoneIndex==1 && close(source[0].Vertices[0].p,RageVector3(10,0,0)) &&
+        pose(first,0) && pose(second,0);
+    first.AdvanceFrame(1);
+    const bool animated=pose(first,60) && pose(second,0);
+    first.PlayAnimation(DEFAULT_ANIMATION_NAME);
+    const bool restart=pose(first,0);
+    first.AdvanceFrame(-0.5f);
+    const bool reverse=pose(first,90);
+    first.LoadMilkshapeAsciiBones("reordered",directory+"skin-reordered.txt");
+    first.PlayAnimation("reordered");
+    first.AdvanceFrame(1);
+    const bool reordered=pose(first,100) && pose(second,0);
+    first.PlayAnimation(DEFAULT_ANIMATION_NAME);
+    const bool switched=pose(first,0) && immutable();
+    LOG->Trace("Browser skinning checks: rest=%i animate=%i restart=%i reverse=%i reordered=%i immutable=%i",
+        rest,animated,restart,reverse,reordered,switched);
+}
+#endif
 
 void Model::Update( float fDelta )
 {

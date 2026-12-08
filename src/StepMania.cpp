@@ -64,6 +64,7 @@ void FlushBrowserPagesState();
 #include "ModelManager.h"
 #ifdef __EMSCRIPTEN__
 #include "RageModelGeometry.h"
+#include "Model.h"
 #include "Sprite.h"
 #include "ScreenDimensions.h"
 #include "RageSurfaceUtils.h"
@@ -251,6 +252,8 @@ static void StartDisplay()
                 LOG->Trace("Browser placeholder atlas: %i",atlasOK);
                 TEXTUREMAN->UnloadTexture(atlas);
             }
+            if (DoesFileExist(dir+"skin.txt") && DoesFileExist(dir+"skin-reordered.txt"))
+                Model::CheckBrowserSkinning(dir);
             if (DoesFileExist(dir+"sprite-grid.png"))
             {
                 Sprite sprite;

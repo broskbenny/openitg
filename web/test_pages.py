@@ -94,6 +94,8 @@ def run(site, output):
                     result["model_checks"] = True
                     assert any("Browser placeholder atlas: 1" in m["text"] for m in records), "Native placeholder atlas regression"
                     result["placeholder_atlas"] = True
+                    assert any("Browser skinning checks: rest=1 animate=1 restart=1 reverse=1 reordered=1 immutable=1" in m["text"] for m in records), "Skinning regression: " + str([m for m in records if "Browser skinning checks:" in m["text"]])
+                    result["skinning_checks"] = True
                     assert any("Browser sprite checks: rotated-crop=1 glow=1 fade-corner=1" in m["text"] for m in records), "Sprite regression: " + str([m for m in records if "Browser sprite checks:" in m["text"]])
                     result["sprite_checks"] = True
                     assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"

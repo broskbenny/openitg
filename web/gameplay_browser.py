@@ -95,6 +95,23 @@ def fixture(source, target, audio_format):
         b"\x89PNG\r\n\x1a\n"+
         png_chunk(b"IHDR",struct.pack(">IIBBBBB",8,8,8,2,0,0,0))+
         png_chunk(b"IDAT",zlib.compress(grid_rows))+png_chunk(b"IEND",b""))
+    # Two meshes: mixed per-vertex bones and an optimized rigid bone.
+    # Root has translation-only keys; child has a rotated bind pose and
+    # no keys. The alternate animation reverses file bone order.
+    mesh_data = (
+        'Meshes: 2\n"mixed" 0 -1\n3\n'
+        '0 10 0 0 0 0 0\n0 20 0 0 1 0 1\n0 10 10 0 0 1 0\n'
+        '1\n0 1 0\n1\n0 0 1 2 0 0 0 1\n'
+        '"rigid" 0 -1\n3\n'
+        '0 30 0 0 0 0 1\n0 40 0 0 1 0 1\n0 30 10 0 0 1 1\n'
+        '1\n0 1 0\n1\n0 0 1 2 0 0 0 1\n'
+        'Materials: 0\n')
+    root = '"root"\n""\n0 10 0 0 0 0 0\n2\n0 0 0 0\n60 {distance} 0 0\n0\n'
+    child = '"child"\n"root"\n0 20 0 0 0 0 1.570796327\n0\n0\n'
+    (render/"skin.txt").write_text(mesh_data+'Bones: 2\n'+root.format(distance=120)+child,
+                                  encoding="utf-8")
+    (render/"skin-reordered.txt").write_text('Bones: 2\n'+child+root.format(distance=200),
+                                            encoding="utf-8")
     (render/"animation.ini").write_text(
         "[AnimatedTexture]\nTexVelocityX=1\n" +
         "".join(f"Frame{i:04d}=gray1.png\nDelay{i:04d}={delay}\nTranslateX{i:04d}={i}\n"
@@ -249,6 +266,8 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         result["model_checks"] = True
                         assert any("Browser placeholder atlas: 1" in m["text"] for m in records), "Native placeholder atlas regression"
                         result["placeholder_atlas"] = True
+                        assert any("Browser skinning checks: rest=1 animate=1 restart=1 reverse=1 reordered=1 immutable=1" in m["text"] for m in records), "Skinning regression: " + str([m for m in records if "Browser skinning checks:" in m["text"]])
+                        result["skinning_checks"] = True
                         assert any("Browser sprite checks: rotated-crop=1 glow=1 fade-corner=1" in m["text"] for m in records), "Sprite regression: " + str([m for m in records if "Browser sprite checks:" in m["text"]])
                         result["sprite_checks"] = True
                         assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
