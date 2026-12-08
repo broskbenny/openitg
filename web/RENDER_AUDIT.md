@@ -48,6 +48,13 @@ Confirmed and corrected:
 
 Remaining 03: test JPEG (RGB/gray), real decoded-image GPU pixel output, alpha interpolation/resizing, texture atlas bleed, mipmap regeneration on updates, palette cache validation/invalid state, format hints/filtering/wrapping. Complete 02 outline path before declaring primitives done. No whole audit completion claimed.
 
+## Verification and regression recovery
+
+- 9c0f8da run 48133150600 completed successfully in Linux, Windows and Pages. All seven extended native framebuffer checks passed, including independent emission/reset, padded texture update, glow, transparent depth mask, and wide line.
+- 936910a run 48134236224: compile and smoke passed, native gameplay initialization failed. Evidence artifact 16199359555 console shows all ten surface checks passed, followed by memory access out of bounds in malloc during the first framebuffer draw. No deployment of that revision. Live playtest success at that SHA does not establish that it was deployed; workflow tested the preceding live build.
+- Root-cause evidence: compiled Emscripten JS from verified artifact 16200265733 initializes default thread stack to 65536 bytes; GIF ReadImage placed LWZState on stack, with tables + expansion stack alone 65536 bytes, before scalar members or callers. First GIF fixture exercised this latent stack-overflow risk. Move LZW state to heap and set 2 MiB WASM main/pthread stacks with stack-cookie checking. Also move PNG row pointer table off stack and check libpng output rowbytes equals destination pitch before writes. Keep all existing tests. Crash resolution pending exact new build.
+- Next: verify no startup memory error and all surface + framebuffer assertions. Then continue texture sampling and filtering, cel outlines and models per queue. No change to uploaded songs.
+
 ## Resume procedure
 
 1. Read this ledger and check master + current Browser build Actions results. Find current batch commit in git history; check wasm, Windows, Pages job logs and artifacts. Do not claim pixel tests passed until exact commit did. If a new check fails, inspect output and fix real defect or incorrect test premise, never just remove assertions.

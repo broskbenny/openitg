@@ -3,6 +3,7 @@
 #include "RageFile.h"
 #include "RageUtil.h"
 #include "RageSurface.h"
+#include <memory>
 
 #define	MAXCOLORMAPSIZE		256
 
@@ -435,7 +436,10 @@ static RageSurface *ReadImage( RageFile &f, int len, int height,
     int remaining = len*height;
 
     /* Initialize the compression routines */
-	LWZState state;
+    // LZW tables and the expansion stack alone occupy 64 KiB.
+    // Keep them off the relatively small WASM thread stack.
+    std::unique_ptr<LWZState> storage(new LWZState);
+    LWZState &state = *storage;
     if( !state.Init(f) )
 	{
 //		RWSetMsg("error reading image");

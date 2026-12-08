@@ -136,10 +136,12 @@ static RageSurface *RageSurface_Load_PNG( RageFile *f, const char *fn, char erro
 	}
 
 	RageSurface *volatile img = NULL;
+    png_byte **volatile row_pointers = NULL;
 	CHECKPOINT;
 	if( setjmp(png_jmpbuf(png)) )
 	{
 		png_destroy_read_struct( &png, &info_ptr, NULL );
+        delete [] row_pointers;
 		delete img;
 		return NULL;
 	}
@@ -288,8 +290,12 @@ static RageSurface *RageSurface_Load_PNG( RageFile *f, const char *fn, char erro
 	}
 	ASSERT( img );
 
-	/* alloca to prevent memleaks if libpng longjmps us */
-	png_byte **row_pointers = (png_byte **) alloca( sizeof(png_byte*) * height );
+    // Check the decoder's actual row size before any decompression write.
+    // The row table can be large; use heap storage and explicitly release
+    // it on libpng's longjmp error path above.
+    if (png_get_rowbytes(png,info_ptr) != size_t(img->pitch))
+        png_error(png,"Unexpected PNG output row size");
+    row_pointers = new png_byte*[height];
 	CHECKPOINT_M( ssprintf("%p",row_pointers) );
 
 	for( unsigned y = 0; y < height; ++y )
@@ -300,6 +306,8 @@ static RageSurface *RageSurface_Load_PNG( RageFile *f, const char *fn, char erro
 
 	CHECKPOINT;
 	png_read_image( png, row_pointers );
+    delete [] row_pointers;
+    row_pointers = NULL;
 
 	CHECKPOINT;
 	png_read_end( png, info_ptr );

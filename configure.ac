@@ -90,7 +90,7 @@ if test "$web_build" = "yes"; then
 	# Thread creation in this engine waits synchronously for the child to
 	# report its ID. Preallocate workers before main() to avoid a deadlock
 	# waiting for a worker that needs the browser event loop to start.
-	LDFLAGS="$LDFLAGS -pthread -sPTHREAD_POOL_SIZE=8 $web_ports -fexceptions -sALLOW_MEMORY_GROWTH=1"
+	LDFLAGS="$LDFLAGS -pthread -sPTHREAD_POOL_SIZE=8 -sSTACK_SIZE=2097152 -sDEFAULT_PTHREAD_STACK_SIZE=2097152 -sSTACK_OVERFLOW_CHECK=1 $web_ports -fexceptions -sALLOW_MEMORY_GROWTH=1"
 fi
 
 # Define macros for individual CPU types, for a few bits of inline assembly.
