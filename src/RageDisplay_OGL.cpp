@@ -71,6 +71,33 @@ static bool g_bColorIndexTableWorks = true;
 static bool g_bBrowserSphereMap = false;
 static bool g_bBrowserLighting = false;
 static RageMatrix g_BrowserModelView;
+static RageMatrix g_BrowserTextureMatrix;
+
+// Equivalent to the desktop TextureMatrixScale shader. A zero scale
+// protects that coordinate from the material's animated texture transform.
+static RageVector2 BrowserScaledUV(const RageVector2 &uv, const RageVector2 &scale,
+                                  const RageMatrix &matrix)
+{
+    const RageVector4 source(uv.x, uv.y, 0, 1);
+    RageVector4 transformed;
+    RageVec4TransformCoord(&transformed, &source, &matrix);
+    return RageVector2(uv.x + (transformed.x - uv.x) * scale.x,
+                       uv.y + (transformed.y - uv.y) * scale.y);
+}
+
+static void CheckBrowserScaledUV()
+{
+    RageMatrix matrix;
+    RageMatrixTranslateAndScale(&matrix, 0.25f, -0.5f, 0, 2, 0.5f, 1);
+    const RageVector2 uv(0.125f, 0.75f);
+    const RageVector2 fixed = BrowserScaledUV(uv, RageVector2(0, 0), matrix);
+    const RageVector2 scroll = BrowserScaledUV(uv, RageVector2(1, 1), matrix);
+    const RageVector2 mixed = BrowserScaledUV(uv, RageVector2(0, 1), matrix);
+    ASSERT(fabsf(fixed.x - 0.125f) < 1e-6f && fabsf(fixed.y - 0.75f) < 1e-6f);
+    ASSERT(fabsf(scroll.x - 0.5f) < 1e-6f && fabsf(scroll.y + 0.125f) < 1e-6f);
+    ASSERT(fabsf(mixed.x - 0.125f) < 1e-6f && fabsf(mixed.y + 0.125f) < 1e-6f);
+    LOG->Trace("Browser UV transform self-test passed");
+}
 
 /* OpenGL sphere-map texgen, evaluated per vertex rather than calling
  * Emscripten's unimplemented glTexGeni. Transform normals with the
@@ -348,6 +375,9 @@ RageDisplay_OGL::RageDisplay_OGL()
 
 	FixLittleEndian();
 	InitStringMap();
+#ifdef __EMSCRIPTEN__
+    CheckBrowserScaledUV();
+#endif
 
 	wind = NULL;
 	g_bTextureMatrixShader = 0;
@@ -881,6 +911,7 @@ void RageDisplay_OGL::SendCurrentMatrices()
 	RageMatrixMultiply( &modelView, GetViewTop(), GetWorldTop() );
 #ifdef __EMSCRIPTEN__
     g_BrowserModelView = modelView;
+    g_BrowserTextureMatrix = *GetTextureTop();
 #endif
 	glMatrixMode( GL_MODELVIEW );
 	glLoadMatrixf( (const float*)&modelView );
@@ -931,6 +962,8 @@ public:
 		TurnOffHardwareVBO();
 
 		const MeshInfo& meshInfo = m_vMeshInfo[iMeshIndex];
+        if (!meshInfo.iVertexCount || !meshInfo.iTriangleCount)
+            return;
 
 		glEnableClientState(GL_VERTEX_ARRAY);
 		glVertexPointer(3, GL_FLOAT, 0, &m_vPosition[0]);
@@ -940,13 +973,30 @@ public:
 		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 #ifdef __EMSCRIPTEN__
         // Keep indices relative to the original shared vertex arrays.
-        static vector<RageVector2> sphere;
-        if (g_bBrowserSphereMap)
+        static vector<RageVector2> browserUV;
+        const bool scaled = meshInfo.bNeedsTextureMatrixScale;
+        if (g_bBrowserSphereMap || scaled)
         {
-            sphere.resize(m_vTexture.size());
+            browserUV.resize(m_vTexture.size());
+            static bool loggedScaled = false;
             for (int i = meshInfo.iVertexStart; i < meshInfo.iVertexStart + meshInfo.iVertexCount; ++i)
-                sphere[i] = BrowserSphereUV(m_vPosition[i], m_vNormal[i]);
-            glTexCoordPointer(2, GL_FLOAT, 0, &sphere[0]);
+            {
+                const RageVector2 uv = g_bBrowserSphereMap ?
+                    BrowserSphereUV(m_vPosition[i], m_vNormal[i]) : m_vTexture[i];
+                browserUV[i] = scaled ? BrowserScaledUV(uv, m_vTexMatrixScale[i],
+                    g_BrowserTextureMatrix) : uv;
+                if (scaled && !loggedScaled)
+                {
+                    const RageVector2 unmasked = BrowserScaledUV(uv, RageVector2(1, 1), g_BrowserTextureMatrix);
+                    if (fabsf(browserUV[i].x - unmasked.x) > 1e-5f ||
+                        fabsf(browserUV[i].y - unmasked.y) > 1e-5f)
+                    {
+                        loggedScaled = true;
+                        LOG->Trace("Browser fixed UV regression: protected model coordinates from texture scroll");
+                    }
+                }
+            }
+            glTexCoordPointer(2, GL_FLOAT, 0, &browserUV[0]);
         }
         else
 #endif
@@ -955,11 +1005,23 @@ public:
 		glEnableClientState(GL_NORMAL_ARRAY);
 		glNormalPointer(GL_FLOAT, 0, &m_vNormal[0]);
 
+#ifdef __EMSCRIPTEN__
+        if (scaled)
+        {
+            // UVs already contain the complete texture transform.
+            glMatrixMode(GL_TEXTURE);
+            glLoadIdentity();
+        }
+#endif
 		glDrawElements( 
 			GL_TRIANGLES, 
 			meshInfo.iTriangleCount*3, 
 			GL_UNSIGNED_SHORT, 
 			&m_vTriangles[0]+meshInfo.iTriangleStart );
+#ifdef __EMSCRIPTEN__
+        if (scaled)
+            glLoadMatrixf((const float*)&g_BrowserTextureMatrix);
+#endif
 	}
 
 protected:

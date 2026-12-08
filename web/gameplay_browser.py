@@ -168,6 +168,7 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         wait_screen("ScreenTitleMenu", 180000)
                         assert page.evaluate("() => crossOriginIsolated"), "SharedArrayBuffer isolation missing"
                         result["browser"] = browser.version
+                        assert any("Browser UV transform self-test passed" in m["text"] for m in records), "UV transform regression test missing"
                         picture("title")
                         key("Enter")
                         wait_screen("ScreenSelectStyle2")
@@ -285,6 +286,7 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         # nearly a second under SwiftShader. Capture the score
                         # only after the final note, never during the tap loop.
                         picture("scoring-gameplay")
+                        result["protected_model_uv"] = any("Browser fixed UV regression:" in m["text"] for m in records)
                         page.wait_for_function(
                             "() => window.openitgDiagnostics?.screen.startsWith('ScreenEvaluation')", timeout=45000)
                         page.wait_for_timeout(3500)

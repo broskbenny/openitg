@@ -765,6 +765,7 @@ void RageCompiledGeometry::Set( const vector<msMesh> &vMeshes, bool bNeedsNormal
 		meshInfo.iVertexCount = Vertices.size();
 		meshInfo.iTriangleStart = totalTriangles;
 		meshInfo.iTriangleCount = Triangles.size();
+        meshInfo.bNeedsTextureMatrixScale = false;
 
 		totalVerts += Vertices.size();
 		totalTriangles += Triangles.size();
