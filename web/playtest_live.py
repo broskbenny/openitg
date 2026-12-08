@@ -1,0 +1,165 @@
+"""Repeatable black-box playtest of the actual public GitHub Pages deployment."""
+import argparse
+import json
+from pathlib import Path
+import time
+from urllib.parse import urlparse
+
+from playwright.sync_api import sync_playwright
+
+
+def run(url, output):
+    output.mkdir(parents=True, exist_ok=True)
+    records, responses, failed, errors = [], [], [], []
+    result = {"url": url, "passed": False}
+    started = time.monotonic()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=False, args=[
+            "--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle",
+            "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        page = browser.new_page(viewport={"width": 1280, "height": 960})
+        page.on("console", lambda m: records.append({"type": m.type, "text": m.text}))
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("response", lambda r: responses.append({
+            "url": r.url, "status": r.status,
+            "from_service_worker": r.from_service_worker}))
+        page.on("requestfailed", lambda r: failed.append({"url": r.url, "error": r.failure}))
+        def diagnostic():
+            return page.evaluate("() => window.openitgDiagnostics || {}")
+        def wait_screen(name, timeout=60000):
+            page.wait_for_function(
+                "(name) => window.openitgPagesError || window.openitgDiagnostics?.screen === name",
+                arg=name, timeout=timeout)
+            assert not page.evaluate("() => window.openitgPagesError || null"), records[-20:]
+            # The screen name changes before its native transition accepts input.
+            page.wait_for_timeout(1200)
+        def key(name):
+            page.keyboard.press(name, delay=80)
+            page.wait_for_timeout(500)
+        def picture(name):
+            page.locator("#canvas").screenshot(path=str(output / (name + ".png")), timeout=15000)
+        try:
+            page.goto(url.rstrip("/") + "/?diagnostics=1", timeout=60000)
+            wait_screen("ScreenTitleMenu", 180000)
+            result["startup_seconds"] = round(time.monotonic() - started, 2)
+            result["engine_download"] = page.evaluate("() => window.openitgEngineDownload")
+            assert result["engine_download"]["verified"], "Unverified WASM download"
+            assert page.evaluate("() => crossOriginIsolated"), "Missing isolation"
+            result["native_pack_cache"] = page.evaluate("() => openitgStaticChunks.size")
+            assert result["native_pack_cache"] > 0, "No native pack reads"
+            result["library"] = page.evaluate("""() => {
+                const m = openitgPages.manifest;
+                return {version:m.version, files:Object.keys(m.files).length,
+                    songs:m.rows.filter(r => r[0] === 'content' && r[1].startsWith('Songs/') &&
+                        /[.](sm|dwi)$/i.test(r[1])).map(r => r[1])};
+            }""")
+            assert result["library"]["songs"], "Empty song library"
+            page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)
+            assert page.evaluate("() => !openitgPages.error"), "Native state save failed"
+            result["state"] = page.evaluate("""async () =>
+                (await (await fetch('./api/manifest')).json()).filter(r => r[0] === 'state').map(r => r[1])""")
+            assert any(n.startswith("Data/") for n in result["state"]), "No saved native data"
+            picture("title")
+            # Exercise the native menu, not a synthetic HTML representation.
+            page.locator("#canvas").focus()
+            key("Enter")
+            wait_screen("ScreenSelectStyle2")
+            key("ArrowRight")
+            key("Enter")
+            wait_screen("ScreenSelectMusic")
+            result["players"] = diagnostic().get("players")
+            assert any(result["players"]), "No active player"
+            picture("song-select")
+            for _ in range(4):
+                if diagnostic().get("screen") != "ScreenSelectMusic":
+                    break
+                key("Enter")
+                page.wait_for_timeout(2200)
+            wait_screen("ScreenGameplay", 90000)
+            page.wait_for_function("() => openitgDiagnostics.music > 0.3", timeout=30000)
+            initial = diagnostic()["music"]
+            pcm = page.evaluate("() => openitgAudio.nonzeroFrames")
+            key("ArrowLeft")
+            page.wait_for_timeout(2500)
+            result["gameplay"] = {
+                "clock_advance": diagnostic()["music"] - initial,
+                "pcm_frames": page.evaluate("() => openitgAudio.nonzeroFrames") - pcm,
+                "audio_state": page.evaluate("() => openitgAudio.context.state"),
+                "input_events": diagnostic().get("inputs", []),
+            }
+            assert result["gameplay"]["clock_advance"] > 1, "Song clock stalled"
+            assert result["gameplay"]["pcm_frames"] > 22050, "No sustained song audio"
+            assert result["gameplay"]["audio_state"] == "running"
+            picture("gameplay")
+            result["native_pack_requests"] = [
+                r for r in responses if "/packs/" in urlparse(r["url"]).path]
+            assert result["native_pack_requests"], "No observed static asset responses"
+            # Check the repository song separately from native menu selection:
+            # fetch every published chart/graphics/audio file in <=256 KiB
+            # ranges, verify the manifest hash, then decode its audio bytes.
+            # Do this AFTER gameplay so the probe cannot warm the game cache.
+            result["repository_song"] = page.evaluate("""async () => {
+                const m = openitgPages.manifest;
+                const charts = m.rows.filter(r => r[0] === 'content' &&
+                    r[1].startsWith('Songs/') && /[.](sm|dwi)$/i.test(r[1]) &&
+                    !r[1].startsWith('Songs/Browser Verification/'));
+                const preferred = charts.find(r => r[1].startsWith('Songs/SJ/Now U Do/')) || charts[0];
+                if (!preferred) return {present:false, files:[]};
+                const dir = preferred[1].slice(0, preferred[1].lastIndexOf('/') + 1);
+                const files = m.rows.filter(r => r[0] === 'content' && r[1].startsWith(dir) &&
+                    r[2] > 0 && /[.](sm|dwi|ogg|mp3|wav|png|jpg|jpeg|avi|mpg|mpeg|mp4)$/i.test(r[1]));
+                const result = {present:true, directory:dir, files:[], audio:[]};
+                for (const row of files) {
+                    const [, name, size, hash] = row;
+                    const path = './content/' + name.split('/').map(encodeURIComponent).join('/');
+                    const bytes = new Uint8Array(size);
+                    let ranges = 0;
+                    for (let start=0; start<size; start+=262144) {
+                        const end = Math.min(start+262144,size)-1;
+                        const r = await fetch(path,{headers:{Range:'bytes='+start+'-'+end}});
+                        if (r.status !== 206 || r.headers.get('Content-Range') !== 'bytes '+start+'-'+end+'/'+size)
+                            throw Error('Bad content range: '+name);
+                        const data = await r.arrayBuffer();
+                        if (data.byteLength !== end-start+1) throw Error('Truncated content: '+name);
+                        bytes.set(new Uint8Array(data),start); ranges++;
+                    }
+                    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+                    const actual = new DataView(digest.buffer).getUint32(0,false)%2147483647;
+                    if (actual !== hash) throw Error('Content hash mismatch: '+name);
+                    result.files.push({path:name,size,ranges,sha256:Array.from(digest,
+                        b=>b.toString(16).padStart(2,'0')).join('')});
+                    if (/[.](ogg|mp3|wav)$/i.test(name)) {
+                        const audio = await openitgAudio.context.decodeAudioData(bytes.buffer);
+                        result.audio.push({path:name,duration:audio.duration,channels:audio.numberOfChannels});
+                    }
+                }
+                return result;
+            }""")
+            if result["repository_song"]["present"]:
+                assert result["repository_song"]["audio"], "Uploaded song audio missing"
+            assert not errors, errors
+            result["passed"] = True
+        except Exception as e:
+            result["failure"] = str(e)
+            try:
+                result["last_diagnostics"] = diagnostic()
+                page.screenshot(path=str(output / "failure.png"), timeout=10000)
+            except Exception:
+                pass
+            raise
+        finally:
+            result["elapsed_seconds"] = round(time.monotonic() - started, 2)
+            result["errors"] = errors
+            (output / "result.json").write_text(json.dumps(result, indent=2))
+            (output / "network.json").write_text(json.dumps({"responses":responses,"failed":failed}, indent=2))
+            (output / "console.json").write_text(json.dumps(records, indent=2))
+            print(json.dumps({k:v for k,v in result.items() if k != "last_diagnostics"}, indent=2))
+            browser.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default="https://broskbenny.github.io/openitg/")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    run(args.url, args.output)
