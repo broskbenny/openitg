@@ -69,6 +69,27 @@ def run(url, output):
             wait_screen("ScreenSelectMusic")
             result["players"] = diagnostic().get("players")
             assert any(result["players"]), "No active player"
+            # Play the user's actual song when published, not merely the
+            # generated chart. Expand its native group with ordinary keys.
+            target = "Songs/SJ/Now U Do/"
+            if any(p.startswith(target) for p in result["library"]["songs"]):
+                def selected():
+                    return diagnostic().get("songDir", "").lstrip("/")
+                group = target.split("/")[1]
+                for _ in range(40):
+                    if selected().rstrip("/") == target.rstrip("/"):
+                        break
+                    section = page.evaluate("() => window.openitgWheelSelection?.section || ''")
+                    if section == group:
+                        key("Enter")
+                        page.wait_for_timeout(600)
+                    key("ArrowRight")
+                assert selected().rstrip("/") == target.rstrip("/"), "Uploaded song was not selected"
+                page.wait_for_timeout(2000)
+                result["selected_song"] = selected()
+                assert any("Browser cached banner ready:" in m["text"] and
+                           "Now U Do-banner.png" in m["text"] for m in records), "Uploaded banner was not uploaded to WebGL"
+                result["uploaded_banner_ready"] = True
             picture("song-select")
             for _ in range(4):
                 if diagnostic().get("screen") != "ScreenSelectMusic":
@@ -77,6 +98,11 @@ def run(url, output):
                 page.wait_for_timeout(2200)
             wait_screen("ScreenGameplay", 90000)
             page.wait_for_function("() => openitgDiagnostics.music > 0.3", timeout=30000)
+            result["playing_song"] = diagnostic().get("songDir", "").lstrip("/")
+            if result.get("selected_song"):
+                assert result["playing_song"].rstrip("/") == result["selected_song"].rstrip("/"), "Played the wrong song"
+                assert any("RageSound::LoadSound(" in m["text"] and "/Songs/SJ/Now U Do/music.mp3" in m["text"]
+                           for m in records), "Native MP3 load missing"
             initial = diagnostic()["music"]
             pcm = page.evaluate("() => openitgAudio.nonzeroFrames")
             key("ArrowLeft")

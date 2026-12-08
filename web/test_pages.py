@@ -91,10 +91,15 @@ def run(site, output):
                         page.wait_for_timeout(500)
                     key("Enter")
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenSelectStyle2'", timeout=60000)
+                    page.wait_for_timeout(1200)
                     key("ArrowRight")
                     key("Enter")
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenSelectMusic'", timeout=60000)
+                    page.wait_for_timeout(1200)
                     assert page.evaluate("() => window.openitgDiagnostics.players") == [True, True]
+                    assert any("Browser cached banner ready:" in m["text"] and "clock-banner.png" in m["text"]
+                               for m in records), "Native banner texture was not uploaded"
+                    page.locator("#canvas").screenshot(path=str(output / "song-select.png"))
                     for _ in range(4):
                         if page.evaluate("() => window.openitgDiagnostics.screen") != "ScreenSelectMusic":
                             break

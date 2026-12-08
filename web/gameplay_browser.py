@@ -29,6 +29,21 @@ def fixture(source, target, audio_format):
         shutil.rmtree(target / name, ignore_errors=True)
     song = target / "Songs" / "Browser Verification" / "Clock Test"
     song.mkdir(parents=True)
+    # A real, non-power-of-two RGB banner exercises native cached-banner
+    # conversion. Generate it without Pillow (also used in the Pages job).
+    import struct
+    import zlib
+    def png_chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data +
+                struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+    width, height = 418, 164
+    rows = b"".join(b"\0" + bytes((30, 180, 230)) * (width // 2) +
+                    bytes((230, 150, 30)) * (width - width // 2)
+                    for _ in range(height))
+    (song / "clock-banner.png").write_bytes(
+        b"\x89PNG\r\n\x1a\n" +
+        png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+        png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
     with wave.open(str(song / "clock.wav"), "wb") as w:
         w.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
         w.writeframes(array.array("h", (int(7000 * math.sin(2 * math.pi * 440 * i / 44100))
@@ -43,7 +58,7 @@ def fixture(source, target, audio_format):
                     "-pix_fmt", "yuv420p", "-an", str(song / "clock.avi")], check=True)
     notes = ",\n".join(["0000\n0000\n0000\n0000"] * (FIRST_BEAT // 4) +
                        ["1000\n0100\n0010\n0001"] * (TAP_COUNT // 4))
-    header = "#TITLE:Browser Clock Test;\n#ARTIST:Generated fixture;\n#MUSIC:clock.wav;\n#OFFSET:0;\n#BPMS:0=120;\n#SAMPLESTART:0;\n#SAMPLELENGTH:10;\n#BGCHANGES:0.000=clock.avi=1.000=0=0=1;\n"
+    header = "#TITLE:Browser Clock Test;\n#ARTIST:Generated fixture;\n#BANNER:clock-banner.png;\n#MUSIC:clock.wav;\n#OFFSET:0;\n#BPMS:0=120;\n#SAMPLESTART:0;\n#SAMPLELENGTH:10;\n#BGCHANGES:0.000=clock.avi=1.000=0=0=1;\n"
     header = header.replace("clock.wav", "clock." + audio_format)
     chart = "".join(f"#NOTES:dance-single::{difficulty}:3:0,0,0,0,0:\n{notes}\n;\n"
                     for difficulty in ("Beginner", "Easy", "Medium", "Hard"))
@@ -162,6 +177,8 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         result["players"] = diagnostic().get("players")
                         assert result["players"] == [True, True], "Versus style did not join both players"
                         picture("song-select")
+                        assert any("Browser cached banner ready:" in m["text"] and "clock-banner.png" in m["text"]
+                                   for m in records), "Native banner texture was not uploaded"
                         for _ in range(4):
                             if diagnostic().get("screen") != "ScreenSelectMusic":
                                 break

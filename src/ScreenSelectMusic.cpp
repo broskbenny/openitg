@@ -17,6 +17,13 @@
 #include "PlayerState.h"
 #include "CommonMetrics.h"
 #include "BannerCache.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_JS(void, BrowserWheelSelection, (int isSection, const char *section), {
+    if (new URLSearchParams(location.search).has("diagnostics"))
+        globalThis.openitgWheelSelection = {section: isSection ? UTF8ToString(section) : ""};
+});
+#endif
 #include "MemoryCardManager.h" 
 #include "AnnouncerManager.h"
 
@@ -1841,6 +1848,10 @@ void ScreenSelectMusic::AfterMusicChange()
 
 	Song* pSong = m_MusicWheel.GetSelectedSong();
 	GAMESTATE->m_pCurSong.Set( pSong );
+#ifdef __EMSCRIPTEN__
+    BrowserWheelSelection(m_MusicWheel.GetSelectedType() == TYPE_SECTION,
+        m_MusicWheel.GetSelectedSection().c_str());
+#endif
 	if( pSong )
 		GAMESTATE->m_pPreferredSong = pSong;
 
