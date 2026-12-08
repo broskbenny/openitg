@@ -25,9 +25,9 @@ RageTexture::~RageTexture()
 void RageTexture::CreateFrameRects()
 {
 	GetFrameDimensionsFromFileName( GetID().filename, &m_iFramesWide, &m_iFramesHigh );
-    // More cells than source pixels cannot describe a valid bitmap atlas.
-    if (m_iFramesWide>m_iSourceWidth || m_iFramesHigh>m_iSourceHeight)
-        m_iFramesWide=m_iFramesHigh=1;
+    // Frame counts are logical metadata. A tiny placeholder or downscaled
+    // image can intentionally represent many frames (e.g. _blank 5x3.png).
+    // Do not collapse the grid: fonts and sprites address those frame IDs.
 
 	//
 	// Fill in the m_FrameRects with the bounds of each frame in the animation.

@@ -217,7 +217,17 @@ static void StartDisplay()
             const bool advanceOK=texture.GetNumStates()==3 && fabsf(uv.x-2.625f)<0.001f;
             texture.SetSecondsIntoAnimation(-0.125f);
             uv=texture.GetTextureTranslate();
-            const bool seekOK=fabsf(uv.x-2.875f)<0.001f;
+            const float seekSeconds=texture.GetSecondsIntoAnimation();
+            const float seekUV=uv.x;
+            const bool seekOK=fabsf(seekSeconds-0.875f)<0.001f &&
+                fabsf(seekUV-2.875f)<0.001f;
+            // Also compare the equivalent forward seek and a multi-cycle seek.
+            texture.SetSecondsIntoAnimation(0.875f);
+            const bool forwardOK=fabsf(texture.GetTextureTranslate().x-2.875f)<0.001f;
+            texture.SetSecondsIntoAnimation(-2.125f);
+            const bool cyclesOK=fabsf(texture.GetTextureTranslate().x-2.875f)<0.001f;
+            LOG->Trace("Browser animation seek: seconds=%.6f uv=%.6f forward=%i cycles=%i",
+                seekSeconds,seekUV,forwardOK,cyclesOK);
             texture.SetState(1);
             uv=texture.GetTextureTranslate();
             const bool stateOK=fabsf(uv.x-1.25f)<0.001f;
@@ -229,7 +239,18 @@ static void StartDisplay()
                 mesh.Vertices[mesh.Triangles[1].nVertexIndices[0]].n.x==1 &&
                 mesh.Vertices[mesh.Triangles[1].nVertexIndices[0]].TextureMatrixScale.x==0;
             LOG->Trace("Browser model checks: empty=%i advance=%i seek=%i state=%i normals=%i",
-                emptyOK,advanceOK,seekOK,stateOK,normalOK);
+                emptyOK,advanceOK,seekOK && forwardOK && cyclesOK,stateOK,normalOK);
+            // Real native font placeholder: logical 5x3 frame grid is
+            // deliberately larger than the underlying tiny image.
+            const CString blank="Themes/default/Numbers/_blank 5x3.png";
+            if (DoesFileExist(blank))
+            {
+                RageTexture *atlas=TEXTUREMAN->LoadTexture(RageTextureID(blank));
+                const bool atlasOK=atlas->GetNumFrames()==15 &&
+                    atlas->GetFramesWide()==5 && atlas->GetFramesHigh()==3;
+                LOG->Trace("Browser placeholder atlas: %i",atlasOK);
+                TEXTUREMAN->UnloadTexture(atlas);
+            }
             if (DoesFileExist(dir+"sprite-grid.png"))
             {
                 Sprite sprite;

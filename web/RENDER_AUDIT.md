@@ -87,6 +87,13 @@ Remaining 03: test JPEG (RGB/gray), real decoded-image GPU pixel output, alpha i
 - Sprite frame delays/index validation, zero-period and negative/large-time wrapping prevent infinite loops and invalid states. Initialize bitmap glyph vertices' normal/color and reset stale height for empty text. Full glyph clipping/fades not yet addressed.
 - Remaining 05: runtime actor nesting/effects/tween and texture atlas isolation; 06 BitmapText vertical crop/fade and actual font atlas checks. 04 skeletal bind-pose/cache mutation and cel outline remain open; see preceding batch. Verify all pending builds before another large edit.
 
+## Verification checkpoint — regression recovery
+
+- 8ccef79 run 48139115787 completed successfully: native WAV/MP3/Ogg, Windows and Pages, including geometry pixel checks.
+- e3dd64a run 48139927670 failed after title/style selection. Artifact 16205446954: all surface/sampling/sampler/geometry pixel checks passed. Exact native error: font '//Themes/default/Numbers/_blank 5x3.png' maps U+0020 to frame 12, but font only has 1 frames. Then BrowserGameFrame memory trap during error shutdown. Source-size rejection in CreateFrameRects broke intentional placeholder atlases. Restore logical grid independent of source pixel dimensions; retain positive/overflow filename validation. Explicit regression test uses the real bundled blank font.
+- db9b009 and f1d8120 runs 48140895133 and 48141431168 failed Model regression seek=0; all other model checks passed. Latest artifact 16208780135 also logs rotated-crop=1 glow=1 fade-corner=1. No gameplay or publication at those SHAs. Negative seek expected elapsed .875 and UV 2.875. Replace signed float remainder with positive double remainder/reflection, log elapsed and UV, compare forward and multi-cycle seeks; retain strict check. Actual prior failed value was not logged, so root cause of negative seek not established yet. Full combined verification pending.
+- No further broad rendering changes until combined recovery clears the tests. Remaining 04 skeletal bind-pose/cache mutation and cel outline, then 06 font/glyph and actor/gameplay queue. Live Pages success on later SHA scheduled playtests does not prove that SHA was deployed.
+
 ## Resume procedure
 
 1. Read this ledger and check master + current Browser build Actions results. Find current batch commit in git history; check wasm, Windows, Pages job logs and artifacts. Do not claim pixel tests passed until exact commit did. If a new check fails, inspect output and fix real defect or incorrect test premise, never just remove assertions.

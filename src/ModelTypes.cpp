@@ -154,19 +154,25 @@ void AnimatedTexture::SetSecondsIntoAnimation( float fSeconds )
     if (vFrames.empty() || !(length > 0) || !std::isfinite(length) || !std::isfinite(fSeconds))
         return;
 
-    fSeconds = fmodf(fSeconds,length);
-    if (fSeconds < 0)
-        fSeconds += length;
+    // Work with a nonnegative remainder and explicitly reflect a
+    // negative seek into the preceding cycle. Use double precision to
+    // avoid accumulating roundoff in the frame scan.
+    const double period=length;
+    double remaining=std::fmod(std::fabs(double(fSeconds)),period);
+    if (fSeconds<0 && remaining>0)
+        remaining=period-remaining;
+    if (remaining>=period)
+        remaining=0;
     for (unsigned i=0; i<vFrames.size(); ++i)
     {
         const float delay = vFrames[i].fDelaySecs;
-        if (fSeconds < delay)
+        if (remaining < delay)
         {
             m_iCurState = i;
-            m_fSecsIntoFrame = fSeconds;
+            m_fSecsIntoFrame = float(remaining);
             return;
         }
-        fSeconds -= delay;
+        remaining -= delay;
     }
     // A roundoff at the end of the period is the beginning of the loop.
 }

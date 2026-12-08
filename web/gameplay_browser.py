@@ -247,6 +247,8 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         for check in ("Browser model alpha: 1","Browser model checks: empty=1 advance=1 seek=1 state=1 normals=1"):
                             assert any(check in m["text"] for m in records), "Model regression: " + str([m for m in records if "Browser model " in m["text"]])
                         result["model_checks"] = True
+                        assert any("Browser placeholder atlas: 1" in m["text"] for m in records), "Native placeholder atlas regression"
+                        result["placeholder_atlas"] = True
                         assert any("Browser sprite checks: rotated-crop=1 glow=1 fade-corner=1" in m["text"] for m in records), "Sprite regression: " + str([m for m in records if "Browser sprite checks:" in m["text"]])
                         result["sprite_checks"] = True
                         assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
