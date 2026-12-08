@@ -169,6 +169,10 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         assert page.evaluate("() => crossOriginIsolated"), "SharedArrayBuffer isolation missing"
                         result["browser"] = browser.version
                         assert any("Browser UV transform self-test passed" in m["text"] for m in records), "UV transform regression test missing"
+                        render_check = "Browser render pixels: strip=1 normal=1 additive=1 no-color=1 mask=1 light=1 GL=1"
+                        assert any(render_check in m["text"] for m in records), "Native framebuffer regression: " + str([m for m in records if "Browser render pixels:" in m["text"]])
+                        assert not any("GL emulation unsafe opts" in m["text"] for m in records), "Unsafe GL state reuse remains enabled"
+                        result["render_pixel_checks"] = True
                         picture("title")
                         key("Enter")
                         wait_screen("ScreenSelectStyle2")

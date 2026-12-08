@@ -3,7 +3,8 @@ AC_DEFUN([SM_X_WITH_OPENGL],
     if test "$web_build" = "yes"; then
         no_x=yes
         XCFLAGS=
-        XLIBS="-sLEGACY_GL_EMULATION=1"
+        # Prefer correct state updates over the SDK's unsafe draw-state reuse.
+        XLIBS="-sLEGACY_GL_EMULATION=1 -sGL_UNSAFE_OPTS=0"
     else
     AC_PATH_X
     

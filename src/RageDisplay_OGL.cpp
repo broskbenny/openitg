@@ -2,6 +2,7 @@
 
 /* ours may be more up-to-date */
 #ifdef __EMSCRIPTEN__
+#include <emscripten.h>
 #define GL_GLEXT_PROTOTYPES 1
 #else
 #define __glext_h_
@@ -72,6 +73,11 @@ static bool g_bBrowserSphereMap = false;
 static bool g_bBrowserLighting = false;
 static RageMatrix g_BrowserModelView;
 static RageMatrix g_BrowserTextureMatrix;
+
+EM_JS(int, BrowserRenderChecksRequested, (), {
+    return typeof location !== "undefined" &&
+        new URLSearchParams(location.search).has("diagnostics") ? 1 : 0;
+});
 
 // Equivalent to the desktop TextureMatrixScale shader. A zero scale
 // protects that coordinate from the material's animated texture transform.
@@ -497,6 +503,101 @@ CString RageDisplay_OGL::Init( VideoModeParams p, bool bAllowUnacceleratedRender
 	CString sError = SetVideoMode( p, bIgnore );
 	if( sError != "" )
 		return sError;
+
+#ifdef __EMSCRIPTEN__
+    // Run before the first game screen, only in diagnostics sessions.
+    // Read actual framebuffer pixels from the same native draw path used
+    // by notes and holds; screenshots alone cannot detect these regressions.
+    if (BrowserRenderChecksRequested())
+    {
+        const VideoModeParams video = GetVideoModeParams();
+        const int y = video.height / 2;
+        RageSpriteVertex verts[6];
+        for (int i = 0; i < 6; ++i)
+        {
+            verts[i].p = RageVector3(SCREEN_WIDTH * (0.125f + (i / 2) * 0.375f),
+                SCREEN_HEIGHT * ((i % 2) ? 0.75f : 0.25f), 0);
+            verts[i].n = RageVector3(0, 0, 1);
+            verts[i].t = RageVector2(0, 0);
+        }
+        auto color = [&](int r, int g, int b, int a) {
+            for (int i = 0; i < 6; ++i)
+            {
+                verts[i].c.r = r;
+                verts[i].c.g = g;
+                verts[i].c.b = b;
+                verts[i].c.a = a;
+            }
+        };
+        auto pixel = [&](int x, int r, int g, int b) {
+            GLubyte p[4] = {0, 0, 0, 0};
+            glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+            return abs(int(p[0])-r) <= 3 && abs(int(p[1])-g) <= 3 &&
+                abs(int(p[2])-b) <= 3;
+        };
+        const int left = video.width / 4, right = video.width * 3 / 4;
+        FlushGLErrors();
+        BeginFrame();
+        SetDefaultRenderStates();
+        ClearAllTextures();
+        SetTextureModeModulate();
+        SetZBias(0);
+        color(64, 96, 128, 255);
+        DrawQuadStripInternal(verts, 6);
+        const bool stripOK = pixel(left, 64, 96, 128) && pixel(right, 64, 96, 128);
+        color(192, 64, 32, 128);
+        DrawQuadStripInternal(verts, 6);
+        const bool normalOK = pixel(left, 128, 80, 80);
+        SetBlendMode(BLEND_ADD);
+        color(32, 64, 96, 128);
+        DrawQuadStripInternal(verts, 6);
+        const bool addOK = pixel(right, 144, 112, 128);
+
+        // A depth-only mask must not change the color buffer, and must
+        // reject subsequent geometry with a farther depth in that region.
+        ClearZBuffer();
+        SetZWrite(true);
+        SetZBias(1);
+        SetBlendMode(BLEND_NO_EFFECT);
+        color(255, 255, 255, 255);
+        DrawQuadStripInternal(verts, 4);
+        const bool noColorOK = pixel(left, 144, 112, 128);
+        SetBlendMode(BLEND_NORMAL);
+        SetZWrite(false);
+        SetZBias(0);
+        SetZTestMode(ZTEST_WRITE_ON_PASS);
+        color(24, 48, 72, 255);
+        DrawQuadStripInternal(verts, 6);
+        const bool maskOK = pixel(left, 144, 112, 128) && pixel(right, 24, 48, 72);
+
+        // Recreate a previous rotated model-view transform while the
+        // texture matrix is selected. Directional lighting must not use it.
+        SetZTestMode(ZTEST_OFF);
+        RageMatrix rotated;
+        RageMatrixIdentity(&rotated);
+        rotated.m[0][0] = -1;
+        rotated.m[2][2] = -1;
+        glMatrixMode(GL_MODELVIEW);
+        glLoadMatrixf((const float*)&rotated);
+        glMatrixMode(GL_TEXTURE);
+        SetLighting(true);
+        SetLightDirectional(0, RageColor(0,0,0,1), RageColor(1,1,1,1),
+            RageColor(0,0,0,1), RageVector3(0,0,1));
+        SetMaterial(RageColor(0,0,0,0), RageColor(0,0,0,1),
+            RageColor(0.25f,0.5f,0.75f,1), RageColor(0,0,0,1), 0);
+        DrawQuadStripInternal(verts, 6);
+        const bool lightOK = pixel(left, 64, 128, 191);
+        SetLightOff(0);
+        SetLighting(false);
+        const bool errorOK = glGetError() == GL_NO_ERROR;
+        LOG->Trace("Browser render pixels: strip=%i normal=%i additive=%i no-color=%i mask=%i light=%i GL=%i",
+            stripOK, normalOK, addOK, noColorOK, maskOK, lightOK, errorOK);
+        SetDefaultRenderStates();
+        BeginFrame();
+        EndFrame();
+        SetZWrite(false);
+    }
+#endif
 
 	// Log driver details
 	LOG->Info( "OGL Vendor: %s", glGetString(GL_VENDOR) );
@@ -1375,7 +1476,13 @@ void RageDisplay_OGL::DrawQuadStripInternal( const RageSpriteVertex v[], int iNu
 	SendCurrentMatrices();
 
 	SetupVertices( v, iNumVerts );
+#ifdef __EMSCRIPTEN__
+    // Legacy GL emulation supports GL_QUADS but throws for GL_QUAD_STRIP.
+    // The paired vertices of a quad strip also form a valid triangle strip.
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, iNumVerts);
+#else
 	glDrawArrays( GL_QUAD_STRIP, 0, iNumVerts );
+#endif
 }
 
 void RageDisplay_OGL::DrawFanInternal( const RageSpriteVertex v[], int iNumVerts )
@@ -1722,7 +1829,11 @@ void RageDisplay_OGL::SetLightDirectional(
 	const RageVector3 &dir )
 {
 	// Light coordinates are transformed by the modelview matrix, but
-	// we are being passed in world-space coords.
+	// we are being passed in world-space coords. SendCurrentMatrices
+    // leaves GL_TEXTURE selected, so explicitly select MODELVIEW here.
+    GLint previousMatrix;
+    glGetIntegerv(GL_MATRIX_MODE, &previousMatrix);
+    glMatrixMode(GL_MODELVIEW);
 	glPushMatrix();
 	glLoadIdentity();
 
@@ -1734,6 +1845,7 @@ void RageDisplay_OGL::SetLightDirectional(
 	glLightfv(GL_LIGHT0+index, GL_POSITION, position);
 
 	glPopMatrix();
+    glMatrixMode(previousMatrix);
 }
 
 void RageDisplay_OGL::SetCullMode( CullMode mode )

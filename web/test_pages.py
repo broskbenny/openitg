@@ -77,6 +77,9 @@ def run(site, output):
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu' || window.openitgPagesError", timeout=180000)
                     assert not page.evaluate("() => window.openitgPagesError || null"), records[-20:]
                     assert page.evaluate("() => crossOriginIsolated")
+                    assert any("Browser render pixels: strip=1 normal=1 additive=1 no-color=1 mask=1 light=1 GL=1"
+                               in m["text"] for m in records), "Native framebuffer regression: " + str([m for m in records if "Browser render pixels:" in m["text"]])
+                    result["render_pixel_checks"] = True
                     result["engine_download"] = page.evaluate("() => window.openitgEngineDownload")
                     assert result["engine_download"]["verified"], "Engine chunk verification missing"
                     assert page.evaluate("() => openitgStaticChunks.size > 0"), "Native engine did not read direct static packs"
