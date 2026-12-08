@@ -88,6 +88,13 @@ def fixture(source, target, audio_format):
     # Invalid persisted banner cache: negative palette count must be a
     # cache miss (regenerate), never a huge read or abort.
     (render/"bad-cache.bin").write_bytes(struct.pack("<9i",2,1,2,0,0,0,0,8,-1))
+    # Solid quadrant colors make rotation/crop observable in actual actor pixels.
+    grid_rows=b"".join(b"\0"+(bytes((255,0,0))*4+bytes((0,255,0))*4 if y<4 else
+                                   bytes((0,0,255))*4+bytes((255,255,0))*4) for y in range(8))
+    (render/"sprite-grid.png").write_bytes(
+        b"\x89PNG\r\n\x1a\n"+
+        png_chunk(b"IHDR",struct.pack(">IIBBBBB",8,8,8,2,0,0,0))+
+        png_chunk(b"IDAT",zlib.compress(grid_rows))+png_chunk(b"IEND",b""))
     (render/"animation.ini").write_text(
         "[AnimatedTexture]\nTexVelocityX=1\n" +
         "".join(f"Frame{i:04d}=gray1.png\nDelay{i:04d}={delay}\nTranslateX{i:04d}={i}\n"
@@ -240,6 +247,8 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         for check in ("Browser model alpha: 1","Browser model checks: empty=1 advance=1 seek=1 state=1 normals=1"):
                             assert any(check in m["text"] for m in records), "Model regression: " + str([m for m in records if "Browser model " in m["text"]])
                         result["model_checks"] = True
+                        assert any("Browser sprite checks: rotated-crop=1 glow=1 fade-corner=1" in m["text"] for m in records), "Sprite regression: " + str([m for m in records if "Browser sprite checks:" in m["text"]])
+                        result["sprite_checks"] = True
                         assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                         picture("title")
                         key("Enter")

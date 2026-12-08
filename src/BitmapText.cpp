@@ -216,7 +216,10 @@ void BitmapText::BuildChars()
 	m_pTextures.clear();
 	
 	if( m_wTextLines.empty() )
+    {
+        m_size.y=0;
 		return;
+    }
 
 	m_size.y = float(m_pFont->GetHeight() * m_wTextLines.size());
 	int MinSpacing = 0;
@@ -255,6 +258,11 @@ void BitmapText::BuildChars()
 		for( unsigned j=0; j<szLine.size(); j++ )	// for each character in the line
 		{
 			RageSpriteVertex v[4];
+            for (int i=0;i<4;++i)
+            {
+                v[i].n=RageVector3(0,0,1);
+                v[i].c=RageColor(1,1,1,1);
+            }
 			const glyph &g = m_pFont->GetGlyph(szLine[j]);
 
 			/* set vertex positions */

@@ -64,6 +64,9 @@ void FlushBrowserPagesState();
 #include "ModelManager.h"
 #ifdef __EMSCRIPTEN__
 #include "RageModelGeometry.h"
+#include "Sprite.h"
+#include "ScreenDimensions.h"
+#include "RageSurfaceUtils.h"
 #include <cmath>
 EM_JS(int, BrowserModelChecksRequested, (), {
     return typeof location !== "undefined" && new URLSearchParams(location.search).has("diagnostics") ? 1 : 0;
@@ -227,6 +230,59 @@ static void StartDisplay()
                 mesh.Vertices[mesh.Triangles[1].nVertexIndices[0]].TextureMatrixScale.x==0;
             LOG->Trace("Browser model checks: empty=%i advance=%i seek=%i state=%i normals=%i",
                 emptyOK,advanceOK,seekOK,stateOK,normalOK);
+            if (DoesFileExist(dir+"sprite-grid.png"))
+            {
+                Sprite sprite;
+                sprite.Load(RageTextureID(dir+"sprite-grid.png"));
+                sprite.SetXY(SCREEN_CENTER_X,SCREEN_CENTER_Y);
+                sprite.SetWidth(SCREEN_WIDTH);
+                sprite.SetHeight(SCREEN_HEIGHT);
+                sprite.SetShadowLength(0);
+                sprite.SetDiffuse(RageColor(1,1,1,1));
+                // Clockwise UV rotation: horizontal display position
+                // chooses original texture vertical coordinate.
+                float rotated[8]={0,1,1,1,1,0,0,0};
+                sprite.SetCustomTextureCoords(rotated);
+                sprite.SetTextureWrapping(false);
+                sprite.SetCropLeft(0.5f);
+                DISPLAY->BeginFrame();
+                sprite.Draw();
+                RageSurface *shot=DISPLAY->CreateScreenshot();
+                auto rgb=[&](float x,float y,int r,int g,int b) {
+                    const uint8_t *p=shot->pixels+int(y*shot->h)*shot->pitch+
+                        int(x*shot->w)*shot->format->BytesPerPixel;
+                    uint8_t c[4];
+                    RageSurfaceUtils::GetRGBAV(p,shot,c);
+                    return abs(int(c[0])-r)<=4 && abs(int(c[1])-g)<=4 && abs(int(c[2])-b)<=4;
+                };
+                const bool cropOK=rgb(0.25f,0.25f,0,0,0) &&
+                    rgb(0.625f,0.25f,255,0,0) && rgb(0.875f,0.75f,0,255,0);
+                delete shot;
+                sprite.StopUsingCustomCoords();
+                sprite.SetCropLeft(0);
+                sprite.SetFadeLeft(0.25f);
+                sprite.SetFadeTop(0.25f);
+                sprite.SetFadeRight(0.25f);
+                sprite.SetFadeBottom(0.25f);
+                sprite.SetDiffuse(RageColor(0,0,0,0));
+                sprite.SetGlow(RageColor(1,1,1,1));
+                DISPLAY->BeginFrame();
+                sprite.Draw();
+                shot=DISPLAY->CreateScreenshot();
+                const bool glowOK=rgb(0.5f,0.5f,255,255,255);
+                const uint8_t *corner=shot->pixels+int(shot->h*0.125f)*shot->pitch+
+                    int(shot->w*0.125f)*shot->format->BytesPerPixel;
+                uint8_t rgba[4];
+                RageSurfaceUtils::GetRGBAV(corner,shot,rgba);
+                const bool cornerOK=rgba[0]>10 && rgba[0]<200 &&
+                    rgba[1]==rgba[0] && rgba[2]==rgba[0];
+                delete shot;
+                DISPLAY->ClearAllTextures();
+                DISPLAY->SetTextureModeModulate();
+                DISPLAY->BeginFrame();
+                DISPLAY->EndFrame();
+                LOG->Trace("Browser sprite checks: rotated-crop=%i glow=%i fade-corner=%i",cropOK,glowOK,cornerOK);
+            }
         }
     }
 #endif

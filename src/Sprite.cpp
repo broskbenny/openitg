@@ -1,4 +1,5 @@
 #include "global.h"
+#include <cmath>
 #include <cassert>
 
 #include "Sprite.h"
@@ -152,12 +153,15 @@ retry:
 
 			if( !pNode->GetAttrValue( sFrameKey, newState.iFrameIndex ) )
 				break;
-			if( newState.iFrameIndex >= m_pTexture->GetNumFrames() )
+			if( newState.iFrameIndex < 0 || newState.iFrameIndex >= m_pTexture->GetNumFrames() )
 				RageException::Throw( "In '%s', %s is %d, but the texture %s only has %d frames.",
 					m_sSpritePath.c_str(), sFrameKey.c_str(), newState.iFrameIndex, sPath.c_str(), m_pTexture->GetNumFrames() );
 
 			if( !pNode->GetAttrValue( sDelayKey, newState.fDelay ) )
 				break;
+
+            if (!std::isfinite(newState.fDelay) || newState.fDelay < 0)
+                RageException::Throw("Invalid frame delay in '%s' at frame %i",m_sSpritePath.c_str(),i);
 
 			if( i == 0 )	// the ini file defines at least one frame
 				m_States.clear();	// clear before adding
@@ -286,17 +290,32 @@ bool Sprite::LoadFromTexture( RageTextureID ID )
 
 void Sprite::UpdateAnimationState()
 {
-	// Don't bother with state switching logic if there's only one state.  
-	// We already know what's going to show.
-	if( m_States.size() > 1 )
-	{
-		while( m_fSecsIntoState > m_States[m_iCurState].fDelay )	// it's time to switch frames
-		{
-			// increment frame and reset the counter
-			m_fSecsIntoState -= m_States[m_iCurState].fDelay;		// leave the left over time for the next frame
-			m_iCurState = (m_iCurState+1) % m_States.size();
-		}
-	}
+    if (m_States.empty())
+    {
+        m_iCurState=0;
+        m_fSecsIntoState=0;
+        return;
+    }
+    const float length=GetAnimationLengthSeconds();
+    if (!(length>0) || !std::isfinite(length) || !std::isfinite(m_fSecsIntoState))
+    {
+        m_iCurState=0;
+        m_fSecsIntoState=0;
+        return;
+    }
+    if (m_fSecsIntoState<0 || m_fSecsIntoState>length)
+    {
+        m_fSecsIntoState=fmodf(m_fSecsIntoState,length);
+        if (m_fSecsIntoState<0) m_fSecsIntoState+=length;
+    }
+    // A complete loop is enough even with zero-duration states.
+    for (unsigned count=0; count<m_States.size(); ++count)
+    {
+        const float delay=m_States[m_iCurState].fDelay;
+        if (delay>0 && m_fSecsIntoState<=delay) break;
+        m_fSecsIntoState-=delay;
+        m_iCurState=(m_iCurState+1)%m_States.size();
+    }
 }
 
 /*
@@ -330,9 +349,6 @@ void Sprite::Update( float fDelta )
 
 	float fTimePassed = GetEffectDeltaTime();
 	m_fSecsIntoState += fTimePassed;
-
-	if( m_fSecsIntoState < 0 )
-		wrap( m_fSecsIntoState, GetAnimationLengthSeconds() );
 
 	UpdateAnimationState();
 
@@ -395,150 +411,111 @@ void TexCoordArrayFromRect(float fImageCoords[8], const RectF &rect)
 	fImageCoords[6] = rect.right;	fImageCoords[7] = rect.top;		// top right
 }
 
+// Construct nonoverlapping fade bands in normalized sprite space. When
+// opposite fades overlap, shorten both proportionally and preserve their
+// peak coverage, rather than leaving gaps or dividing by a zero fade.
+static void SpriteFadeAxis(float first,float last,float fadeFirst,float fadeLast,
+    float (&positions)[4],float (&alpha)[4])
+{
+    fadeFirst=max(0.0f,fadeFirst);
+    fadeLast=max(0.0f,fadeLast);
+    const float sum=fadeFirst+fadeLast;
+    const float scale=sum>0?min(1.0f,(last-first)/sum):1.0f;
+    positions[0]=first;
+    positions[1]=first+fadeFirst*scale;
+    positions[2]=max(positions[1],last-fadeLast*scale);
+    positions[3]=last;
+    alpha[0]=fadeFirst>0?0:1;
+    alpha[1]=fadeFirst>0?scale:1;
+    alpha[2]=fadeLast>0?scale:1;
+    alpha[3]=fadeLast>0?0:1;
+}
+
 void Sprite::DrawTexture( const TweenState *state )
 {
-	Actor::SetGlobalRenderStates();	// set Actor-specified render states
+    const float left=clamp(state->crop.left,0.0f,1.0f);
+    const float right=1-clamp(state->crop.right,0.0f,1.0f);
+    const float top=clamp(state->crop.top,0.0f,1.0f);
+    const float bottom=1-clamp(state->crop.bottom,0.0f,1.0f);
+    if (right<=left || bottom<=top) return;
 
-	// bail if cropped all the way 
-    if( state->crop.left + state->crop.right >= 1  || 
-		state->crop.top + state->crop.bottom >= 1 ) 
-		return; 
+    Actor::SetGlobalRenderStates();
+    DISPLAY->ClearAllTextures();
+    DISPLAY->SetTexture(0,m_pTexture);
+    Actor::SetTextureRenderStates();
 
-	// use m_temp_* variables to draw the object
-	RectF quadVerticies;
+    const float originX=m_HorizAlign==align_left?0:m_HorizAlign==align_right?-m_size.x:-m_size.x/2;
+    const float originY=m_VertAlign==align_top?0:m_VertAlign==align_bottom?-m_size.y:-m_size.y/2;
+    float tc[8]={};
+    if (m_pTexture) GetActiveTextureCoords(tc);
+    const RageVector2 uv[4]={RageVector2(tc[0],tc[1]),RageVector2(tc[2],tc[3]),
+        RageVector2(tc[4],tc[5]),RageVector2(tc[6],tc[7])};
 
-	switch( m_HorizAlign )
-	{
-	case align_left:	quadVerticies.left = 0;				quadVerticies.right = m_size.x;		break;
-	case align_center:	quadVerticies.left = -m_size.x/2;	quadVerticies.right = m_size.x/2;	break;
-	case align_right:	quadVerticies.left = -m_size.x;		quadVerticies.right = 0;			break;
-	default:		ASSERT( false );
-	}
-
-	switch( m_VertAlign )
-	{
-	case align_top:		quadVerticies.top = 0;				quadVerticies.bottom = m_size.y;	break;
-	case align_middle:	quadVerticies.top = -m_size.y/2;	quadVerticies.bottom = m_size.y/2;	break;
-	case align_bottom:	quadVerticies.top = -m_size.y;		quadVerticies.bottom = 0;			break;
-	default:		ASSERT(0);
-	}
-
-
-	/* Don't draw anything outside of the texture's image area.  Texels outside 
-	 * of the image area aren't guaranteed to be initialized. */
-	/* HACK: Clamp the crop values. It would be more accurate to clip the 
-	 * vertices to that the diffuse value is adjusted. */
-	RectF crop = state->crop;
-	CLAMP( crop.left, 0, 1 );
-	CLAMP( crop.right, 0, 1 );
-	CLAMP( crop.top, 0, 1 );
-	CLAMP( crop.bottom, 0, 1 );
-
-	RectF croppedQuadVerticies = quadVerticies; 
-#define IF_CROP_POS(side,opp_side) \
-	if(state->crop.side!=0) \
-		croppedQuadVerticies.side = \
-			SCALE( crop.side, 0.f, 1.f, quadVerticies.side, quadVerticies.opp_side ); 
-	IF_CROP_POS( left, right ); 
-	IF_CROP_POS( top, bottom ); 
-	IF_CROP_POS( right, left ); 
-	IF_CROP_POS( bottom, top ); 
-
-	static RageSpriteVertex v[4];
-	v[0].p = RageVector3( croppedQuadVerticies.left,	croppedQuadVerticies.top,		0 );	// top left
-	v[1].p = RageVector3( croppedQuadVerticies.left,	croppedQuadVerticies.bottom,	0 );	// bottom left
-	v[2].p = RageVector3( croppedQuadVerticies.right,	croppedQuadVerticies.bottom,	0 );	// bottom right
-	v[3].p = RageVector3( croppedQuadVerticies.right,	croppedQuadVerticies.top,		0 );	// top right
-
-	DISPLAY->ClearAllTextures();
-	DISPLAY->SetTexture( 0, m_pTexture );
-
-	// Must call this after setting the texture or else texture 
-	// parameters have no effect.
-	Actor::SetTextureRenderStates();	// set Actor-specified render states
-
-	if( m_pTexture )
-	{
-		float f[8];
-		GetActiveTextureCoords(f);
-		TexCoordsFromArray(v, f);
-
-
-		RageVector2 texCoords[4] = {
-			RageVector2( f[0], f[1] ),	// top left
-			RageVector2( f[2],	f[3] ),	// bottom left
-			RageVector2( f[4],	f[5] ),	// bottom right
-			RageVector2( f[6],	f[7] ) 	// top right
-		};
-	
-
-		if( crop.left!=0 )
-		{
-			v[0].t.x = SCALE( crop.left, 0.f, 1.f, texCoords[0].x, texCoords[3].x );
-			v[1].t.x = SCALE( crop.left, 0.f, 1.f, texCoords[1].x, texCoords[2].x );
-		}
-		if( crop.right!=0 )
-		{
-			v[2].t.x = SCALE( crop.right, 0.f, 1.f, texCoords[2].x, texCoords[1].x );
-			v[3].t.x = SCALE( crop.right, 0.f, 1.f, texCoords[3].x, texCoords[0].x );
-		}
-		if( crop.top!=0 )
-		{
-			v[0].t.y = SCALE( crop.top, 0.f, 1.f, texCoords[0].y, texCoords[1].y );
-			v[3].t.y = SCALE( crop.top, 0.f, 1.f, texCoords[3].y, texCoords[2].y );
-		}
-		if( crop.bottom!=0 )
-		{
-			v[1].t.y = SCALE( crop.bottom, 0.f, 1.f, texCoords[1].y, texCoords[0].y );
-			v[2].t.y = SCALE( crop.bottom, 0.f, 1.f, texCoords[2].y, texCoords[3].y );
-		}
-	}
-	else
-	{
-		// Just make sure we don't throw NaN/INF at the renderer:
-		for( unsigned i = 0; i < 4; ++i )
-			v[i].t.x = v[i].t.y = 0;
-	}
-
-	/* Draw if we're not fully transparent */
-	if( state->diffuse[0].a > 0 || 
-		state->diffuse[1].a > 0 ||
-		state->diffuse[2].a > 0 ||
-		state->diffuse[3].a > 0 )
-	{
-		DISPLAY->SetTextureModeModulate();
-
-		//////////////////////
-		// render the shadow
-		//////////////////////
-		if( m_fShadowLength != 0 )
-		{
-			DISPLAY->PushMatrix();
-			DISPLAY->TranslateWorld( m_fShadowLength, m_fShadowLength, 0 );	// shift by 5 units
-			v[0].c = v[1].c = v[2].c = v[3].c = RageColor(0,0,0,0.5f*state->diffuse[0].a);	// semi-transparent black
-			DISPLAY->DrawQuad( v );
-			DISPLAY->PopMatrix();
-		}
-
-		//////////////////////
-		// render the diffuse pass
-		//////////////////////
-		v[0].c = state->diffuse[0];	// top left
-		v[1].c = state->diffuse[2];	// bottom left
-		v[2].c = state->diffuse[3];	// bottom right
-		v[3].c = state->diffuse[1];	// top right
-		DISPLAY->DrawQuad( v );
-	}
-
-	//////////////////////
-	// render the glow pass
-	//////////////////////
-	if( state->glow.a > 0.0001f )
-	{
-		DISPLAY->SetTextureModeGlow();
-		v[0].c = v[1].c = v[2].c = v[3].c = state->glow;
-		DISPLAY->DrawQuad( v );
-	}
+    float xs[4],ys[4],ax[4],ay[4];
+    SpriteFadeAxis(left,right,state->fade.left,state->fade.right,xs,ax);
+    SpriteFadeAxis(top,bottom,state->fade.top,state->fade.bottom,ys,ay);
+    RageSpriteVertex vertices[36];
+    RageColor diffuse[36];
+    float coverage[36];
+    int count=0;
+    bool visibleDiffuse=false;
+    for (int row=0;row<3;++row)
+    {
+        if (ys[row+1]<=ys[row]) continue;
+        for (int col=0;col<3;++col)
+        {
+            if (xs[col+1]<=xs[col]) continue;
+            const int xx[4]={col,col,col+1,col+1}, yy[4]={row,row+1,row+1,row};
+            for (int i=0;i<4;++i)
+            {
+                const float x=xs[xx[i]], y=ys[yy[i]];
+                RageSpriteVertex &v=vertices[count];
+                v.p=RageVector3(originX+m_size.x*x,originY+m_size.y*y,0);
+                v.n=RageVector3(0,0,1);
+                // Both UV components must follow both axes. This also
+                // preserves rotated/flipped/diagonal custom coordinates.
+                v.t=(uv[0]*(1-x)+uv[3]*x)*(1-y)+(uv[1]*(1-x)+uv[2]*x)*y;
+                // Keep the original cropped-quad diffuse gradient, but
+                // interpolate it across the subdivisions instead of restarting
+                // the same gradient in every fade band.
+                const float dx=(x-left)/(right-left),dy=(y-top)/(bottom-top);
+                diffuse[count]=(state->diffuse[0]*(1-dx)+state->diffuse[1]*dx)*(1-dy)+
+                    (state->diffuse[2]*(1-dx)+state->diffuse[3]*dx)*dy;
+                coverage[count]=ax[xx[i]]*ay[yy[i]];
+                diffuse[count].a*=coverage[count];
+                visibleDiffuse=visibleDiffuse || diffuse[count].a>0;
+                ++count;
+            }
+        }
+    }
+    if (!count) return;
+    // Draw each pass as one batch so the corners and all nine fade cells
+    // share edge colors and a single depth-buffer setup.
+    if (visibleDiffuse)
+    {
+        DISPLAY->SetTextureModeModulate();
+        if (m_fShadowLength!=0)
+        {
+            DISPLAY->PushMatrix();
+            DISPLAY->TranslateWorld(m_fShadowLength,m_fShadowLength,0);
+            for (int i=0;i<count;++i) vertices[i].c=RageColor(0,0,0,0.5f*diffuse[i].a);
+            DISPLAY->DrawQuads(vertices,count);
+            DISPLAY->PopMatrix();
+        }
+        for (int i=0;i<count;++i) vertices[i].c=diffuse[i];
+        DISPLAY->DrawQuads(vertices,count);
+    }
+    if (state->glow.a>0.0001f)
+    {
+        DISPLAY->SetTextureModeGlow();
+        for (int i=0;i<count;++i)
+        {
+            RageColor glow=state->glow;
+            glow.a*=coverage[i];
+            vertices[i].c=glow;
+        }
+        DISPLAY->DrawQuads(vertices,count);
+    }
 }
 
 /* XXX: move to RageTypes.cpp */
@@ -559,122 +536,8 @@ bool Sprite::EarlyAbortDraw()
 
 void Sprite::DrawPrimitives()
 {
-	if( m_pTempState->fade.top > 0 ||
-		m_pTempState->fade.bottom > 0 ||
-		m_pTempState->fade.left > 0 ||
-		m_pTempState->fade.right > 0 )
-	{
-		/* We're fading the edges.  */
-		const RectF &FadeDist = m_pTempState->fade;
-
-		/* Actual size of the fade on each side: */
-		RectF FadeSize = FadeDist;
-
-		/* If the cropped size is less than the fade distance in either dimension, clamp. */
-		const float HorizRemaining = 1.0f - (m_pTempState->crop.left + m_pTempState->crop.right);
-		if( FadeDist.left+FadeDist.right > 0 &&
-			HorizRemaining < FadeDist.left+FadeDist.right )
-		{
-			const float LeftPercent = FadeDist.left/(FadeDist.left+FadeDist.right);
-			FadeSize.left = LeftPercent * HorizRemaining;
-			FadeSize.right = (1.0f-LeftPercent) * HorizRemaining;
-		}
-
-		const float VertRemaining = 1.0f - (m_pTempState->crop.top + m_pTempState->crop.bottom);
-		if( FadeDist.top+FadeDist.bottom > 0 &&
-			VertRemaining < FadeDist.top+FadeDist.bottom )
-		{
-			const float TopPercent = FadeDist.top/(FadeDist.top+FadeDist.bottom);
-			FadeSize.top = TopPercent * VertRemaining;
-			FadeSize.bottom = (1.0f-TopPercent) * VertRemaining;
-		}
-
-		/* Alpha value of the un-faded side of each fade rect: */
-		const float RightAlpha  = SCALE( FadeSize.right,  FadeDist.right,  0, 1, 0 );
-		const float LeftAlpha   = SCALE( FadeSize.left,   FadeDist.left,   0, 1, 0 );
-		const float TopAlpha    = SCALE( FadeSize.top,    FadeDist.top,    0, 1, 0 );
-		const float BottomAlpha = SCALE( FadeSize.bottom, FadeDist.bottom, 0, 1, 0 );
-
-		/* Draw the inside: */
-		TweenState ts = *m_pTempState;
-		ts.crop.left += FadeDist.left;
-		ts.crop.right += FadeDist.right;
-		ts.crop.top += FadeDist.top;
-		ts.crop.bottom += FadeDist.bottom;
-		DrawTexture( &ts );
-
-		if( FadeSize.left > 0.001f )
-		{
-			/* Draw the left: */
-			ts.crop = m_pTempState->crop; // restore
-			memcpy( ts.diffuse, m_pTempState->diffuse, sizeof(ts.diffuse) ); // restore
-
-			ts.crop.right = 1 - (ts.crop.left + FadeSize.left);
-			ts.crop.top += FadeDist.top;		// lop off the corner if fading both x and y
-			ts.crop.bottom += FadeDist.bottom;
-			ts.diffuse[0].a = 0;				// top left
-			ts.diffuse[2].a = 0;				// bottom left
-			ts.diffuse[3].a *= LeftAlpha;			// bottom right
-			ts.diffuse[1].a *= LeftAlpha;			// top right
-			DrawTexture( &ts );
-		}
-
-		if( FadeSize.right > 0.001f )
-		{
-			/* Draw the right: */
-			ts.crop = m_pTempState->crop; // restore
-			memcpy( ts.diffuse, m_pTempState->diffuse, sizeof(ts.diffuse) ); // restore
-
-			ts.crop.left = 1 - (ts.crop.right + FadeSize.right);
-			ts.crop.top += FadeDist.top;
-			ts.crop.bottom += FadeDist.bottom;
-			ts.diffuse[0].a *= RightAlpha;		// top left
-			ts.diffuse[2].a *= RightAlpha;		// bottom left
-			ts.diffuse[3].a = 0;			// bottom right
-			ts.diffuse[1].a = 0;			// top right
-
-			DrawTexture( &ts );
-		}
-
-		if( FadeSize.top > 0.001f )
-		{
-			/* Draw the top: */
-			ts.crop = m_pTempState->crop; // restore
-			memcpy( ts.diffuse, m_pTempState->diffuse, sizeof(ts.diffuse) ); // restore
-
-			ts.crop.bottom = 1 - (ts.crop.top + FadeSize.top);
-			ts.crop.left += FadeDist.left;
-			ts.crop.right += FadeDist.right;
-			ts.diffuse[0].a = 0;				// top left
-			ts.diffuse[2].a *= TopAlpha;			// bottom left
-			ts.diffuse[3].a *= TopAlpha;			// bottom right
-			ts.diffuse[1].a = 0;				// top right
-
-			DrawTexture( &ts );
-		}
-
-		if( FadeSize.bottom > 0.001f )
-		{
-			/* Draw the bottom: */
-			ts.crop = m_pTempState->crop; // restore
-			memcpy( ts.diffuse, m_pTempState->diffuse, sizeof(ts.diffuse) ); // restore
-
-			ts.crop.top = 1 - (ts.crop.bottom + FadeSize.bottom);
-			ts.crop.left += FadeDist.left;
-			ts.crop.right += FadeDist.right;
-			ts.diffuse[0].a *= BottomAlpha;		// top left
-			ts.diffuse[2].a = 0;			// bottom left
-			ts.diffuse[3].a = 0;			// bottom right
-			ts.diffuse[1].a *= BottomAlpha;		// top right
-			DrawTexture( &ts );
-		}
-	}
-	else
-	{
-		DrawTexture( m_pTempState );
-	}
+    DrawTexture(m_pTempState);
 }
-
 
 int Sprite::GetNumStates() const
 {
@@ -702,7 +565,8 @@ void Sprite::SetState( int iNewState )
 		}
 	}
 
-	CLAMP(iNewState, 0, (int)m_States.size()-1);
+    if (m_States.empty()) iNewState=0;
+    else { CLAMP(iNewState, 0, (int)m_States.size()-1); }
 	m_iCurState = iNewState;
 	m_fSecsIntoState = 0.0f;
 }
@@ -717,6 +581,7 @@ float Sprite::GetAnimationLengthSeconds() const
 
 void Sprite::SetSecondsIntoAnimation( float fSeconds )
 {
+    if (m_States.empty()) return;
 	SetState( 0 );	// rewind to the first state
 	m_fSecsIntoState = fSeconds;
 	UpdateAnimationState();
