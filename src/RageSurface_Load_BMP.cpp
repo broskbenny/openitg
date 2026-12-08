@@ -42,6 +42,7 @@ static RageSurfaceUtils::OpenResult LoadBMP( RageFile &f, RageSurface *&img, CSt
 
 
 	uint32_t iWidth, iHeight, iPlanes, iBPP, iCompression = COMP_BI_RGB, iColors = 0;
+    bool topDown = false;
 	if( iHeaderSize == 12 )
 	{
 		/* OS/2 format */
@@ -54,6 +55,14 @@ static RageSurfaceUtils::OpenResult LoadBMP( RageFile &f, RageSurface *&img, CSt
 	{
 		iWidth = read_u32_le( f, sError );
 		iHeight = read_u32_le( f, sError );
+        const int32_t signedHeight = static_cast<int32_t>(iHeight);
+        if (signedHeight == INT_MIN)
+            FATAL_ERROR("Invalid BMP height");
+        if (signedHeight < 0)
+        {
+            topDown = true;
+            iHeight = uint32_t(-signedHeight);
+        }
 		iPlanes = read_u16_le( f, sError );
 		iBPP = read_u16_le( f, sError );
 		iCompression = read_u32_le( f, sError );
@@ -80,6 +89,9 @@ static RageSurfaceUtils::OpenResult LoadBMP( RageFile &f, RageSurface *&img, CSt
 
 	int iFileBPP = iBPP;
 	iBPP = max( iBPP, 8u );
+    if (!iWidth || !iHeight || iWidth > INT_MAX || iHeight > INT_MAX ||
+        uint64_t(iWidth)*iHeight > uint64_t(INT_MAX)/(iBPP/8))
+        FATAL_ERROR("BMP dimensions exceed supported surface size");
 
 	int Rmask = 0, Gmask = 0, Bmask = 0, Amask = 0;
 	switch( iBPP )
@@ -140,9 +152,10 @@ static RageSurfaceUtils::OpenResult LoadBMP( RageFile &f, RageSurface *&img, CSt
 	if( sError.size() != 0 )
 		return RageSurfaceUtils::OPEN_FATAL_ERROR;
 
-	int iFilePitch = iFileBPP * iWidth; // in bits
-	iFilePitch = (iFilePitch+7) / 8; // in bytes: round up
-	iFilePitch = (iFilePitch+3) & ~3; // round up a multiple of 4
+    const uint64_t filePitch = ((uint64_t(iFileBPP)*iWidth+31)/32)*4;
+    if (filePitch > INT_MAX)
+        FATAL_ERROR("BMP row is too large");
+    const int iFilePitch = int(filePitch);
 
 	{
 		int ret = f.Seek( iDataOffset );
@@ -152,12 +165,14 @@ static RageSurfaceUtils::OpenResult LoadBMP( RageFile &f, RageSurface *&img, CSt
 			FATAL_ERROR( "Unexpected end of file" );
 	}
 
-	for( int y = (int) iHeight-1; y >= 0; --y )
+    for (unsigned row=0; row<iHeight; ++row)
 	{
+        const unsigned y = topDown ? row : iHeight-1-row;
 		uint8_t *pRow = img->pixels + img->pitch*y;
 		CString buf;
 
-		f.Read( buf, iFilePitch );
+        if (f.Read(buf,iFilePitch) != iFilePitch)
+            FATAL_ERROR("Truncated BMP pixel row");
 
 		/* Expand 1- and 4-bits to 8-bits. */
 		if( iFileBPP == 1 )
@@ -174,10 +189,11 @@ static RageSurfaceUtils::OpenResult LoadBMP( RageFile &f, RageSurface *&img, CSt
 		{
 			for( unsigned x = 0; x < iWidth; ++x )
 			{
-				if( (x & 1) == 0 )
-					pRow[x] = buf[x/2] & 0x0F;
-				else
-					pRow[x] = (buf[x/2] >> 4) & 0x0F;
+                // The high nibble is the first pixel in a BMP byte.
+                if ((x & 1) == 0)
+                    pRow[x] = (uint8_t(buf[x/2]) >> 4) & 0x0F;
+                else
+                    pRow[x] = uint8_t(buf[x/2]) & 0x0F;
 			}
 		}
 		else

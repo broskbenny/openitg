@@ -33,6 +33,21 @@ Goal: original OpenITG visual behavior in browser, not a JS recreation. Trace ea
 - Added diagnostics-only pixel oracles for independent emission/reset, padded RGBA upload and subimage update, glow texture combine, transparent depth mask, wide line including duplicate vertex. Require native Linux/Windows and static Pages test results; check console for unsupported enums. Existing seven framebuffer checks retained. No timing-loop screenshots added.
 - Known issue, not fixed yet: SDK glPolygonMode no-op means cel outline missing. Need portable, correct screen-space outlines (not merely a 1px line fallback). Texture filtering method inherited no-op; inspect callers and mipmap interactions. No evidence yet that these explain user's particular artifacts.
 
+## Batch 03 — backwards from bitmap uploads to native image decoders
+
+Inspected RageBitmapTexture::Create, RageTexture frame rects, RageSurface/RageSurfaceFormat, RageSurfaceUtils::{Blit,CorrectBorderPixels,BlitTransform,CopySurface,ConvertSurface}, Zoom, BannerCache::CacheBannerInternal, PNG/BMP/GIF/JPEG loaders and format dispatch.
+
+Confirmed and corrected:
+- Texture padding previously replicated just one row/column and left remaining logical texels uninitialized; mipmaps can sample those values. Fill all logical padding, never write partial pitch-only padding. Respect explicit width/height in Blit.
+- Diagonal banner BlitTransform read index width/height (out of bounds) and extrapolated at negative edges. Clamp sample coordinates to centers and bound indexes.
+- RageSurfaceFormat copy used memcpy of reference members (aliases pointed into original); RageSurface copy omitted format; palette equality compared wrong byte count. Deep copy and compare actual colors, initialize unused palette entries.
+- Gray PNG tRNS raw keys were used as palette indices: wrong for 1/2/4-bit grayscale, out of bounds for 16-bit. Delegate tRNS expansion before sample conversion to libpng; preserve transparency, initialize palette, check dimensions.
+- 4-bit BMP high/low nibbles reversed; top-down negative height interpreted as unsigned; unchecked truncated rows. Fix order, dimensions/pitch and short reads.
+- GIF extension EOF loop never stopped on -1; LZW negative block count truncated to unsigned; short interlaced images skipped remaining rows; incomplete frames returned uninitialized pixels. Handle errors, bounds, short interlace passes, and incomplete image.
+- Byte-exact fixture tests generated in web/gameplay_browser.py: gray1, gray16, indexed PNG; indexed4 and topdown BMP; tiny interlaced transparent GIF and truncated GIF. Native diagnostics require 10 surface checks (including copy, padding, edge transform). CI pending, not yet validated on native browser. First batch 9c0f8da build 48133150600 compiling at time of this commit.
+
+Remaining 03: test JPEG (RGB/gray), real decoded-image GPU pixel output, alpha interpolation/resizing, texture atlas bleed, mipmap regeneration on updates, palette cache validation/invalid state, format hints/filtering/wrapping. Complete 02 outline path before declaring primitives done. No whole audit completion claimed.
+
 ## Resume procedure
 
 1. Read this ledger and check master + current Browser build Actions results. Find current batch commit in git history; check wasm, Windows, Pages job logs and artifacts. Do not claim pixel tests passed until exact commit did. If a new check fails, inspect output and fix real defect or incorrect test premise, never just remove assertions.

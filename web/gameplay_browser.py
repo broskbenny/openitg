@@ -44,6 +44,41 @@ def fixture(source, target, audio_format):
         b"\x89PNG\r\n\x1a\n" +
         png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
         png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
+    # Decoder regression fixtures: hand-built byte-exact PNG, BMP and GIF
+    # images independent of native decoding and installed Python libraries.
+    render = target / "Data" / "BrowserRenderFixtures"
+    render.mkdir(parents=True, exist_ok=True)
+    def tiny_png(name, bits, color_type, scan, extra):
+        (render / name).write_bytes(
+            b"\x89PNG\r\n\x1a\n" +
+            png_chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 1, bits, color_type, 0, 0, 0)) +
+            b"".join(png_chunk(kind,data) for kind,data in extra) +
+            png_chunk(b"IDAT", zlib.compress(b"\0" + scan)) + png_chunk(b"IEND", b""))
+    tiny_png("gray1.png", 1, 0, b"\x40", [(b"tRNS",b"\0\1")])
+    tiny_png("gray16.png", 16, 0, b"\x12\x34\x12\xff", [(b"tRNS",b"\x12\x34")])
+    tiny_png("indexed.png", 2, 3, b"\x10",
+             [(b"PLTE",b"\xff\0\0\0\xff\0"),(b"tRNS",b"\x80\0")])
+    def tiny_bmp(name, height, bits, pixels, palette=b""):
+        offset = 14 + 40 + len(palette)
+        (render / name).write_bytes(
+            b"BM" + struct.pack("<IHHI",offset+len(pixels),0,0,offset) +
+            struct.pack("<IiiHHIIiiII",40,2,height,1,bits,0,len(pixels),0,0,len(palette)//4,0) +
+            palette + pixels)
+    tiny_bmp("indexed4.bmp",1,4,b"\x12\0\0\0",
+             b"\0\0\0\0\0\0\xff\0\0\xff\0\0")
+    tiny_bmp("topdown.bmp",-2,24,
+             b"\0\0\xff\0\0\xff\0\0" + b"\xff\0\0\xff\0\0\0\0")
+    # Three rows in GIF interlace order 0,2,1. A clear code before every
+    # literal keeps LZW codes exactly three bits long.
+    codes = [v for pixel in (0,0,2,3,1,1) for v in (4,pixel)] + [5]
+    packed = sum(code << (3*i) for i,code in enumerate(codes)).to_bytes((len(codes)*3+7)//8,"little")
+    gif_prefix = (b"GIF89a" + struct.pack("<HHBBB",2,3,0x81,0,0) +
+                  b"\xff\0\0\0\xff\0\0\0\xff\xff\xff\xff")
+    (render/"short-interlace.gif").write_bytes(
+        gif_prefix + b"\x21\xf9\x04\x01\0\0\x03\0" +
+        b"," + struct.pack("<HHHHB",0,0,2,3,0x40) +
+        b"\x02" + bytes([len(packed)]) + packed + b"\0;")
+    (render/"truncated.gif").write_bytes(gif_prefix + b"\x21\xfe\x05ab")
     with wave.open(str(song / "clock.wav"), "wb") as w:
         w.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
         w.writeframes(array.array("h", (int(7000 * math.sin(2 * math.pi * 440 * i / 44100))
@@ -176,6 +211,9 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         extended_check = "Browser render extended: emission=1 reset=1 texture=1 glow=1 alpha-mask=1 update=1 line=1"
                         assert any(extended_check in m["text"] for m in records), "Extended framebuffer regression: " + str([m for m in records if "Browser render extended:" in m["text"]])
                         result["render_extended_checks"] = True
+                        surface_check = "Browser surface fixtures: gray1=1 gray16=1 palette=1 copy=1 bmp4=1 bmp-rows=1 gif=1 truncated=1 padding=1 edge=1"
+                        assert any(surface_check in m["text"] for m in records), "Native image fixture regression: " + str([m for m in records if "Browser surface fixtures:" in m["text"]])
+                        result["surface_fixture_checks"] = True
                         assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                         picture("title")
                         key("Enter")

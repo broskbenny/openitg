@@ -82,6 +82,8 @@ def run(site, output):
                     result["render_pixel_checks"] = True
                     assert any("Browser render extended: emission=1 reset=1 texture=1 glow=1 alpha-mask=1 update=1 line=1" in m["text"] for m in records), "Extended framebuffer regression: " + str([m for m in records if "Browser render extended:" in m["text"]])
                     result["render_extended_checks"] = True
+                    assert any("Browser surface fixtures: gray1=1 gray16=1 palette=1 copy=1 bmp4=1 bmp-rows=1 gif=1 truncated=1 padding=1 edge=1" in m["text"] for m in records), "Native image fixture regression: " + str([m for m in records if "Browser surface fixtures:" in m["text"]])
+                    result["surface_fixture_checks"] = True
                     assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                     result["engine_download"] = page.evaluate("() => window.openitgEngineDownload")
                     assert result["engine_download"]["verified"], "Engine chunk verification missing"

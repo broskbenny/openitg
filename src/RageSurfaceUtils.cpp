@@ -413,8 +413,12 @@ void RageSurfaceUtils::BlitTransform( const RageSurface *src, RageSurface *dst,
 
 		for( int x = 0; x < dst->w; ++x )
 		{
-			const float src_xp = scale(float(x), 0, float(dst->w), start_x, end_x);
-			const float src_yp = scale(float(x), 0, float(dst->w), start_y, end_y);
+            // Clamp the continuous sample to pixel centers before
+            // calculating interpolation weights (GL_CLAMP_TO_EDGE).
+            const float src_xp = clamp(scale(float(x), 0, float(dst->w), start_x, end_x),
+                0.5f, float(src->w)-0.5f);
+            const float src_yp = clamp(scale(float(x), 0, float(dst->w), start_y, end_y),
+                0.5f, float(src->h)-0.5f);
 
 			/* If the surface is two pixels wide, src_xp is 0..2.  .5 indicates
 			 * pixel[0]; 1 indicates 50% pixel[0], 50% pixel[1]; 1.5 indicates
@@ -427,11 +431,11 @@ void RageSurfaceUtils::BlitTransform( const RageSurface *src, RageSurface *dst,
 			src_y[0] = (int) truncf(src_yp - 0.5f);
 			src_y[1] = src_y[0] + 1;
 
-			/* Emulate GL_REPEAT. */
-			src_x[0] = clamp(src_x[0], 0, src->w);
-			src_x[1] = clamp(src_x[1], 0, src->w);
-			src_y[0] = clamp(src_y[0], 0, src->h);
-			src_y[1] = clamp(src_y[1], 0, src->h);
+            // The final valid index is dimension - 1, never dimension.
+            src_x[0] = clamp(src_x[0], 0, src->w-1);
+            src_x[1] = clamp(src_x[1], 0, src->w-1);
+            src_y[0] = clamp(src_y[0], 0, src->h-1);
+            src_y[1] = clamp(src_y[1], 0, src->h-1);
 
 			/* Decode our four pixels. */
 			uint8_t v[4][4];
@@ -592,7 +596,7 @@ static bool blit_rgba_to_rgba( const RageSurface *src_surf, const RageSurface *d
 			for( int c = 0; c < 4; ++c )
 			{
 				int src = (pixel & src_masks[c]) >> src_shifts[c];
-				opixel |= lookup[c][src] << dst_shifts[c];
+				opixel |= uint32_t(lookup[c][src]) << dst_shifts[c];
 			}
 
 			/* Store it. */
@@ -657,8 +661,10 @@ void RageSurfaceUtils::Blit( const RageSurface *src, RageSurface *dst, int width
 		width = src->w;
 	if(height == -1)
 		height = src->h;
-	width = min(src->w, dst->w);
-	height = min(src->h, dst->h);
+	width = min(width, min(src->w, dst->w));
+	height = min(height, min(src->h, dst->h));
+    if (width <= 0 || height <= 0)
+        return;
 
 	/* Try each blit until we find one that works; run them in order of efficiency,
 	 * so we use the fastest blit possible. */
@@ -703,40 +709,27 @@ void RageSurfaceUtils::Blit( const RageSurface *src, RageSurface *dst, int width
 }
 
 /*
- * If only width x height of img is actually going to be used, and there's extra
- * space on the surface, duplicate the last row and column to ensure that we don't
- * pull in unexpected data when rendering with bilinear filtering.
- *
- * We do this if there's memory available, even if that space extends outside
- * of the image (in the per-line padding or after the end).  This way, surfaces
- * can be padded to power-of-two dimensions by the image loaders, and if no other
- * adjustments are needed, they can be passed directly to the renderer without
- * doing any extra copies.
+ * Replicate the image's edge throughout the logical texture padding.
+ * A one-pixel border is not enough for minification/mipmap sampling:
+ * the remainder used to contain uninitialized heap data. Never write
+ * into pitch-only padding, which may be shorter than a whole pixel.
  */
 void RageSurfaceUtils::CorrectBorderPixels( RageSurface *img, int width, int height )
 {
-	if( width*img->fmt.BytesPerPixel < img->pitch )
-	{
-		/* Duplicate the last column. */
-		int offset = img->format->BytesPerPixel * (width-1);
-		uint8_t *p = (uint8_t *) img->pixels + offset;
-
-		for( int y = 0; y < height; ++y )
-		{
-			uint32_t pixel = decodepixel( p, img->format->BytesPerPixel );
-			encodepixel( p+img->format->BytesPerPixel, img->format->BytesPerPixel, pixel );
-
-			p += img->pitch;
-		}
-	}
-
-	if( height < img->h )
-	{
-		/* Duplicate the last row. */
-		uint8_t *srcp = img->pixels;
-		srcp += img->pitch * (height-1);
-		memcpy( srcp + img->pitch, srcp, img->pitch );
-	}
+    if (width <= 0 || height <= 0)
+        return;
+    ASSERT(width <= img->w && height <= img->h);
+    const int bpp = img->fmt.BytesPerPixel;
+    for (int y=0; y<height; ++y)
+    {
+        uint8_t *row = img->pixels + y*img->pitch;
+        const uint8_t *last = row + (width-1)*bpp;
+        for (int x=width; x<img->w; ++x)
+            memcpy(row+x*bpp,last,bpp);
+    }
+    const uint8_t *lastRow = img->pixels + (height-1)*img->pitch;
+    for (int y=height; y<img->h; ++y)
+        memcpy(img->pixels+y*img->pitch,lastRow,img->w*bpp);
 }
 
 struct SurfaceHeader

@@ -50,9 +50,14 @@ RageSurfaceFormat::RageSurfaceFormat( const RageSurfaceFormat &cpy ):
 	Rmask(Mask[0]), Gmask(Mask[1]), Bmask(Mask[2]), Amask(Mask[3]),
 	Rshift(Shift[0]), Gshift(Shift[1]), Bshift(Shift[2]), Ashift(Shift[3])
 {
-	memcpy( this, &cpy, sizeof(RageSurfaceFormat) );
-	if( palette )
-		palette = new RageSurfacePalette( *palette );
+    // Do not memcpy reference members: the aliases must refer to this
+    // surface's Mask/Shift arrays, not the source's arrays.
+    BytesPerPixel = cpy.BytesPerPixel;
+    BitsPerPixel = cpy.BitsPerPixel;
+    memcpy(Mask, cpy.Mask, sizeof(Mask));
+    memcpy(Shift, cpy.Shift, sizeof(Shift));
+    memcpy(Loss, cpy.Loss, sizeof(Loss));
+    palette = cpy.palette ? new RageSurfacePalette(*cpy.palette) : NULL;
 }
 
 RageSurfaceFormat::~RageSurfaceFormat()
@@ -99,9 +104,17 @@ bool RageSurfaceFormat::operator== ( const RageSurfaceFormat &rhs ) const
 	if( !Equivalent(rhs) )
 		return false;
 
-	if( BytesPerPixel == 1 )
-		if( memcmp( palette, rhs.palette, sizeof(RageSurfaceFormat) ) )
-			return false;
+    if (BytesPerPixel == 1)
+    {
+        if (!palette || !rhs.palette)
+            return palette == rhs.palette;
+        if (palette->ncolors != rhs.palette->ncolors ||
+            palette->ncolors < 0 || palette->ncolors > 256)
+            return false;
+        for (int i = 0; i < palette->ncolors; ++i)
+            if (!(palette->colors[i] == rhs.palette->colors[i]))
+                return false;
+    }
 
 	return true;
 }
@@ -125,7 +138,7 @@ RageSurface::RageSurface()
 	pixels_owned = true;
 }
 
-RageSurface::RageSurface( const RageSurface &cpy )
+RageSurface::RageSurface( const RageSurface &cpy ): fmt(cpy.fmt)
 {
 	format = &fmt;
 
@@ -195,6 +208,8 @@ void SetupFormat( RageSurfaceFormat &fmt,
 
 		fmt.palette = new RageSurfacePalette;
 		fmt.palette->ncolors = 256;
+        for (int i = 0; i < 256; ++i)
+            fmt.palette->colors[i] = RageSurfaceColor(0,0,0,0);
 	}
 	else
 	{

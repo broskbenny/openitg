@@ -12,7 +12,7 @@
 #define LOCALCOLORMAP	0x80
 #define BitSet(byte, bit)	(((byte) & (bit)) == (bit))
 
-#define	ReadOK(file,buffer,len)	(file.Read( buffer, len, 1) != 0)
+#define	ReadOK(file,buffer,len)	(file.Read( buffer, len, 1) == 1)
 
 #define LM_to_uint(a,b)			(((b)<<8)|(a))
 
@@ -23,6 +23,8 @@ static RageSurface *ReadImage( RageFile &f, int len, int height,
 
 static bool ReadPalette( RageFile &f, int number, RageSurfaceColor buffer[MAXCOLORMAPSIZE] )
 {
+    for (int i=0; i<MAXCOLORMAPSIZE; ++i)
+        buffer[i] = RageSurfaceColor(0,0,0,0);
 	for( int i = 0; i < number; ++i )
 	{
 		if( !ReadOK(f, &buffer[i].r, sizeof(buffer[i].r)) )
@@ -100,6 +102,9 @@ RageSurfaceUtils::OpenResult RageSurface_Load_GIF( const CString &sPath, RageSur
 	}
 
 	RageSurfaceColor GlobalColorMap[MAXCOLORMAPSIZE];
+    for (int i=0; i<MAXCOLORMAPSIZE; ++i)
+        GlobalColorMap[i] = RageSurfaceColor(0,0,0,0);
+    const bool hasGlobalPalette = BitSet(buf[4], LOCALCOLORMAP);
 	unsigned int GlobalBitPixel = 0;
 
 	GlobalBitPixel = 2 << (buf[4] & 0x07);
@@ -150,14 +155,22 @@ RageSurfaceUtils::OpenResult RageSurface_Load_GIF( const CString &sPath, RageSur
 			switch( label )
 			{
 			case 0xf9:
-				GetDataBlock( f, (unsigned char *) buf );
+                if (GetDataBlock(f,buf) != 4)
+                {
+                    error = "Truncated GIF control extension";
+                    return RageSurfaceUtils::OPEN_FATAL_ERROR;
+                }
 				if( (buf[0] & 0x1) != 0 )
 					transparency  = buf[3];
 			}
 
-			while( GetDataBlock(f, (unsigned char *) buf) != 0 )
-				;
-
+            int count;
+            while ((count=GetDataBlock(f,buf)) > 0) {}
+            if (count < 0)
+            {
+                error = "Truncated GIF extension";
+                return RageSurfaceUtils::OPEN_FATAL_ERROR;
+            }
 			continue;
 		}
 		case ',':
@@ -181,6 +194,11 @@ RageSurfaceUtils::OpenResult RageSurface_Load_GIF( const CString &sPath, RageSur
 					return RageSurfaceUtils::OPEN_FATAL_ERROR;
 				}
 			} else {
+                if (!hasGlobalPalette)
+                {
+                    error = "GIF is missing a color table";
+                    return RageSurfaceUtils::OPEN_FATAL_ERROR;
+                }
 				bitPixel = GlobalBitPixel;
 				memcpy( LocalColorMap, GlobalColorMap, sizeof(LocalColorMap) );
 			}
@@ -189,8 +207,13 @@ RageSurfaceUtils::OpenResult RageSurface_Load_GIF( const CString &sPath, RageSur
 					LocalColorMap, BitSet(buf[8], INTERLACE),
 					imageCount != imageNumber );
 
-			if( !ret )
-				continue;
+            if (!ret)
+            {
+                if (imageCount != imageNumber)
+                    continue;
+                error = "Incomplete GIF image data";
+                return RageSurfaceUtils::OPEN_FATAL_ERROR;
+            }
 
 			if( transparency != -1 )
 				ret->format->palette->colors[ transparency ].a = 0;
@@ -240,7 +263,7 @@ void LWZState::Code::Init()
 
 int LWZState::Code::Get( RageFile &f, int code_size )
 {
-	if( (curbit + code_size) >= lastbit )
+	if( (curbit + code_size) > lastbit )
 	{
 		if (done)
 		{
@@ -251,7 +274,9 @@ int LWZState::Code::Get( RageFile &f, int code_size )
 		buf[0] = buf[last_byte - 2];
 		buf[1] = buf[last_byte - 1];
 
-		unsigned char count = (unsigned char) GetDataBlock( f, &buf[2] );
+        const int count = GetDataBlock(f,&buf[2]);
+        if (count < 0)
+            return -1;
 		if( count == 0 )
 			done = true;
 
@@ -259,6 +284,8 @@ int LWZState::Code::Get( RageFile &f, int code_size )
 		curbit = (curbit - lastbit) + 16;
 		lastbit = (2 + count) * 8;
 	}
+    if (curbit < 0 || curbit + code_size > lastbit)
+        return -1;
 	int ret = 0;
 	int i, j;
 	for (i = curbit, j = 0; j < code_size; ++i, ++j)
@@ -281,6 +308,8 @@ bool LWZState::Init( RageFile &f )
 		return false;
     }
 
+    if (input_code_size < 2 || input_code_size > 8)
+        return false;
 	set_code_size = input_code_size;
 	code_size = set_code_size + 1;
 	clear_code = 1 << set_code_size;
@@ -310,6 +339,8 @@ int LWZState::ReadByte( RageFile &f )
 		do {
 			firstcode = oldcode = m_Code.Get( f, code_size );
 		} while ( firstcode == clear_code );
+        if (firstcode < 0 || firstcode >= clear_code)
+            return -1;
 		return firstcode;
 	}
 
@@ -328,7 +359,11 @@ int LWZState::ReadByte( RageFile &f )
 			max_code_size = 2 * clear_code;
 			max_code = clear_code + 2;
 			sp = stack;
-			firstcode = oldcode = m_Code.Get( f, code_size );
+            do {
+                firstcode = oldcode = m_Code.Get(f,code_size);
+            } while (firstcode == clear_code);
+            if (firstcode < 0 || firstcode >= clear_code)
+                return -1;
 			return firstcode;
 		}
 		else if( code == end_code )
@@ -352,16 +387,19 @@ int LWZState::ReadByte( RageFile &f )
 		}
 		int incode = code;
 
-		if( code >= max_code )
+        if (code > max_code || oldcode < 0 || oldcode >= max_code)
+            return -1;
+		if( code == max_code )
 		{
 			*sp++ = firstcode;
 			code = oldcode;
 		}
 		while( code >= clear_code )
 		{
+            if (code >= max_code || sp >= stack + (sizeof(stack)/sizeof(stack[0]))-1 ||
+                table[0][code] < 0 || table[0][code] >= code)
+                return -1;
 			*sp++ = table[1][code];
-//			if (code == table[0][code])
-//				RWSetMsg("circular table entry BIG ERROR");
 			code = table[0][code];
 		}
 
@@ -392,6 +430,9 @@ static RageSurface *ReadImage( RageFile &f, int len, int height,
 		int interlace, int ignore )
 {
     int xpos = 0, ypos = 0, pass = 0;
+    if (len <= 0 || height <= 0 || uint64_t(len)*height > INT_MAX)
+        return NULL;
+    int remaining = len*height;
 
     /* Initialize the compression routines */
 	LWZState state;
@@ -415,7 +456,11 @@ static RageSurface *ReadImage( RageFile &f, int len, int height,
 	while( (v = state.ReadByte(f)) >= 0 )
 	{
 		char *data = (char *) image->pixels;
+        if (v >= MAXCOLORMAPSIZE)
+            break;
 		data[xpos + ypos * image->pitch] = (char) v;
+        if (--remaining == 0)
+            return image;
 
 		++xpos;
 		if( xpos == len )
@@ -426,14 +471,13 @@ static RageSurface *ReadImage( RageFile &f, int len, int height,
 				int step[] = { 8, 8, 4, 2 };
 				ypos += step[pass];
 
-				if( ypos >= height )
-				{
-					++pass;
-					if( pass == 4 )
-					    return image;
-					int start[] = { 0, 4, 2, 1 };
-					ypos = start[pass];
-				}
+                // Short interlaced images can skip entire passes.
+                while (ypos >= height && pass < 3)
+                {
+                    ++pass;
+                    const int start[] = {0,4,2,1};
+                    ypos = start[pass];
+                }
 			} else {
 				++ypos;
 			}
@@ -442,7 +486,8 @@ static RageSurface *ReadImage( RageFile &f, int len, int height,
 			break;
 	}
 
-    return image;
+    delete image;
+    return NULL;
 }
 
 /*

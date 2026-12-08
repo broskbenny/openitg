@@ -152,6 +152,8 @@ static RageSurface *RageSurface_Load_PNG( RageFile *f, const char *fn, char erro
 	png_uint_32 width, height;
 	int bit_depth, color_type;
 	png_get_IHDR( png, info_ptr, &width, &height, &bit_depth, &color_type, NULL, NULL, NULL );
+    if (!width || !height || uint64_t(width)*height > uint64_t(INT_MAX)/4)
+        png_error(png,"Image dimensions exceed supported surface size");
 
 	/* If bHeaderOnly is true, don't allocate the pixel storage space or decompress
 	 * the image.  Just return an empty surface with only the width and height set. */
@@ -175,7 +177,10 @@ static RageSurface *RageSurface_Load_PNG( RageFile *f, const char *fn, char erro
 
 	/* These are set for type == PALETTE. */
 	RageSurfaceColor colors[256];
-	int iColorKey = -1;
+    for (int i=0; i<256; ++i)
+        colors[i] = RageSurfaceColor(0,0,0,0);
+    const bool grayTransparency = color_type == PNG_COLOR_TYPE_GRAY &&
+        png_get_valid(png, info_ptr, PNG_INFO_tRNS);
 
 	/* We import three types of files: paletted, RGBX and RGBA.  The only difference
 	 * between RGBX and RGBA is that RGBX won't set the alpha mask, so it's easier
@@ -184,6 +189,16 @@ static RageSurface *RageSurface_Load_PNG( RageFile *f, const char *fn, char erro
 	switch( color_type )
 	{
 	case PNG_COLOR_TYPE_GRAY:
+        // libpng must compare the original sample (1/2/4/8/16-bit)
+        // against tRNS before expanding/stripping to 8 bits. Indexing
+        // a 256-entry palette with the raw key is wrong and can overflow.
+        if (grayTransparency)
+        {
+            type = RGBA;
+            png_set_tRNS_to_alpha(png);
+            png_set_gray_to_rgb(png);
+            break;
+        }
 		/* Fake PNG_COLOR_TYPE_GRAY. */
 		for( int i = 0; i < 256; ++i )
 		{
@@ -212,13 +227,7 @@ static RageSurface *RageSurface_Load_PNG( RageFile *f, const char *fn, char erro
 	}
 
 	CHECKPOINT;
-	if( color_type == PNG_COLOR_TYPE_GRAY )
-	{
-		png_color_16 *trans;
-		if( png_get_tRNS( png, info_ptr, NULL, NULL, &trans ) == PNG_INFO_tRNS )
-			iColorKey = trans->gray;
-	}
-	else if( color_type == PNG_COLOR_TYPE_PALETTE )
+	if( color_type == PNG_COLOR_TYPE_PALETTE )
 	{
 		int num_palette;
 		png_color *palette;
@@ -239,7 +248,7 @@ static RageSurface *RageSurface_Load_PNG( RageFile *f, const char *fn, char erro
 				colors[i].a = trans[i];
 		}
 	}
-	else
+	else if (color_type == PNG_COLOR_TYPE_RGB)
 	{
 		/* If we have RGB image and tRNS, it's a color key.  Just convert it to RGBA. */
 		if( png_get_valid(png, info_ptr, PNG_INFO_tRNS) )
@@ -249,8 +258,9 @@ static RageSurface *RageSurface_Load_PNG( RageFile *f, const char *fn, char erro
 			type = RGBA;
 		}
 
-		/* RGB->RGBX */
-		png_set_filler( png, 0xff, PNG_FILLER_AFTER );
+		/* RGB->RGBX only when there is no real alpha channel. */
+        if (type == RGBX)
+		    png_set_filler( png, 0xff, PNG_FILLER_AFTER );
 	}
 
 	png_set_interlace_handling( png );
@@ -264,10 +274,7 @@ static RageSurface *RageSurface_Load_PNG( RageFile *f, const char *fn, char erro
 		img = CreateSurface( width, height, 8, 0, 0, 0, 0 );
 		memcpy( img->fmt.palette->colors, colors, 256*sizeof(RageSurfaceColor) );
 
-		if( iColorKey != -1 )
-			img->format->palette->colors[ iColorKey ].a = 0;
-
-		break;
+ 		break;
 	case RGBX:
 	case RGBA:
 		img = CreateSurface( width, height, 32,
