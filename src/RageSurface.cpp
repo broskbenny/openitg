@@ -74,9 +74,13 @@ void RageSurfaceFormat::GetRGB( uint32_t val, uint8_t *r, uint8_t *g, uint8_t *b
 		*g = palette->colors[val].g;
 		*b = palette->colors[val].b;
 	} else {
-		*r = int8_t( (val & Mask[0]) >> Shift[0] << Loss[0] );
-		*g = int8_t( (val & Mask[1]) >> Shift[1] << Loss[1] );
-		*b = int8_t( (val & Mask[2]) >> Shift[2] << Loss[2] );
+        uint8_t *out[3]={r,g,b};
+        for (int i=0;i<3;++i)
+        {
+            const uint32_t maximum=Mask[i]>>Shift[i];
+            const uint32_t sample=(val&Mask[i])>>Shift[i];
+            *out[i]=maximum?uint8_t((uint64_t(sample)*255+maximum/2)/maximum):0;
+        }
 	}
 }
 

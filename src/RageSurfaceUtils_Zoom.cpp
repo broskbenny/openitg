@@ -116,18 +116,31 @@ static void ZoomSurface( const RageSurface * src, RageSurface * dst )
 			const uint8_t *c10 = ncsp + esx0[x]*4;
 			const uint8_t *c11 = ncsp + esx1[x]*4;
 
-			Color color;
-			for( int c = 0; c < 4; ++c )
-			{
-				float x0, x1;
-				x0 = c00[c] * ex0[x];
-				x0 += c01[c] * (1-ex0[x]);
-				x1 = c10[c] * ex0[x];
-				x1 += c11[c] * (1-ex0[x]);
-
-				const float res = (x0 * ey0[y]) + (x1 * (1-ey0[y])) + 0.5f;
-				color.rgb[c] = uint8_t(res);
-			}
+            // Interpolate coverage and premultiplied color, then return
+            // straight RGBA for the engine's existing blend functions.
+            // Transparent black must not darken an opaque-colored edge.
+            const float weights[4]={ex0[x]*ey0[y],(1-ex0[x])*ey0[y],
+                ex0[x]*(1-ey0[y]),(1-ex0[x])*(1-ey0[y])};
+            const uint8_t *samples[4]={c00,c01,c10,c11};
+            float alpha=0;
+            float rgb[3]={0,0,0};
+            for (int k=0;k<4;++k)
+            {
+                const float coverage=weights[k]*samples[k][3];
+                alpha+=coverage;
+                for (int c=0;c<3;++c) rgb[c]+=coverage*samples[k][c];
+            }
+            Color color;
+            for (int c=0;c<3;++c)
+            {
+                float value=0;
+                if (alpha>1e-6f)
+                    value=rgb[c]/alpha;
+                else
+                    for (int k=0;k<4;++k) value+=weights[k]*samples[k][c];
+                color.rgb[c]=uint8_t(clamp(int(value+0.5f),0,255));
+            }
+            color.rgb[3]=uint8_t(clamp(int(alpha+0.5f),0,255));
 			*dp = color.value;
 
 			/* Advance destination pointer. */
@@ -145,12 +158,12 @@ void RageSurfaceUtils::Zoom( RageSurface *&src, int dstwidth, int dstheight )
 	if( src->w == dstwidth && src->h == dstheight )
 		return;
 
-	/* resize currently only does RGBA8888 */
-	if( src->fmt.BytesPerPixel != 4 )
-	{
-		RageSurfaceUtils::ConvertSurface( src, src->w, src->h, 32,
-			0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000);
-	}
+    ASSERT(dstwidth>0 && dstheight>0);
+    // Always use RGBA byte order and a real alpha channel during resize.
+    // A 32-bit RGBX input must not treat its unused byte as coverage.
+    RageSurfaceUtils::ConvertSurface(src,src->w,src->h,32,
+        Swap32BE(0xFF000000),Swap32BE(0x00FF0000),
+        Swap32BE(0x0000FF00),Swap32BE(0x000000FF));
 
 	while( src->w != dstwidth || src->h != dstheight )
 	{

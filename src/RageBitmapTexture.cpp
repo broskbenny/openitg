@@ -21,11 +21,16 @@ static void GetResolutionFromFileName( CString sPath, int &Width, int &Height )
 	static Regex re("\\([^\\)]*res ([0-9]+)x([0-9]+).*\\)");
 
 	vector<CString> matches;
-	if(!re.Compare(sPath, matches))
+	if(!re.Compare(Basename(sPath), matches))
 		return;
 
-	Width = atoi(matches[0].c_str());
-	Height = atoi(matches[1].c_str());
+    const long w=strtol(matches[0].c_str(),NULL,10);
+    const long h=strtol(matches[1].c_str(),NULL,10);
+    if (w>0 && h>0 && w<=INT_MAX && h<=INT_MAX)
+    {
+        Width=int(w);
+        Height=int(h);
+    }
 }
 
 RageBitmapTexture::RageBitmapTexture( RageTextureID name ) :
@@ -90,7 +95,7 @@ void RageBitmapTexture::Create()
 	}
 
 	// look in the file name for a format hints
-	CString HintString = GetID().filename + actualID.AdditionalTextureHints;
+	CString HintString = Basename(GetID().filename) + " " + actualID.AdditionalTextureHints;
 	HintString.MakeLower();
 
 	if( HintString.find("32bpp") != CString::npos )			actualID.iColorDepth = 32;

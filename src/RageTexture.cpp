@@ -25,6 +25,9 @@ RageTexture::~RageTexture()
 void RageTexture::CreateFrameRects()
 {
 	GetFrameDimensionsFromFileName( GetID().filename, &m_iFramesWide, &m_iFramesHigh );
+    // More cells than source pixels cannot describe a valid bitmap atlas.
+    if (m_iFramesWide>m_iSourceWidth || m_iFramesHigh>m_iSourceHeight)
+        m_iFramesWide=m_iFramesHigh=1;
 
 	//
 	// Fill in the m_FrameRects with the bounds of each frame in the animation.
@@ -52,7 +55,9 @@ void RageTexture::GetFrameDimensionsFromFileName( CString sPath, int* piFramesWi
 
 	sPath.MakeLower();
 
-	const CString sFName = SetExtension( sPath, "" );
+    // Atlas metadata belongs to the image filename, never a song or
+    // theme directory containing a token such as "2x2".
+	const CString sFName = SetExtension( Basename(sPath), "" );
 
 	CStringArray arrayBits;
 	split( sFName, " ", arrayBits, false );
@@ -71,8 +76,13 @@ void RageTexture::GetFrameDimensionsFromFileName( CString sPath, int* piFramesWi
 		else if( !IsAnInt(arrayDimensionsBits[0]) || !IsAnInt(arrayDimensionsBits[1]) )
 			continue;
 
-		*piFramesWide = atoi(arrayDimensionsBits[0]);
-		*piFramesHigh = atoi(arrayDimensionsBits[1]);
+        const long wide=strtol(arrayDimensionsBits[0].c_str(),NULL,10);
+        const long high=strtol(arrayDimensionsBits[1].c_str(),NULL,10);
+        if (wide<=0 || high<=0 || wide>INT_MAX || high>INT_MAX ||
+            uint64_t(wide)*uint64_t(high)>INT_MAX)
+            continue;
+        *piFramesWide=int(wide);
+        *piFramesHigh=int(high);
 		return;
 	}
 

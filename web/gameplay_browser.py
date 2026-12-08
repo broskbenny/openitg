@@ -79,6 +79,15 @@ def fixture(source, target, audio_format):
         b"," + struct.pack("<HHHHB",0,0,2,3,0x40) +
         b"\x02" + bytes([len(packed)]) + packed + b"\0;")
     (render/"truncated.gif").write_bytes(gif_prefix + b"\x21\xfe\x05ab")
+    # Independent reference JPEG encodings (solid RGB and grayscale).
+    import base64
+    (render/"rgb.jpg").write_bytes(base64.b64decode(
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/2wBDAQICAgICAgUDAwUKBwYHCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgr/wAARCAAIAAgDAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAI/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AIzUEN//Z"))
+    (render/"gray.jpg").write_bytes(base64.b64decode(
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgr/wAALCAAIAAgBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8ANb//2Q=="))
+    # Invalid persisted banner cache: negative palette count must be a
+    # cache miss (regenerate), never a huge read or abort.
+    (render/"bad-cache.bin").write_bytes(struct.pack("<9i",2,1,2,0,0,0,0,8,-1))
     with wave.open(str(song / "clock.wav"), "wb") as w:
         w.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
         w.writeframes(array.array("h", (int(7000 * math.sin(2 * math.pi * 440 * i / 44100))
@@ -216,6 +225,9 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         result["surface_fixture_checks"] = True
                         assert any("Browser geometry checks: mesh-local=1 batch=1 GL=1" in m["text"] for m in records), "Native geometry regression: " + str([m for m in records if "Browser geometry checks:" in m["text"]])
                         result["geometry_checks"] = True
+                        for check in ("Browser sampling fixtures: jpeg=1 gray-jpeg=1 packed=1 alpha-resize=1 names=1 cache=1","Browser sampler checks: palette-gpu=1 point=1 linear=1 mip-update=1 GL=1"):
+                            assert any(check in m["text"] for m in records), "Texture sampling regression: " + str([m for m in records if "Browser sampling fixtures:" in m["text"] or "Browser sampler checks:" in m["text"]])
+                        result["sampling_checks"] = True
                         assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                         picture("title")
                         key("Enter")

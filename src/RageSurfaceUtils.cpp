@@ -71,12 +71,16 @@ void RageSurfaceUtils::GetRGBAV( uint32_t pixel, const RageSurface *src, uint8_t
 {
 	GetRawRGBAV(pixel, src->fmt, v);
 	const RageSurfaceFormat *fmt = src->format;
-	for( int c = 0; c < 4; ++c )
-		v[c] = v[c] << fmt->Loss[c];
-
-	// Correct for surfaces that don't have an alpha channel.
-	if( fmt->Loss[3] == 8 )
-		v[3] = 255;
+    if (fmt->BytesPerPixel==1)
+        return;
+    // A one-bit opaque alpha is 255, not 128; five-bit white is 255,
+    // not 248. Expand using the channel's full numeric range.
+    for (int c=0;c<4;++c)
+    {
+        const uint32_t maximum=fmt->Mask[c]>>fmt->Shift[c];
+        v[c]=maximum?uint8_t((uint32_t(v[c])*255+maximum/2)/maximum):
+            uint8_t(c==3?255:0);
+    }
 }
 
 void RageSurfaceUtils::GetRGBAV( const uint8_t *p, const RageSurface *src, uint8_t *v )
@@ -780,13 +784,22 @@ RageSurface *RageSurfaceUtils::LoadSurface( CString file )
 	SurfaceHeader h;
 	if( f.Read( &h, sizeof(h) ) != sizeof(h) )
 		return NULL;
+    if (h.width<=0 || h.height<=0 ||
+        (h.bpp!=8 && h.bpp!=16 && h.bpp!=24 && h.bpp!=32) ||
+        uint64_t(h.width)*uint64_t(h.bpp/8)>INT_MAX ||
+        h.pitch!=int(uint64_t(h.width)*uint64_t(h.bpp/8)) ||
+        uint64_t(h.pitch)*uint64_t(h.height)>INT_MAX)
+        return NULL;
 	
 	RageSurfacePalette palette;
+    for (int i=0;i<256;++i)
+        palette.colors[i]=RageSurfaceColor(0,0,0,0);
 	if( h.bpp == 8 )
 	{
 		if( f.Read( &palette.ncolors, sizeof(palette.ncolors) ) != sizeof(palette.ncolors) )
 			return NULL;
-		ASSERT_M( palette.ncolors <= 256, ssprintf("%i", palette.ncolors) );
+        if (palette.ncolors<=0 || palette.ncolors>256)
+            return NULL;
 		if( f.Read( palette.colors, palette.ncolors * sizeof(RageSurfaceColor) ) != int(palette.ncolors * sizeof(RageSurfaceColor)) )
 			return NULL;
 	}
@@ -814,8 +827,17 @@ RageSurface *RageSurfaceUtils::LoadSurface( CString file )
 	}
 
 	/* Set the palette. */
-	if( h.bpp == 8 )
-		*img->fmt.palette = palette;
+    if (h.bpp==8)
+    {
+        for (int y=0;y<img->h;++y)
+            for (int x=0;x<img->w;++x)
+                if (img->pixels[y*img->pitch+x]>=palette.ncolors)
+                {
+                    delete img;
+                    return NULL;
+                }
+        *img->fmt.palette=palette;
+    }
 
 	return img;
 }

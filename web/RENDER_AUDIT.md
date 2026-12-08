@@ -62,6 +62,16 @@ Remaining 03: test JPEG (RGB/gray), real decoded-image GPU pixel output, alpha i
 - Added native framebuffer oracle with a sparse triangle in the second mesh (first mesh occupies 65536 vertices), and visible last quad after a 24576-vertex batch boundary. Require both pixel checks and no GL error in Linux/Windows/Pages. Pending CI.
 - Remaining geometry work: cel-shaded polygon outline (glPolygonMode is SDK no-op), model parser/normal seams, animated material timing and blend restoration, per-vertex lighting and sphere-map comparison. Continue 03 texture sampling first: filtering/mipmaps, alpha-resize, filename hints and frame grid, cache validation, JPEG oracle.
 
+## Batch 03 — texture sampling, alpha resize, metadata, cache
+
+- Confirmed locally: exact SDK prepareClientAttributes with sparse indices 9,10,11 and twelve vertices produced background only using planar arrays; interleaved path produced correct triangle, both zero GL errors. Chromium/Playwright/Xvfb/SwiftShader screenshot sparse-index-regression.png (container audit-evidence; isolated SDK test, not full engine). Geometry commit 8ccef79, run 48139115787 pending at time of writing.
+- Texture filtering was a no-op; dynamic UpdateTexture left old mipmap levels. Preserve each texture's configured mip filter, implement point/linear switching, regenerate mip levels for mipmapped updates. Fix GetImgPixelFormat using global DISPLAY during initialization (member method is valid before global assignment).
+- Correct GetRGBAV/GetRGB full-range packed-channel expansion (1-bit opaque alpha 255, not 128). Premultiply during CPU resize, unpremultiply for native straight-alpha blending. Canonicalize RGBA byte layout before resize, including 32-bit RGBX. This prevents dark interpolated edges around transparent graphics.
+- Texture atlas dimension tokens and texture/resolution hints previously searched entire path; use image basename, reject nonpositive/overflow atlas and resolution metadata, reject grids larger than source pixels.
+- Validate cached surface dimensions, pitch, bpp, palette count and palette indexes before use; return cache miss for invalid file so BannerCache regenerates.
+- Added CPU fixtures for RGB/gray JPEG, packed channels, alpha-resampling, filename isolation and corrupt cache; GPU checks for decoded palette alpha, nearest/linear sampling, mipmapped update. All existing pixel checks retained; exact full-engine CI pending.
+- Remaining texture checks: actual atlas neighbor bleed and mipmap atlas minification, hotpink hidden-color dilation, context loss/reload/resize, format hint alphamap semantics; inspect actual font/sprite layout before changing coordinates (font pages already crop glyph margins). Next 04 models: cel outlines, per-mesh blend mode, animated texture clock, normal seams, bone transforms and sphere mapping. Then 05 sprite rotated UV cropping and 06 bitmap text fades/crop, then gameplay actor queue.
+
 ## Resume procedure
 
 1. Read this ledger and check master + current Browser build Actions results. Find current batch commit in git history; check wasm, Windows, Pages job logs and artifacts. Do not claim pixel tests passed until exact commit did. If a new check fails, inspect output and fix real defect or incorrect test premise, never just remove assertions.
