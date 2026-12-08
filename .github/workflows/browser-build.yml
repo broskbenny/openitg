@@ -16,7 +16,47 @@ permissions:
   contents: read
 
 jobs:
+  engine-plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      fingerprint: ${{ steps.plan.outputs.fingerprint }}
+      reuse_run: ${{ steps.plan.outputs.reuse_run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find matching tested engine artifact
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Root tree entries contain the recursive tree/blob identities.
+          # Exclude only the root Songs tree. Additions, deletions and edits
+          # under Songs therefore never invalidate a compiled engine.
+          fingerprint=$(git ls-tree HEAD | awk -F '\t' '$2 != "Songs"' | sha256sum | cut -d' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          reuse_run=""
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/master ]]; then
+            # This named artifact is uploaded only after native Linux
+            # gameplay verification succeeds on master. Never reuse PR builds.
+            reuse_run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+              -f name="openitg-engine-$fingerprint" -F per_page=100 \
+              --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "master")] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          fi
+          echo "reuse_run=$reuse_run" >> "$GITHUB_OUTPUT"
+          if [[ -n "$reuse_run" ]]; then
+            echo "Reusing tested engine from run $reuse_run; no compilation."
+          else
+            echo "No matching engine artifact (or explicit build requested); compile engine."
+          fi
+
   wasm:
+    needs: engine-plan
+    if: needs.engine-plan.outputs.reuse_run == ''
     runs-on: ubuntu-latest
     container: emscripten/emsdk:3.1.74
     timeout-minutes: 30
@@ -93,6 +133,17 @@ jobs:
       - name: Exercise Ogg Vorbis song decoding and gameplay
         shell: bash
         run: xvfb-run -a /tmp/openitg-smoke-env/bin/python web/gameplay_browser.py --build src --content /tmp/openitg-smoke-content --output browser-gameplay-ogg --audio-format ogg --skip-restart
+      - name: Retain tested engine for song-only deployments
+        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openitg-engine-${{ needs.engine-plan.outputs.fingerprint }}
+          if-no-files-found: error
+          path: |
+            src/openitg.html
+            src/openitg.js
+            src/openitg.wasm
+            src/openitg.worker.js
       - name: Upload Ogg Vorbis gameplay evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -172,12 +223,21 @@ jobs:
           if-no-files-found: ignore
 
   pages:
-    needs: wasm
-    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_pages))
+    needs: [engine-plan, wasm]
+    # A skipped compile is expected when a matching tested engine exists.
+    # A failed compile must never publish an older executable.
+    if: >-
+      always() && !cancelled() &&
+      needs.engine-plan.result == 'success' &&
+      (needs.wasm.result == 'success' ||
+       (needs.wasm.result == 'skipped' && needs.engine-plan.outputs.reuse_run != '')) &&
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_pages))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     concurrency:
@@ -188,10 +248,27 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Download newly compiled engine
+        if: needs.engine-plan.outputs.reuse_run == ''
+        uses: actions/download-artifact@v4
         with:
           name: openitg-browser
           path: packaged-build
+      - name: Download matching tested engine
+        if: needs.engine-plan.outputs.reuse_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: openitg-engine-${{ needs.engine-plan.outputs.fingerprint }}
+          run-id: ${{ needs.engine-plan.outputs.reuse_run }}
+          github-token: ${{ github.token }}
+          # The keyed artifact contains only src/ files; its common
+          # upload root is src/, unlike openitg-browser.
+          path: packaged-build/src
+      - name: Check executable is present
+        run: |
+          test -s packaged-build/src/openitg.html
+          test -s packaged-build/src/openitg.js
+          test -s packaged-build/src/openitg.wasm
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

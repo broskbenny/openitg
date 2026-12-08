@@ -90,9 +90,15 @@ directly in the repository. Only upload content you have permission to publish:
 the repository and Pages files are public.
 
 In repository Settings → Pages, select GitHub Actions as the source once.
-Every master push automatically runs the Browser build and publishes the
-updated library after verification. A manual run with **publish_pages**
-checked also publishes. Pages publishes the compiled test build after song-import and packaging checks.
+Every master push automatically publishes the updated library after packaging
+checks. The Browser build workflow fingerprints all repository inputs except
+the root Songs/ directory. When a matching tested engine artifact is available,
+song-only changes skip C++/WASM compilation and the redundant local/Windows
+engine tests. Pages downloads the existing engine and repackages the current
+Songs/ library. A changed engine input or an expired/missing engine artifact
+triggers a full build automatically. Manual workflow runs always rebuild the
+engine; check **publish_pages** to also publish. Pages publishes the compiled
+test build after song-import and packaging checks.
 Extended static-host gameplay verification runs after deployment; a failure
 remains visible in Actions but does not prevent manual testing. This is a
 preview build, not a fully verified release.
