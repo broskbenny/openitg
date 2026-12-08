@@ -95,6 +95,15 @@ def fixture(source, target, audio_format):
         b"\x89PNG\r\n\x1a\n"+
         png_chunk(b"IHDR",struct.pack(">IIBBBBB",8,8,8,2,0,0,0))+
         png_chunk(b"IDAT",zlib.compress(grid_rows))+png_chunk(b"IEND",b""))
+    # Solid glyph cells distinguish atlas mappings from fallback glyphs.
+    glyph_rows=(b"\0"+bytes((255,255,255))*8+bytes((0,255,0))*8)*8
+    (render/"font-probe 2x1.png").write_bytes(
+        b"\x89PNG\r\n\x1a\n"+
+        png_chunk(b"IHDR",struct.pack(">IIBBBBB",16,8,8,2,0,0,0))+
+        png_chunk(b"IDAT",zlib.compress(glyph_rows))+png_chunk(b"IEND",b""))
+    (render/"font-probe.ini").write_text(
+        "[main]\nTop=0\nBaseline=8\nLineSpacing=4\nAdvanceExtraPixels=0\n"
+        "range NUMBERS #1-2=0\n", encoding="utf-8")
     # Two meshes: mixed per-vertex bones and an optimized rigid bone.
     # Root has translation-only keys; child has a rotated bind pose and
     # no keys. The alternate animation reverses file bone order.
@@ -272,6 +281,8 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         result["skinning_checks"] = True
                         assert any("Browser sprite checks: rotated-crop=1 glow=1 fade-corner=1" in m["text"] for m in records), "Sprite regression: " + str([m for m in records if "Browser sprite checks:" in m["text"]])
                         result["sprite_checks"] = True
+                        assert any("Browser font checks: spacing=1 range=1 atlas=1 alpha=1" in m["text"] for m in records), "Font regression: " + str([m for m in records if "Browser font checks:" in m["text"]])
+                        result["font_checks"] = True
                         assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                         picture("title")
                         key("Enter")

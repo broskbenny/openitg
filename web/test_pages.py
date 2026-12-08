@@ -100,6 +100,8 @@ def run(site, output):
                     result["skinning_checks"] = True
                     assert any("Browser sprite checks: rotated-crop=1 glow=1 fade-corner=1" in m["text"] for m in records), "Sprite regression: " + str([m for m in records if "Browser sprite checks:" in m["text"]])
                     result["sprite_checks"] = True
+                    assert any("Browser font checks: spacing=1 range=1 atlas=1 alpha=1" in m["text"] for m in records), "Font regression: " + str([m for m in records if "Browser font checks:" in m["text"]])
+                    result["font_checks"] = True
                     assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                     result["engine_download"] = page.evaluate("() => window.openitgEngineDownload")
                     assert result["engine_download"]["verified"], "Engine chunk verification missing"

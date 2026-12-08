@@ -215,6 +215,7 @@ Font::Font()
 
 	m_iRefCount = 1;
 	m_pDefault = NULL;
+	ZERO( m_iCharToGlyphCache );
 }
 
 Font::~Font()
@@ -229,6 +230,7 @@ void Font::Unload()
 	m_apPages.clear();
 	
 	m_iCharToGlyph.clear();
+	ZERO( m_iCharToGlyphCache );
 	m_pDefault = NULL;
 
 	/* Don't clear the refcount.  We've unloaded, but that doesn't mean things
@@ -608,7 +610,7 @@ void Font::LoadFontPageSettings( FontPageSettings &cfg, IniFile &ini, const CStr
 					sscanf( asMatches[3].c_str(), "%x", &iLast );
 					if( iLast < iFirst )
 						RageException::Throw("Font definition '%s' has an invalid range '%s': %i < %i.",
-							ini.GetPath().c_str(), sName.c_str(), iLast < iFirst );
+							ini.GetPath().c_str(), sName.c_str(), iLast, iFirst );
 
 					iCount = iLast - iFirst + 1;
 				}
@@ -634,9 +636,9 @@ void Font::LoadFontPageSettings( FontPageSettings &cfg, IniFile &ini, const CStr
 				const int iRow = atoi( sRowStr.c_str() );
 				const int iFirstFrame = iRow * iNumFramesWide;
 
-				if( iRow > iNumFramesHigh )
+				if( iRow < 0 || iRow >= iNumFramesHigh )
 					RageException::Throw( "The font definition \"%s\" tries to assign line %i, but the font is only %i characters high",
-						ini.GetPath().c_str(), iFirstFrame, iNumFramesHigh );
+						ini.GetPath().c_str(), iRow, iNumFramesHigh );
 
 				/* Decode the string. */
 				const wstring wdata( CStringToWstring(sValue) );
@@ -674,6 +676,8 @@ void Font::LoadFontPageSettings( FontPageSettings &cfg, IniFile &ini, const CStr
 
 CString FontPageSettings::MapRange( CString sMapping, int iMapOffset, int iGlyphNo, int iCount )
 {
+	if( iMapOffset < 0 || iGlyphNo < 0 || iCount < -1 )
+		return "Invalid map range";
 	if( !sMapping.CompareNoCase("Unicode") )
 	{
 		/* Special case. */
@@ -714,7 +718,11 @@ CString FontPageSettings::MapRange( CString sMapping, int iMapOffset, int iGlyph
 	if( iCount == -1 )
 		for( iCount = 0; pMapping[iCount] != 0; ++iCount ) ;
 
-	while( *pMapping != 0 )
+	/* Validate before changing the mapping, and stop at the requested end. */
+	for( int i=0; i<iCount; ++i )
+		if( pMapping[i] == 0 )
+			return "Map overflow";
+	while( iCount > 0 )
 	{
 		if( *pMapping != FontCharmaps::M_SKIP )
 			CharToGlyphNo[*pMapping] = iGlyphNo;
@@ -852,7 +860,7 @@ void Font::Load(const CString &sFontOrTextureFilePath, CString sChars)
 		for( map<longchar,int>::const_iterator it = pPage->m_iCharToGlyphNo.begin();
 			it != pPage->m_iCharToGlyphNo.end(); ++it )
 		{
-			if( it->second < pPage->m_pTexture->GetNumFrames() )
+			if( it->second >= 0 && it->second < pPage->m_pTexture->GetNumFrames() )
 				continue; /* OK */
 			CString sError = ssprintf( "The font '%s' maps %s to frame %i, but the font only has %i frames.",
 				TexturePaths[i].c_str(), WcharDisplayText(wchar_t(it->first)).c_str(), it->second, pPage->m_pTexture->GetNumFrames() );
@@ -884,7 +892,7 @@ void Font::Load(const CString &sFontOrTextureFilePath, CString sChars)
 		ZERO( m_iCharToGlyphCache );
 		map<longchar,glyph*>::iterator it;
 		for( it = m_iCharToGlyph.begin(); it != m_iCharToGlyph.end(); ++it )
-			if( it->first < (int) ARRAYLEN(m_iCharToGlyphCache) )
+			if( it->first >= 0 && it->first < (int) ARRAYLEN(m_iCharToGlyphCache) )
 				m_iCharToGlyphCache[it->first] = it->second;
 	}
 }

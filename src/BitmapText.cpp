@@ -221,14 +221,14 @@ void BitmapText::BuildChars()
 		return;
     }
 
-	m_size.y = float(m_pFont->GetHeight() * m_wTextLines.size());
+	m_size.y = float(m_pFont->GetHeight()) * float(m_wTextLines.size());
 	int MinSpacing = 0;
 
 	/* The height (from the origin to the baseline): */
 	int Padding = max(m_pFont->GetLineSpacing(), MinSpacing) - m_pFont->GetHeight();
 
 	/* There's padding between every line: */
-	m_size.y += Padding * (m_wTextLines.size()-1);
+	m_size.y += float(Padding) * float(m_wTextLines.size()-1);
 
 	int iY;	//	 the top position of the first row of characters
 	switch( m_VertAlign )
@@ -552,8 +552,9 @@ void BitmapText::DrawPrimitives()
 	Actor::SetGlobalRenderStates();	// set Actor-specified render states
 	DISPLAY->SetTextureModeModulate();
 
-	/* Draw if we're not fully transparent or the zbuffer is enabled */
-	if( m_pTempState->diffuse[0].a != 0 )
+	/* A transparent upper-left corner does not hide the rest of a glyph. */
+	if( m_pTempState->diffuse[0].a != 0 || m_pTempState->diffuse[1].a != 0 ||
+		m_pTempState->diffuse[2].a != 0 || m_pTempState->diffuse[3].a != 0 )
 	{
 		//////////////////////
 		// render the shadow
@@ -563,10 +564,9 @@ void BitmapText::DrawPrimitives()
 			DISPLAY->PushMatrix();
 			DISPLAY->TranslateWorld( m_fShadowLength, m_fShadowLength, 0 );	// shift by 5 units
 
-			RageColor dim(0,0,0,0.5f*m_pTempState->diffuse[0].a);	// semi-transparent black
-
+			const int corners[4] = {0,2,3,1};
 			for( unsigned i=0; i<m_aVertices.size(); i++ )
-				m_aVertices[i].c = dim;
+				m_aVertices[i].c = RageColor(0,0,0,0.5f*m_pTempState->diffuse[corners[i%4]].a);
 			DrawChars();
 
 			DISPLAY->PopMatrix();
@@ -580,9 +580,13 @@ void BitmapText::DrawPrimitives()
 			int color_index = int(RageTimer::GetTimeSinceStartFast() / 0.200) % NUM_RAINBOW_COLORS;
 			for( unsigned i=0; i<m_aVertices.size(); i+=4 )
 			{
-				const RageColor color = RAINBOW_COLORS[color_index];
-				for( unsigned j=i; j<i+4; j++ )
-					m_aVertices[j].c = color;
+				const int corners[4] = {0,2,3,1};
+				for( unsigned j=0; j<4; j++ )
+				{
+					RageColor color = RAINBOW_COLORS[color_index];
+					color.a *= m_pTempState->diffuse[corners[j]].a;
+					m_aVertices[i+j].c = color;
+				}
 
 				color_index = (color_index+1)%NUM_RAINBOW_COLORS;
 			}

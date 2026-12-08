@@ -66,6 +66,8 @@ void FlushBrowserPagesState();
 #include "RageModelGeometry.h"
 #include "Model.h"
 #include "Sprite.h"
+#include "BitmapText.h"
+#include "Font.h"
 #include "ScreenDimensions.h"
 #include "RageSurfaceUtils.h"
 #include <cmath>
@@ -1329,6 +1331,59 @@ int main(int argc, char* argv[])
 
 	// These things depend on the TextureManager, so do them after!
 	FONT		= new FontManager;
+#ifdef __EMSCRIPTEN__
+    if (BrowserModelChecksRequested() &&
+        DoesFileExist("Data/BrowserRenderFixtures/font-probe 2x1.png"))
+    {
+        BitmapText text;
+        text.LoadFromFont("Data/BrowserRenderFixtures/font-probe 2x1.png");
+        text.SetHorizAlign(align_center);
+        text.SetVertAlign(align_middle);
+        text.SetText("1\n2");
+        const bool spacingOK=text.GetUnzoomedHeight()==12 &&
+            text.m_pFont->GetHeight()==8 && text.m_pFont->GetLineSpacing()==4;
+        FontPageSettings range;
+        const bool rangeOK=range.MapRange("numbers",1,0,2).empty() &&
+            range.CharToGlyphNo.size()==2 && range.CharToGlyphNo['1']==0 &&
+            range.CharToGlyphNo['2']==1 && range.CharToGlyphNo.count('3')==0 &&
+            !range.MapRange("numbers",-1,0,2).empty();
+        text.SetText("12");
+        text.SetXY(SCREEN_CENTER_X,SCREEN_CENTER_Y);
+        text.SetZoom(16);
+        text.SetShadowLength(0);
+        text.SetDiffuse(RageColor(1,1,1,1));
+        DISPLAY->BeginFrame();
+        text.Draw();
+        RageSurface *shot=DISPLAY->CreateScreenshot();
+        auto pixel=[&](float x,float y,int r,int g,int b) {
+            uint8_t c[4];
+            RageSurfaceUtils::GetRGBAV(shot->pixels+
+                int(y*shot->h)*shot->pitch+int(x*shot->w)*shot->format->BytesPerPixel,shot,c);
+            return abs(int(c[0])-r)<=4 && abs(int(c[1])-g)<=4 && abs(int(c[2])-b)<=4;
+        };
+        const bool atlasOK=pixel((SCREEN_CENTER_X-64)/SCREEN_WIDTH,0.5f,255,255,255) &&
+            pixel((SCREEN_CENTER_X+64)/SCREEN_WIDTH,0.5f,0,255,0);
+        delete shot;
+        text.SetText("1");
+        text.SetDiffuseTopEdge(RageColor(1,1,1,0));
+        text.SetDiffuseBottomEdge(RageColor(1,1,1,1));
+        DISPLAY->BeginFrame();
+        text.Draw();
+        shot=DISPLAY->CreateScreenshot();
+        uint8_t c[4];
+        RageSurfaceUtils::GetRGBAV(shot->pixels+
+            int((SCREEN_CENTER_Y+32)/SCREEN_HEIGHT*shot->h)*shot->pitch+
+            (shot->w/2)*shot->format->BytesPerPixel,shot,c);
+        const bool alphaOK=c[0]>175 && c[0]<210 && c[0]==c[1] && c[0]==c[2];
+        delete shot;
+        DISPLAY->ClearAllTextures();
+        DISPLAY->SetTextureModeModulate();
+        DISPLAY->BeginFrame();
+        DISPLAY->EndFrame();
+        LOG->Trace("Browser font checks: spacing=%i range=%i atlas=%i alpha=%i",
+            spacingOK,rangeOK,atlasOK,alphaOK);
+    }
+#endif
 	SCREENMAN	= new ScreenManager;
 
 	// UGLY: Now that all global singletons are constructed so that they, let them

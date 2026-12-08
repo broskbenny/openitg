@@ -108,6 +108,14 @@ Remaining 03: test JPEG (RGB/gray), real decoded-image GPU pixel output, alpha i
 - Emulate polygon line in browser compiled-model path using projected polygon boundaries, clip homogeneous vertices before perspective divide, cull source faces, expand into requested pixel-width triangles with square caps, transform back through inverse MVP so original material/UV/depth pipeline remains active. Bounded interleaved batches; restore culling and normal fill path. Desktop GL path unchanged. Native framebuffer oracle checks 4px thickness, empty interior, culling, fill restoration and no GL errors. Perspective/near-plane and actual cel-character capture still require verification; rasterization is not claimed pixel-identical to desktop.
 - Next: verify skinning 3a66cce (48145481307) and outline exact builds; audit remaining material blend/scroll and font/actor paths. No user song changes.
 
+## Batch 06 — font layout and range boundaries
+
+- Recovery c217b0e run 48143752102 fully passed all jobs, including native WAV/MP3/Ogg, Windows, Pages publication and imported song verification. All sampling, model seek, logical placeholder atlas and sprite pixel checks passed.
+- BitmapText multiline height previously multiplied negative signed interline padding by unsigned vector size; shorter line spacing could create huge height/invalid placement. Use floating point signed height arithmetic. A transparent top-left corner previously suppressed an otherwise visible glyph; check all four diffuse corners, apply matching shadow alpha, and preserve actor alpha during rainbow coloring.
+- Named font range mappings with explicit finite count previously ran to end of charmap, then reported overflow even for valid subranges. Stop after requested count and check bounds before mapping. Initialize/clear ASCII cache; reject negative mapped frame indices and invalid row indices; correct invalid-range diagnostics.
+- Fixture loads a real 2x1 bitmap font with finite numbers-map range and line spacing smaller than glyph height. Verify two-line height, exact glyph mapping, actual white/green atlas pixels and a glyph fading from zero alpha at top to opaque at bottom. Require checks in native and Pages tests.
+- Preserve existing horizontal crop by glyph index; partial vertical clipping/fade and ColorBitmapText markup remain open, as do glyph UV sampling on neighboring cells, actor nesting/tween and remaining gameplay actor queue. This batch corrects inherited engine behavior on all platforms, not a browser-only workaround.
+
 ## Resume procedure
 
 1. Read this ledger and check master + current Browser build Actions results. Find current batch commit in git history; check wasm, Windows, Pages job logs and artifacts. Do not claim pixel tests passed until exact commit did. If a new check fails, inspect output and fix real defect or incorrect test premise, never just remove assertions.
