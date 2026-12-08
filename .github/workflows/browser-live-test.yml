@@ -2,34 +2,55 @@ name: Live Pages playtest
 
 on:
   workflow_dispatch:
-  push:
+  workflow_run:
+    workflows: ["Browser build"]
+    types: [completed]
     branches: [master]
-    paths:
-      - 'web/playtest_live.py'
-      - '.github/workflows/browser-live-test.yml'
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   live:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
+      # Extended gameplay checks can fail after Pages has deployed. Check
+      # the deployment step itself, not the aggregate workflow conclusion.
+      - name: Confirm preview was deployed
+        id: deployed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          if [ -z "$RUN_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            ready=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" --jq 'any(.jobs[]; .name == "pages" and any(.steps[]; .name == "Deploy public demo" and .conclusion == "success"))')
+            echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.deployed.outputs.ready == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-python@v5
+        if: steps.deployed.outputs.ready == 'true'
         with:
           python-version: '3.12'
       - name: Install Chromium and Xvfb
+        if: steps.deployed.outputs.ready == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth
           python -m pip install playwright==1.51.0
           python -m playwright install --with-deps chromium
       - name: Play public game and verify streamed repository song
+        if: steps.deployed.outputs.ready == 'true'
         run: xvfb-run -a python web/playtest_live.py --output live-evidence
       - name: Upload screenshots, network trace and gameplay results
-        if: always()
+        if: always() && steps.deployed.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: live-pages-playtest
