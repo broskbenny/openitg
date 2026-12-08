@@ -205,6 +205,16 @@ jobs:
         run: cd web && python -m unittest -v test_prepare_pages
       - name: Package public song library and isolated verification song
         run: python web/prepare_pages.py --build packaged-build/src --assets assets --songs Songs --output pages-site --verification-output pages-verification
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-site
+      - name: Deploy public demo
+        id: deployment
+        uses: actions/deploy-pages@v4
+      # Publish the compiled, packaged test build before extended gameplay
+      # verification. A test failure remains visible but cannot prevent
+      # manual testing of the already deployed build.
       - name: Verify imported song in native engine under repository subpath
         run: xvfb-run -a python web/test_pages.py --site pages-verification --output pages-evidence
       - name: Upload Pages verification evidence
@@ -214,10 +224,3 @@ jobs:
           name: browser-pages-verification
           path: pages-evidence/
           if-no-files-found: ignore
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: pages-site
-      - name: Deploy public demo
-        id: deployment
-        uses: actions/deploy-pages@v4

@@ -92,8 +92,10 @@ the repository and Pages files are public.
 In repository Settings → Pages, select GitHub Actions as the source once.
 Every master push automatically runs the Browser build and publishes the
 updated library after verification. A manual run with **publish_pages**
-checked also publishes. The Pages job tests an isolated imported song on a
-plain static host before deployment, independent of user song selection.
+checked also publishes. Pages publishes the compiled test build after song-import and packaging checks.
+Extended static-host gameplay verification runs after deployment; a failure
+remains visible in Actions but does not prevent manual testing. This is a
+preview build, not a fully verified release.
 
 Open https://broskbenny.github.io/openitg/ in desktop Chrome after the Pages
 deployment succeeds. Reopen that root address after uploading songs; it
