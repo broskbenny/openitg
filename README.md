@@ -98,7 +98,10 @@ remains visible in Actions but does not prevent manual testing. This is a
 preview build, not a fully verified release.
 
 Open https://broskbenny.github.io/openitg/ in desktop Chrome after the Pages
-deployment succeeds. Reopen that root address after uploading songs; it
+deployment succeeds. The Pages executable omits compiler debug metadata
+and downloads in verified 1 MiB chunks, retrying interrupted requests.
+Mobile browsers remain an experimental target; desktop Chrome is verified
+by the integration tests. Reopen that root address after uploading songs; it
 refreshes the deployed manifest and the engine scans its native library.
 An already running game must be restarted to discover changes. Song files
 remain packed on Pages and are fetched in bounded chunks as the engine reads

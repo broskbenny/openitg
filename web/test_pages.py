@@ -77,6 +77,8 @@ def run(site, output):
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu' || window.openitgPagesError", timeout=180000)
                     assert not page.evaluate("() => window.openitgPagesError || null"), records[-20:]
                     assert page.evaluate("() => crossOriginIsolated")
+                    result["engine_download"] = page.evaluate("() => window.openitgEngineDownload")
+                    assert result["engine_download"]["verified"], "Engine chunk verification missing"
                     assert page.evaluate("() => openitgStaticChunks.size > 0"), "Native engine did not read direct static packs"
                     page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)
                     assert page.evaluate("() => !openitgPages.error"), "Native state persistence failed"

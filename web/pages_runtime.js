@@ -2,6 +2,68 @@
  * Load saved state before native startup; persist ordered native mutations
  * asynchronously while the original engine runs.
  */
+async function loadPagesEngine() {
+    const response = await fetch("./engine-manifest.json", {cache:"no-cache"});
+    if (!response.ok) throw Error("Engine index HTTP " + response.status);
+    const index = await response.json();
+    if (!/^[a-f0-9]{64}$/.test(index.version) || !Number.isSafeInteger(index.size) ||
+        index.size <= 8 || index.size > 256 * 1024 * 1024 ||
+        !Array.isArray(index.parts) || index.parts.length === 0)
+        throw Error("Invalid engine index");
+    let total = 0;
+    for (const part of index.parts) {
+        if (!Number.isSafeInteger(part.size) || part.size <= 0 ||
+            part.size > 1048576 || !/^[a-f0-9]{64}$/.test(part.sha256))
+            throw Error("Invalid engine chunk");
+        total += part.size;
+    }
+    if (total !== index.size) throw Error("Invalid engine size");
+    const bytes = new Uint8Array(index.size);
+    let offset = 0;
+    const mib = n => (n / 1048576).toFixed(1);
+    const digest = async buffer => Array.from(new Uint8Array(
+        await crypto.subtle.digest("SHA-256", buffer)),
+        b => b.toString(16).padStart(2, "0")).join("");
+    for (let i = 0; i < index.parts.length; i++) {
+        const part = index.parts[i];
+        let lastError;
+        for (let attempt = 0; attempt < 4; attempt++) {
+            Module.setStatus("Downloading engine: " + mib(offset) + " / " + mib(index.size) +
+                " MiB" + (attempt ? " (retry " + attempt + "/3)" : ""));
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 45000);
+            try {
+                const r = await fetch("./engine/" + index.version + "/" + i + ".bin", {
+                    signal:controller.signal, cache:attempt ? "reload" : "default"
+                });
+                if (!r.ok) throw Error("HTTP " + r.status);
+                const data = await r.arrayBuffer();
+                if (data.byteLength !== part.size || await digest(data) !== part.sha256)
+                    throw Error("Incomplete or corrupt chunk");
+                bytes.set(new Uint8Array(data), offset);
+                offset += part.size;
+                lastError = null;
+                break;
+            } catch (e) {
+                lastError = e;
+                Module.printErr("Engine chunk " + (i + 1) + "/" + index.parts.length +
+                    ", attempt " + (attempt + 1) + ": " + e);
+            } finally { clearTimeout(timer); }
+            if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+        }
+        if (lastError) throw Error("Engine download failed at chunk " + (i + 1) +
+            "/" + index.parts.length + ": " + lastError.message + ". Reload to retry.");
+    }
+    if (await digest(bytes) !== index.version) throw Error("Engine checksum mismatch");
+    if (bytes[0] !== 0 || bytes[1] !== 97 || bytes[2] !== 115 || bytes[3] !== 109)
+        throw Error("Invalid WebAssembly executable");
+    // Emscripten accepts an ArrayBuffer and skips its fragile streaming-fetch
+    // path. The pthreads receive the compiled module, not another download.
+    Module.wasmBinary = bytes.buffer;
+    globalThis.openitgEngineDownload = {size:index.size, parts:index.parts.length, verified:true};
+    return index.version;
+}
+
 (async () => {
     try {
         Module.setStatus("Loading song index and saved state…");
@@ -54,9 +116,10 @@
                 }).finally(() => { pages.pending--; });
             }
         };
-        Module.setStatus("Loading game…");
+        const engineVersion = await loadPagesEngine();
+        Module.setStatus("Compiling game engine…");
         const engine = document.createElement("script");
-        engine.src = "./openitg.js";
+        engine.src = "./openitg.js?v=" + engineVersion;
         engine.onerror = () => {
             globalThis.openitgPagesError = "Engine script failed to load";
             Module.setStatus(globalThis.openitgPagesError);

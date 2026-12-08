@@ -204,6 +204,12 @@ async function handle(req, url) {
 self.addEventListener("fetch", event => {
     const url = new URL(event.request.url);
     if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) return;
+    // Immutable binary resources are same-origin. They need no injected
+    // document isolation headers and should not be rewrapped as SW streams.
+    const relative = url.pathname.slice(base.pathname.length);
+    if (event.request.method === "GET" &&
+        (relative.startsWith("engine/") || relative.startsWith("packs/") ||
+         relative === "openitg.wasm")) return;
     event.respondWith(handle(event.request, url).catch(error => {
         console.error("OpenITG demo filesystem:", error);
         return response(String(error.message || error), error instanceof TypeError ? 400 : 500);

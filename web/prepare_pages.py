@@ -86,11 +86,69 @@ def pack(content, output):
     print(f"Packed {len(files)} public files, {offset} bytes")
 
 
+def read_uleb(data, pos, end):
+    value = 0
+    for shift in range(0, 35, 7):
+        if pos >= end:
+            raise ValueError("Truncated WASM section length")
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 127) << shift
+        if not byte & 128:
+            if value > 0xffffffff:
+                raise ValueError("Invalid WASM section length")
+            return value, pos
+    raise ValueError("Invalid WASM section length")
+
+
+def strip_wasm_debug(data):
+    """Preserve all executable sections and non-debug custom sections."""
+    if data[:8] != b"\0asm\x01\0\0\0":
+        raise ValueError("Invalid WebAssembly header")
+    out = bytearray(data[:8])
+    pos = 8
+    while pos < len(data):
+        start = pos
+        section_id = data[pos]
+        size, payload = read_uleb(data, pos + 1, len(data))
+        pos = payload + size
+        if pos > len(data):
+            raise ValueError("Truncated WASM section")
+        if section_id == 0:
+            length, name_start = read_uleb(data, payload, pos)
+            if name_start + length > pos:
+                raise ValueError("Truncated WASM custom section name")
+            name = data[name_start:name_start + length]
+            if name.startswith((b".debug_", b".zdebug_")):
+                continue
+        out.extend(data[start:pos])
+    return bytes(out)
+
+
+def package_engine(build, output):
+    # Pages clients do not need compiler DWARF data. Keep the unmodified
+    # downloadable desktop build; only strip debug sections for public hosting.
+    original = (build / "openitg.wasm").read_bytes()
+    wasm = strip_wasm_debug(original)
+    version = hashlib.sha256(wasm).hexdigest()
+    folder = output / "engine" / version
+    folder.mkdir(parents=True)
+    parts = []
+    for index, offset in enumerate(range(0, len(wasm), CHUNK_SIZE)):
+        chunk = wasm[offset:offset + CHUNK_SIZE]
+        (folder / f"{index}.bin").write_bytes(chunk)
+        parts.append({"size": len(chunk), "sha256": hashlib.sha256(chunk).hexdigest()})
+    (output / "engine-manifest.json").write_text(json.dumps({
+        "version": version, "size": len(wasm), "parts": parts,
+    }, separators=(",", ":")), encoding="utf-8")
+    print(f"Pages WASM: {len(original)} -> {len(wasm)} bytes in {len(parts)} verified chunks")
+
+
 def publish(build, content, output):
     output.mkdir(parents=True, exist_ok=False)
     here = Path(__file__).resolve().parent
-    for name in ("openitg.js", "openitg.wasm"):
-        shutil.copyfile(build / name, output / name)
+    shutil.copyfile(build / "openitg.js", output / "openitg.js")
+    package_engine(build, output)
     # Delay the native entrypoint until the static manifest and saved state
     # are available. The packaged loopback HTML remains unchanged.
     html = (build / "openitg.html").read_text(encoding="utf-8")

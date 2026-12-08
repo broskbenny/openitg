@@ -4,7 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from prepare_pages import merge_songs, pack, CHUNK_SIZE
+from prepare_pages import merge_songs, pack, CHUNK_SIZE, strip_wasm_debug, package_engine
+import hashlib
 
 
 class TestPagesSongs(unittest.TestCase):
@@ -45,6 +46,31 @@ class TestPagesSongs(unittest.TestCase):
             self.assertEqual(old[2], new[2])
             self.assertNotEqual(old[3], new[3])
             self.assertNotEqual(m["version"], n["version"])
+
+    def test_engine_debug_stripping_and_chunk_integrity(self):
+        def custom(name, data):
+            payload = bytes([len(name)]) + name + data
+            return b"\0" + bytes([len(payload)]) + payload
+        header = b"\0asm\x01\0\0\0"
+        kept = custom(b"name", b"names")
+        debug = custom(b".debug_info", b"DWARF")
+        executable = b"\x01\x01\0"
+        original = header + debug + kept + executable
+        expected = header + kept + executable
+        self.assertEqual(strip_wasm_debug(original), expected)
+        with self.assertRaises(ValueError):
+            strip_wasm_debug(original + b"\x01\x7f")
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "openitg.wasm").write_bytes(original)
+            package_engine(root, root / "site")
+            index = json.loads((root / "site" / "engine-manifest.json").read_text())
+            part = index["parts"][0]
+            chunk = root / "site" / "engine" / index["version"] / "0.bin"
+            self.assertEqual(chunk.read_bytes(), expected)
+            self.assertEqual(part["size"], len(expected))
+            self.assertEqual(part["sha256"], hashlib.sha256(expected).hexdigest())
+            self.assertEqual(index["version"], hashlib.sha256(expected).hexdigest())
 
     def test_no_overwriting_reserved_song(self):
         with tempfile.TemporaryDirectory() as root:
