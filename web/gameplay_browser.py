@@ -88,6 +88,15 @@ def fixture(source, target, audio_format):
     # Invalid persisted banner cache: negative palette count must be a
     # cache miss (regenerate), never a huge read or abort.
     (render/"bad-cache.bin").write_bytes(struct.pack("<9i",2,1,2,0,0,0,0,8,-1))
+    (render/"animation.ini").write_text(
+        "[AnimatedTexture]\nTexVelocityX=1\n" +
+        "".join(f"Frame{i:04d}=gray1.png\nDelay{i:04d}={delay}\nTranslateX{i:04d}={i}\n"
+                for i,delay in enumerate((0.25,0.25,0.5))), encoding="utf-8")
+    (render/"normals.txt").write_text(
+        'Meshes: 1\n"hard-edge" 0 -1\n4\n'
+        '1 0 0 0 0 0 -1\n0 1 0 0 1 0 -1\n0 0 1 0 0 1 -1\n0 0 0 1 1 1 -1\n'
+        '2\n0 0 1\n1 0 0\n2\n0 0 1 2 0 0 0 1\n0 0 2 3 1 1 1 1\n',
+        encoding="utf-8")
     with wave.open(str(song / "clock.wav"), "wb") as w:
         w.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
         w.writeframes(array.array("h", (int(7000 * math.sin(2 * math.pi * 440 * i / 44100))
@@ -228,6 +237,9 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         for check in ("Browser sampling fixtures: jpeg=1 gray-jpeg=1 packed=1 alpha-resize=1 names=1 cache=1","Browser sampler checks: palette-gpu=1 point=1 linear=1 mip-update=1 GL=1"):
                             assert any(check in m["text"] for m in records), "Texture sampling regression: " + str([m for m in records if "Browser sampling fixtures:" in m["text"] or "Browser sampler checks:" in m["text"]])
                         result["sampling_checks"] = True
+                        for check in ("Browser model alpha: 1","Browser model checks: empty=1 advance=1 seek=1 state=1 normals=1"):
+                            assert any(check in m["text"] for m in records), "Model regression: " + str([m for m in records if "Browser model " in m["text"]])
+                        result["model_checks"] = True
                         assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                         picture("title")
                         key("Enter")

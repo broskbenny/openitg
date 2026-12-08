@@ -49,7 +49,11 @@ void Model::Clear ()
 	m_pCurAnimation = NULL;
 
 	if( m_pTempGeometry )
+    {
 		DISPLAY->DeleteCompiledGeometry( m_pTempGeometry );
+        m_pTempGeometry = NULL;
+    }
+    m_vTempMeshes.clear();
 }
 
 void Model::Load( CString sFile )
@@ -446,14 +450,15 @@ void Model::DrawPrimitives()
 				static const RageColor diffuse( 0.7f,0.7f,0.7f,1 );
 				static const RageColor specular( 0.2f,0.2f,0.2f,1 );
 				static const float shininess = 1;
-				DISPLAY->SetMaterial( emissive, ambient, diffuse, specular, shininess );
+				DISPLAY->SetMaterial( emissive, ambient * m_pTempState->diffuse[0],
+                    diffuse * m_pTempState->diffuse[0], specular, shininess );
 				DISPLAY->ClearAllTextures();
 				DISPLAY->SetSphereEnvironmentMapping( false );
 				DrawMesh( i );
 			}
 
 			DISPLAY->SetSphereEnvironmentMapping( false );
-			DISPLAY->SetBlendMode( BLEND_NORMAL );
+			DISPLAY->SetBlendMode( m_BlendMode );
 		}
 	}
 
@@ -636,7 +641,13 @@ void Model::SetBones( const msAnimation* pAnimation, float fFrame, vector<myBone
 		int nRotationKeyCount = pBone->RotationKeys.size();
 		if( nPositionKeyCount == 0 && nRotationKeyCount == 0 )
 		{
-			vpBones[i].mFinal = vpBones[i].mAbsolute;
+            // A stationary child still follows its animated parent.
+            vpBones[i].mRelativeFinal = vpBones[i].mRelative;
+            const int parent = pAnimation->FindBoneByName(pBone->szParentName);
+            if (parent == -1)
+                vpBones[i].mFinal = vpBones[i].mRelativeFinal;
+            else
+                RageMatrixMultiply(&vpBones[i].mFinal,&vpBones[parent].mFinal,&vpBones[i].mRelativeFinal);
 		}
 		else
 		{
@@ -663,10 +674,12 @@ void Model::SetBones( const msAnimation* pAnimation, float fFrame, vector<myBone
 				float s = (fFrame - pLastPositionKey->fTime) / d;
 				vPos = pLastPositionKey->Position + (pThisPositionKey->Position - pLastPositionKey->Position) * s;
 			}
-			else if( pLastPositionKey == NULL )
+			else if( pThisPositionKey != NULL )
 				vPos = pThisPositionKey->Position;
-			else if( pThisPositionKey == NULL )
+			else if( pLastPositionKey != NULL )
 				vPos = pLastPositionKey->Position;
+            else
+                vPos = RageVector3(0,0,0);
 
 			//
 			// search for the adjacent rotation keys
@@ -695,12 +708,12 @@ void Model::SetBones( const msAnimation* pAnimation, float fFrame, vector<myBone
 
 				RageMatrixFromQuat( &m, q );
 			}
-			else if (pLastRotationKey == 0)
+			else if (pThisRotationKey != NULL)
 			{
 				vRot = pThisRotationKey->Rotation;
 				RageMatrixAngles( &m, vRot );
 			}
-			else if (pThisRotationKey == 0)
+			else if (pLastRotationKey != NULL)
 			{
 				vRot = pLastRotationKey->Rotation;
 				RageMatrixAngles( &m, vRot );

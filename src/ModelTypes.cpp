@@ -5,6 +5,7 @@
 #include "RageMath.h"
 #include "RageTextureManager.h"
 #include "Foreach.h"
+#include <cmath>
 
 AnimatedTexture::AnimatedTexture()
 {
@@ -25,8 +26,10 @@ void AnimatedTexture::Load( CString sTexOrIniPath )
 {
 	ASSERT( vFrames.empty() );	// don't load more than once
 
-	m_bSphereMapped = sTexOrIniPath.find("sphere") != CString::npos;
-	if( sTexOrIniPath.find("add") != CString::npos )
+	CString hints = Basename(sTexOrIniPath);
+	hints.MakeLower();
+	m_bSphereMapped = hints.find("sphere") != CString::npos;
+	if( hints.find("add") != CString::npos )
 		m_BlendMode = BLEND_ADD;
 	else
 		m_BlendMode = BLEND_NORMAL;
@@ -56,6 +59,8 @@ void AnimatedTexture::Load( CString sTexOrIniPath )
 			if( pAnimatedTexture->GetAttrValue( sFileKey, sFileName ) &&
 				pAnimatedTexture->GetAttrValue( sDelayKey, fDelay ) ) 
 			{
+                if (!std::isfinite(fDelay) || fDelay < 0)
+                    RageException::Throw("Invalid frame delay in '%s' at frame %i",sTexOrIniPath.c_str(),i);
 				CString sTranslateXKey = ssprintf( "TranslateX%04d", i );
 				CString sTranslateYKey = ssprintf( "TranslateY%04d", i );
 
@@ -100,15 +105,14 @@ void AnimatedTexture::Load( CString sTexOrIniPath )
 
 void AnimatedTexture::Update( float fDelta )
 {
-	if( vFrames.empty() )
+	if( vFrames.empty() || !std::isfinite(fDelta) || fDelta == 0 )
 		return;
-	ASSERT( m_iCurState < (int)vFrames.size() );
-	m_fSecsIntoFrame += fDelta;
-	if( m_fSecsIntoFrame > vFrames[m_iCurState].fDelaySecs )
-	{
-		m_fSecsIntoFrame -= vFrames[m_iCurState].fDelaySecs;
-		m_iCurState = (m_iCurState+1) % vFrames.size();
-	}
+	ASSERT( m_iCurState >= 0 && m_iCurState < (int)vFrames.size() );
+    const float next = m_fSecsIntoFrame + fDelta;
+    if (next >= 0 && next < vFrames[m_iCurState].fDelaySecs)
+        m_fSecsIntoFrame = next;
+    else
+        SetSecondsIntoAnimation(GetSecondsIntoAnimation() + fDelta);
 }
 
 RageTexture* AnimatedTexture::GetCurrentTexture()
@@ -126,8 +130,12 @@ int AnimatedTexture::GetNumStates() const
 
 void AnimatedTexture::SetState( int iState )
 {
-	CLAMP( iState, 0, GetNumStates()-1 );
+    if (vFrames.empty())
+        iState = 0;
+    else
+        CLAMP( iState, 0, GetNumStates()-1 );
 	m_iCurState = iState;
+    m_fSecsIntoFrame = 0;
 }
 
 float AnimatedTexture::GetAnimationLengthSeconds() const
@@ -140,23 +148,27 @@ float AnimatedTexture::GetAnimationLengthSeconds() const
 
 void AnimatedTexture::SetSecondsIntoAnimation( float fSeconds )
 {
-	fSeconds = fmodf( fSeconds, GetAnimationLengthSeconds() );
+    const float length = GetAnimationLengthSeconds();
+    m_iCurState = 0;
+    m_fSecsIntoFrame = 0;
+    if (vFrames.empty() || !(length > 0) || !std::isfinite(length) || !std::isfinite(fSeconds))
+        return;
 
-	m_iCurState = 0;
-	for( unsigned i=0; i<vFrames.size(); i++ )
-	{
-		AnimatedTextureState& ats = vFrames[i];
-		if( fSeconds >= ats.fDelaySecs )
-		{
-			fSeconds -= ats.fDelaySecs;
-			m_iCurState = i+1;
-		}
-		else
-		{
-			break;
-		}
-	}
-	m_fSecsIntoFrame = fSeconds;	// remainder
+    fSeconds = fmodf(fSeconds,length);
+    if (fSeconds < 0)
+        fSeconds += length;
+    for (unsigned i=0; i<vFrames.size(); ++i)
+    {
+        const float delay = vFrames[i].fDelaySecs;
+        if (fSeconds < delay)
+        {
+            m_iCurState = i;
+            m_fSecsIntoFrame = fSeconds;
+            return;
+        }
+        fSeconds -= delay;
+    }
+    // A roundoff at the end of the period is the beginning of the loop.
 }
 
 float AnimatedTexture::GetSecondsIntoAnimation() const
@@ -186,7 +198,9 @@ void AnimatedTexture::Unload()
 
 RageVector2 AnimatedTexture::GetTextureTranslate()
 {
-	float fPercentIntoAnimation = GetSecondsIntoAnimation() / GetAnimationLengthSeconds();
+    const float length = GetAnimationLengthSeconds();
+	float fPercentIntoAnimation = length > 0 && std::isfinite(length)
+        ? GetSecondsIntoAnimation() / length : 0;
 	RageVector2 v = m_vTexVelocity * fPercentIntoAnimation + m_vTexOffset;
 
 	if( vFrames.empty() )

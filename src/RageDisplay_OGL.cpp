@@ -926,6 +926,13 @@ CString RageDisplay_OGL::Init( VideoModeParams p, bool bAllowUnacceleratedRender
         geometry->Set(meshes,false);
         DrawCompiledGeometryInternal(geometry,1);
         const bool indicesOK=pixel(left,64,128,191) && pixel(right,0,0,0);
+        SetMaterial(RageColor(0,0,0,0.5f),RageColor(0,0,0,0.5f),
+            RageColor(0.25f,0.5f,0.75f,0.5f),RageColor(0,0,0,0),0);
+        BeginFrame();
+        SetZWrite(false);
+        DrawCompiledGeometryInternal(geometry,1);
+        const bool materialAlphaOK=pixel(left,32,64,96) && pixel(right,0,0,0);
+        LOG->Trace("Browser model alpha: %i",materialAlphaOK);
         DeleteCompiledGeometry(geometry);
 
         // A visible final quad after the batch boundary ensures no dropped
@@ -2322,7 +2329,11 @@ void RageDisplay_OGL::SetMaterial(
 	}
 	else
 	{
-		glColor4fv( emissive + ambient + diffuse );
+        RageColor color = emissive + ambient + diffuse;
+        // The fixed-function lighting equation uses diffuse alpha only.
+        // Summing ambient/emission alpha prevents unlit models from fading.
+        color.a = diffuse.a;
+		glColor4fv( color );
 	}
 }
 

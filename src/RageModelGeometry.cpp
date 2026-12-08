@@ -3,6 +3,7 @@
 #include "RageFile.h"
 #include "RageMath.h"
 #include "RageDisplay.h"
+#include <map>
 
 RageModelGeometry::RageModelGeometry ()
 {
@@ -134,7 +135,7 @@ void RageModelGeometry::LoadMilkshapeAscii( const CString& _sPath, bool bNeedsNo
 					THROW
 
                 int nNumVertices = 0;
-                if (sscanf (sLine, "%d", &nNumVertices) != 1)
+                if (sscanf (sLine, "%d", &nNumVertices) != 1 || nNumVertices < 0 || nNumVertices > 65536)
 					THROW
 
 				Vertices.resize( nNumVertices );
@@ -173,7 +174,7 @@ void RageModelGeometry::LoadMilkshapeAscii( const CString& _sPath, bool bNeedsNo
 					THROW
 
                 int nNumNormals = 0;
-                if (sscanf (sLine, "%d", &nNumNormals) != 1)
+                if (sscanf (sLine, "%d", &nNumNormals) != 1 || nNumNormals < 0)
 					THROW
                 
 				vector<RageVector3> Normals;
@@ -200,19 +201,21 @@ void RageModelGeometry::LoadMilkshapeAscii( const CString& _sPath, bool bNeedsNo
 					THROW
 
                 int nNumTriangles = 0;
-                if (sscanf (sLine, "%d", &nNumTriangles) != 1)
+                if (sscanf (sLine, "%d", &nNumTriangles) != 1 || nNumTriangles < 0)
 					THROW
 
 				Triangles.resize( nNumTriangles );
+                vector<bool> assigned(nNumVertices,false);
+                map<pair<int,int>,uint16_t> corners;
 
                 for (j = 0; j < nNumTriangles; j++)
                 {
 				    if( f.GetLine( sLine ) <= 0 )
 						THROW
 
-                    uint16_t nIndices[3];
-                    uint16_t nNormalIndices[3];
-                    if (sscanf (sLine, "%d %hd %hd %hd %hd %hd %hd %d",
+                    int nIndices[3];
+                    int nNormalIndices[3];
+                    if (sscanf (sLine, "%d %d %d %d %d %d %d %d",
                         &nFlags,
                         &nIndices[0], &nIndices[1], &nIndices[2],
                         &nNormalIndices[0], &nNormalIndices[1], &nNormalIndices[2],
@@ -222,18 +225,35 @@ void RageModelGeometry::LoadMilkshapeAscii( const CString& _sPath, bool bNeedsNo
 						THROW
                     }
 
-					// deflate the normals into vertices
-					for( int k=0; k<3; k++ )
-					{
-						RageModelVertex& vertex = Vertices[ nIndices[k] ];
-						RageVector3& normal = Normals[ nNormalIndices[k] ];
-						vertex.n = normal;
-						//mesh.Vertices[nIndices[k]].n = Normals[ nNormalIndices[k] ];
-					}
-
-					msTriangle& Triangle = Triangles[j];
-//                  Triangle.nFlags = nFlags;
-                    memcpy( &Triangle.nVertexIndices, nIndices, sizeof(Triangle.nVertexIndices) );
+					// Preserve the independent normal index for every face corner.
+                    // A shared position can have distinct normals at hard edges.
+                    msTriangle& Triangle = Triangles[j];
+                    for (int k=0; k<3; ++k)
+                    {
+                        const int vertex=nIndices[k], normal=nNormalIndices[k];
+                        if (vertex<0 || vertex>=nNumVertices || normal<0 || normal>=nNumNormals)
+                            THROW
+                        const pair<int,int> key(vertex,normal);
+                        map<pair<int,int>,uint16_t>::const_iterator found=corners.find(key);
+                        if (found!=corners.end())
+                        {
+                            Triangle.nVertexIndices[k]=found->second;
+                            continue;
+                        }
+                        unsigned dest=vertex;
+                        if (assigned[vertex])
+                        {
+                            if (Vertices.size()>=65536)
+                                RageException::Throw("Model '%s' exceeds 16-bit mesh vertex indices after preserving face normals",sPath.c_str());
+                            dest=Vertices.size();
+                            const RageModelVertex duplicate=Vertices[vertex];
+                            Vertices.push_back(duplicate);
+                        }
+                        assigned[vertex]=true;
+                        Vertices[dest].n=Normals[normal];
+                        corners[key]=uint16_t(dest);
+                        Triangle.nVertexIndices[k]=uint16_t(dest);
+                    }
 //                  Triangle.nSmoothingGroup = nIndex;
                 }
             }

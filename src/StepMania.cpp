@@ -62,6 +62,13 @@ void FlushBrowserPagesState();
 #include "Bookkeeper.h"
 #include "LightsManager.h"
 #include "ModelManager.h"
+#ifdef __EMSCRIPTEN__
+#include "RageModelGeometry.h"
+#include <cmath>
+EM_JS(int, BrowserModelChecksRequested, (), {
+    return typeof location !== "undefined" && new URLSearchParams(location.search).has("diagnostics") ? 1 : 0;
+});
+#endif
 #include "CryptManager.h"
 #include "NetworkSyncManager.h"
 #include "StatsManager.h"
@@ -187,6 +194,42 @@ static void StartDisplay()
 			PREFSMAN->m_bDelayedModelDelete 
 			)
 		);
+#ifdef __EMSCRIPTEN__
+    if (BrowserModelChecksRequested())
+    {
+        AnimatedTexture empty;
+        empty.SetState(5);
+        empty.SetSecondsIntoAnimation(10);
+        RageVector2 uv=empty.GetTextureTranslate();
+        const bool emptyOK=uv.x==0 && uv.y==0 && empty.GetSecondsIntoAnimation()==0 &&
+            empty.GetCurrentTexture()==NULL;
+        // Smoke builds without the fixture can still check an empty material.
+        const CString dir="Data/BrowserRenderFixtures/";
+        if (DoesFileExist(dir+"animation.ini") && DoesFileExist(dir+"normals.txt"))
+        {
+            AnimatedTexture texture;
+            texture.Load(dir+"animation.ini");
+            texture.Update(0.625f);
+            uv=texture.GetTextureTranslate();
+            const bool advanceOK=texture.GetNumStates()==3 && fabsf(uv.x-2.625f)<0.001f;
+            texture.SetSecondsIntoAnimation(-0.125f);
+            uv=texture.GetTextureTranslate();
+            const bool seekOK=fabsf(uv.x-2.875f)<0.001f;
+            texture.SetState(1);
+            uv=texture.GetTextureTranslate();
+            const bool stateOK=fabsf(uv.x-1.25f)<0.001f;
+            RageModelGeometry geometry;
+            geometry.LoadMilkshapeAscii(dir+"normals.txt",true);
+            const msMesh& mesh=geometry.m_Meshes[0];
+            const bool normalOK=mesh.Vertices.size()==6 &&
+                mesh.Vertices[mesh.Triangles[0].nVertexIndices[0]].n.z==1 &&
+                mesh.Vertices[mesh.Triangles[1].nVertexIndices[0]].n.x==1 &&
+                mesh.Vertices[mesh.Triangles[1].nVertexIndices[0]].TextureMatrixScale.x==0;
+            LOG->Trace("Browser model checks: empty=%i advance=%i seek=%i state=%i normals=%i",
+                emptyOK,advanceOK,seekOK,stateOK,normalOK);
+        }
+    }
+#endif
 }
 
 void ApplyGraphicOptions()
