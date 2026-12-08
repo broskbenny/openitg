@@ -123,6 +123,10 @@ void RageDisplay::DrawPolyLine(const RageSpriteVertex &p1, const RageSpriteVerte
 	float opp = p2.p.x - p1.p.x;
 	float adj = p2.p.y - p1.p.y;
 	float hyp = powf(opp*opp + adj*adj, 0.5f);
+    // Repeated chart/radar samples can share a position. The circle
+    // joins below still cover the point; avoid NaN polygon coordinates.
+    if (hyp <= 1e-6f)
+        return;
 
 	float lsin = opp/hyp;
 	float lcos = adj/hyp;

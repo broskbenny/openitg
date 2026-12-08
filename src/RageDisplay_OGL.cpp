@@ -79,6 +79,18 @@ EM_JS(int, BrowserRenderChecksRequested, (), {
         new URLSearchParams(location.search).has("diagnostics") ? 1 : 0;
 });
 
+// Emscripten 3.1.74's legacy vertex shader already implements the
+// emission uniform, but its glMaterialfv dispatcher omits GL_EMISSION.
+// Use that existing uniform, not the incorrect ambient approximation.
+// Guard the private SDK interface and retain a fallback for other SDKs.
+EM_JS(int, BrowserSetMaterialEmission, (float r, float g, float b, float a), {
+    if (typeof GLEmulation === "undefined" || !GLEmulation.materialEmission ||
+        GLEmulation.materialEmission.length !== 4)
+        return 0;
+    GLEmulation.materialEmission.set([r, g, b, a]);
+    return 1;
+});
+
 // Equivalent to the desktop TextureMatrixScale shader. A zero scale
 // protects that coordinate from the material's animated texture transform.
 static RageVector2 BrowserScaledUV(const RageVector2 &uv, const RageVector2 &scale,
@@ -588,8 +600,107 @@ CString RageDisplay_OGL::Init( VideoModeParams p, bool bAllowUnacceleratedRender
         DrawQuadStripInternal(verts, 6);
         const bool lightOK = pixel(left, 64, 128, 191);
         SetLightOff(0);
+        // Emission must remain visible with zero ambient and no lights.
+        SetMaterial(RageColor(0.5f,0.25f,0.125f,1), RageColor(0,0,0,1),
+            RageColor(0,0,0,1), RageColor(0,0,0,1), 0);
+        DrawQuadStripInternal(verts, 6);
+        const bool emissionOK = pixel(left,128,64,32);
+        SetMaterial(RageColor(0,0,0,1), RageColor(0,0,0,1),
+            RageColor(0,0,0,1), RageColor(0,0,0,1), 0);
+        DrawQuadStripInternal(verts, 6);
+        const bool emissionResetOK = pixel(left,0,0,0);
         SetLighting(false);
-        const bool errorOK = glGetError() == GL_NO_ERROR;
+
+        // A padded RGBA surface with a transparent right half, updated
+        // through the real texture upload methods. Test texture modes and
+        // alpha masking independently of the song/chart fixture.
+        uint8_t rgba[8*40] = {};
+        for (int row = 0; row < 8; ++row)
+            for (int col = 0; col < 8; ++col)
+            {
+                uint8_t *p = &rgba[row*40+col*4];
+                p[0]=128; p[1]=64; p[2]=32; p[3]=col < 4 ? 255 : 0;
+            }
+        const PixelFormatDesc &desc = *GetPixelFormatDesc(FMT_RGBA8);
+        RageSurface *surface = CreateSurfaceFrom(8,8,desc.bpp,desc.masks[0],
+            desc.masks[1],desc.masks[2],desc.masks[3],rgba,40);
+        const unsigned tex = CreateTexture(FMT_RGBA8,surface,false);
+        delete surface;
+        for (int i = 0; i < 6; ++i)
+            verts[i].t = RageVector2(float(i/2)*0.5f, float(i%2));
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D,tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        SetTextureModeModulate();
+        BeginFrame();
+        SetZWrite(false);
+        color(128,255,255,255);
+        DrawQuadStripInternal(verts, 6);
+        const bool textureOK = pixel(left,64,64,32) && pixel(right,0,0,0);
+        SetTextureModeGlow();
+        color(32,192,64,255);
+        DrawQuadStripInternal(verts, 6);
+        const bool glowOK = pixel(left,32,192,64) && pixel(right,0,0,0);
+
+        // Transparent fragments must not write depth, even in a colorless
+        // mask pass. A following farther primitive should cover only them.
+        BeginFrame();
+        SetTextureModeModulate();
+        SetZWrite(true);
+        SetZBias(1);
+        SetBlendMode(BLEND_NO_EFFECT);
+        color(255,255,255,255);
+        DrawQuadStripInternal(verts, 6);
+        ClearAllTextures();
+        SetZWrite(false);
+        SetZBias(0);
+        SetZTestMode(ZTEST_WRITE_ON_PASS);
+        SetBlendMode(BLEND_NORMAL);
+        color(40,80,120,255);
+        DrawQuadStripInternal(verts, 6);
+        const bool alphaMaskOK = pixel(left,0,0,0) && pixel(right,40,80,120);
+        SetZTestMode(ZTEST_OFF);
+
+        // Update the left half from another padded surface, as the
+        // streamed movie decoder does for dynamic textures.
+        uint8_t update[8*20] = {};
+        for (int row=0; row<8; ++row)
+            for (int col=0; col<4; ++col)
+            {
+                uint8_t *p = &update[row*20+col*4];
+                p[0]=24; p[1]=160; p[2]=88; p[3]=255;
+            }
+        surface = CreateSurfaceFrom(4,8,desc.bpp,desc.masks[0],desc.masks[1],
+            desc.masks[2],desc.masks[3],update,20);
+        UpdateTexture(tex,surface,0,0,4,8);
+        delete surface;
+        glEnable(GL_TEXTURE_2D);
+        BeginFrame();
+        SetZWrite(false);
+        color(255,255,255,255);
+        DrawQuadStripInternal(verts,6);
+        const bool updateOK = pixel(left,24,160,88) && pixel(right,0,0,0);
+        const bool textureErrorsOK = glGetError() == GL_NO_ERROR;
+        ClearAllTextures();
+        DeleteTexture(tex);
+
+        // Test a wide graph/line segment including a repeated point.
+        // The middle and the pixel 4 logical units above it must be
+        // covered, with no invalid smoothing enums or NaN coordinates.
+        BeginFrame();
+        SetZWrite(false);
+        RageSpriteVertex line[3] = {verts[0],verts[0],verts[0]};
+        line[0].p = line[1].p = RageVector3(SCREEN_WIDTH*0.125f,SCREEN_HEIGHT*0.5f,0);
+        line[2].p = RageVector3(SCREEN_WIDTH*0.875f,SCREEN_HEIGHT*0.5f,0);
+        DrawLineStripInternal(line,3,12);
+        GLubyte edge[4] = {0,0,0,0};
+        glReadPixels(video.width/2,y+max(1,int(4.0f*video.height/SCREEN_HEIGHT)),
+            1,1,GL_RGBA,GL_UNSIGNED_BYTE,edge);
+        const bool lineOK = pixel(video.width/2,255,255,255) && edge[0] >= 252;
+        const bool errorOK = textureErrorsOK && glGetError() == GL_NO_ERROR;
+        LOG->Trace("Browser render extended: emission=%i reset=%i texture=%i glow=%i alpha-mask=%i update=%i line=%i",
+            emissionOK,emissionResetOK,textureOK,glowOK,alphaMaskOK,updateOK,lineOK);
         LOG->Trace("Browser render pixels: strip=%i normal=%i additive=%i no-color=%i mask=%i light=%i GL=%i",
             stripOK, normalOK, addOK, noColorOK, maskOK, lightOK, errorOK);
         SetDefaultRenderStates();
@@ -643,8 +754,14 @@ CString RageDisplay_OGL::Init( VideoModeParams p, bool bAllowUnacceleratedRender
 
 	/* Log this, so if people complain that the radar looks bad on their
 	 * system we can compare them: */
+#ifdef __EMSCRIPTEN__
+    // WebGL exposes the aliased ranges, not the legacy smooth ranges.
+    glGetFloatv(GL_ALIASED_LINE_WIDTH_RANGE, g_line_range);
+    glGetFloatv(GL_ALIASED_POINT_SIZE_RANGE, g_point_range);
+#else
 	glGetFloatv(GL_LINE_WIDTH_RANGE, g_line_range);
 	glGetFloatv(GL_POINT_SIZE_RANGE, g_point_range);
+#endif
 
 	InitScalingScript();
 
@@ -1525,6 +1642,12 @@ void RageDisplay_OGL::DrawCompiledGeometryInternal( const RageCompiledGeometry *
 
 void RageDisplay_OGL::DrawLineStripInternal( const RageSpriteVertex v[], int iNumVerts, float LineWidth )
 {
+#ifdef __EMSCRIPTEN__
+    // GL_LINE_SMOOTH and GL_POINT_SMOOTH are not WebGL capabilities.
+    // Use the original engine's polygon line renderer, which also
+    // preserves requested widths on implementations limited to 1px.
+    RageDisplay::DrawLineStripInternal(v, iNumVerts, LineWidth);
+#else
 	TurnOffHardwareVBO();
 
 	if( !GetVideoModeParams().bSmoothLines )
@@ -1589,6 +1712,7 @@ void RageDisplay_OGL::DrawLineStripInternal( const RageSpriteVertex v[], int iNu
 	glDrawArrays( GL_POINTS, 0, iNumVerts );
 
 	glDisable(GL_POINT_SMOOTH);
+#endif
 }
 
 void RageDisplay_OGL::ClearAllTextures()
@@ -1788,8 +1912,18 @@ void RageDisplay_OGL::SetMaterial(
 	if( bLighting )
 	{
 #ifdef __EMSCRIPTEN__
-		// The SDK's fixed-function emulation supports ambient but not emission.
-		glMaterialfv( GL_FRONT, GL_AMBIENT, ambient + emissive );
+        const bool emission = BrowserSetMaterialEmission(emissive.r, emissive.g,
+            emissive.b, emissive.a) != 0;
+        if (!emission)
+        {
+            static bool warned = false;
+            if (!warned)
+            {
+                warned = true;
+                LOG->Warn("Browser material emission uniform unavailable; using ambient fallback");
+            }
+        }
+        glMaterialfv(GL_FRONT, GL_AMBIENT, emission ? ambient : ambient + emissive);
 #else
 		glMaterialfv( GL_FRONT, GL_EMISSION, emissive );
 		glMaterialfv( GL_FRONT, GL_AMBIENT, ambient );

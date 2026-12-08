@@ -1,0 +1,41 @@
+# Browser rendering audit — resumable ledger
+
+Goal: original OpenITG visual behavior in browser, not a JS recreation. Trace each visible element backwards from framebuffer through renderer, actor, texture/geometry source and theme/noteskin. Correct confirmed mismatches, add targeted tests, retain original assets and gameplay. Do not equate no exceptions or chart scoring success with visual parity.
+
+## Verified baseline (2026-12-08)
+
+- master `a44f526b31537af58e3dee3c3caef4d52344e02b`, Browser build run 48129028520: wasm, Windows and Pages all passed. Native diagnostic strip/normal/additive/no-color/depth-mask/light/GL all 1. Gameplay artifact 16198339319 includes actual 48-note fixture scoring and screenshots; Pages evidence 16198044888. The fixed masked UV path executed (protected_model_uv true). Engine artifact 16200265733 contains Emscripten 3.1.74 generated JS (605752 bytes; inspect artifact locally, do not edit generated JS).
+- Browser banner format fix previously in 10900bf; UV scale fix 1064dff; hold-strip, light matrix, unsafe GL state-reuse fix a44f526. Browser still uses legacy GL emulation and one texture unit; desktop pixel parity unproved.
+- Local Chromium/Playwright/Xvfb/SwiftShader about:blank probe: WebGL available, aliased line width range [1,1], alpha=false. Full live/loopback navigation restricted or timed out; use Actions for full-engine integration. Local probes are not whole-engine playtests.
+
+## Ordered work queue (check all individual paths, not just groups)
+
+| ID | Visible output and backwards trace | State |
+|---|---|---|
+| 01 | Canvas/frame presentation → SDL video context/viewport → RageDisplay_OGL BeginFrame/EndFrame, blend, cull, depth, alpha mask, matrix state | Partial: baseline RGB/depth tested; transparent texture depth and glow tests added, pending CI; resize/fullscreen/context loss not yet verified |
+| 02 | Solid quads, quad strips, triangle strips/fans, thick line graphs, circles, polygon outlines → RageDisplay/RageDisplay_OGL → SDK GLImmediate | Partial: prior hold strip fixed; line fallback and repeated-point guard added; still test long quad batches, culling, fans, cel-shaded polygon outline (SDK glPolygonMode is no-op) |
+| 03 | Every bitmap including transparency, banners, backgrounds, texture atlases, mipmaps, wrap/filter → RageBitmapTexture, RageTexture/ID/Manager, RageSurfaceUtils/Zoom/Palettize, PNG/JPEG/GIF/BMP loaders | Open: initial padded RGBA creation/update and glow tests added, pending CI; trace palette/alpha copy and all loaders next |
+| 04 | 3D arrow/metal bracket/reflection, dancers, stage objects → Model/RageModelGeometry/ModelTypes/RageMath → compiled draw/material/UV/normal/lighting | Partial: fixed UV and light transforms verified; native material emission adapter added, pending CI; still audit blend/layer/depth, sphere mapping, animated bones, cel outline, per-vertex shading, mesh indices |
+| 05 | Sprites, quads, clipping/crops/fades, animation frames, ActorFrame transforms/tween/ordering → Sprite/Actor/ActorFrame/ActorUtil, RageTextureID | Open |
+| 06 | Glyphs, numbers, combo, labels, score strings → BitmapText/Font/FontManager → atlases/quad batching | Open |
+| 07 | Receptors, taps/mines/lifts, holds/rolls, ghost/explosions, judgment, reverse/scroll/other modifiers → NoteField/NoteDisplay/ReceptorArrowRow/GhostArrowRow/ArrowEffects → model and sprite paths | Open: low-level strips fixed; real hold/roll/mines/modifier fixtures not yet exercised |
+| 08 | Song/animated background, movie frame colors, frame size/pitch, timing/changes/foreground → Background/Foreground/BackgroundUtil/ActorUtil, FFmpeg helper and MovieTexture → texture updates | Open: existing fixture decodes AVI; no independent pixel oracle |
+| 09 | Gameplay HUD: lifebars/battery/time, score/percent, combo, difficulty, stage/lights/overlays → ScreenGameplay/Player, LifeMeter*, ScoreDisplay*, Combo, Judgment | Open |
+| 10 | Song wheel, group/course banners, CDTitle, artist/title/BPM, difficulty list, options → ScreenSelectMusic, MusicWheel*, Banner/FadingBanner/BannerCache, BackgroundLoader, metrics | Open: actual banner upload verified; image fidelity/layout/cache transitions not exhaustive |
+| 11 | Evaluation: radar, life/score graphs, judgments, grade, high scores, profile/name entry → ScreenEvaluation, GraphDisplay/GrooveGraph/ComboGraph, BitmapText | Open |
+| 12 | Other reachable screens (title, style, stage, course, options, instructions, tutorials, editor, debug, custom themes, unsupported screens marked out-of-scope) → ScreenManager/Screen classes → Actor paths and content assets | Open: inventory reachable screens and test each, report unavailable cabinet/network paths rather than changing them |
+| 13 | End-to-end desktop comparison on matching theme/noteskin/chart/time/settings; resolutions, browser GPU/device differences, performance/frame pacing, actual live deployment | Open: no native desktop reference captures yet; do not claim parity until compared |
+
+## Current batch (01/02, related 03/04 checks)
+
+- Confirmed: baseline logs show two WebGL INVALID_ENUM getParameter warnings per startup immediately after renderer details. Source uses desktop GL_LINE_WIDTH_RANGE and GL_POINT_SIZE_RANGE; SDK passes them through. Use aliased WebGL ranges instead. Browser line/point smoothing unsupported; reuse original polygon line path; skip zero-length segment before division.
+- Confirmed: compiled SDK `_glMaterialfv` throws on GL_EMISSION but initializes and uploads `GLEmulation.materialEmission` to its shader. Previous C++ combined ambient+emissive, which scales emission with ambient lighting. Browser-only guarded EM_JS bridge writes that existing uniform; no user asset changes. Private SDK contract explicitly tied to pinned Emscripten 3.1.74; fallback warning and native pixel oracle required.
+- Added diagnostics-only pixel oracles for independent emission/reset, padded RGBA upload and subimage update, glow texture combine, transparent depth mask, wide line including duplicate vertex. Require native Linux/Windows and static Pages test results; check console for unsupported enums. Existing seven framebuffer checks retained. No timing-loop screenshots added.
+- Known issue, not fixed yet: SDK glPolygonMode no-op means cel outline missing. Need portable, correct screen-space outlines (not merely a 1px line fallback). Texture filtering method inherited no-op; inspect callers and mipmap interactions. No evidence yet that these explain user's particular artifacts.
+
+## Resume procedure
+
+1. Read this ledger and check master + current Browser build Actions results. Find current batch commit in git history; check wasm, Windows, Pages job logs and artifacts. Do not claim pixel tests passed until exact commit did. If a new check fails, inspect output and fix real defect or incorrect test premise, never just remove assertions.
+2. Finish 01/02 tests and outline path; continue with 03 in table order, open complete files and trace backwards through visible actor/asset usage. Record file paths, exact confirmed failures, commit and evidence, plus next item. Group fixes to avoid unnecessary full builds; no clones, branches or temporary workflows.
+3. Before any remote modification check size of EVERY existing file that will change; if any >300000 bytes, stop and report, no workarounds. The audit ledger is normal project documentation, not a workaround for a size limit.
+4. Actual browser screenshot capture: Chromium + Playwright + Xvfb + SwiftShader. If net::ERR_BLOCKED_BY_ADMINISTRATOR use about:blank set_content for isolated tests; distinguish from full engine test. Actions performs full engine tests on an accessible origin. Preserve uploaded Songs/.

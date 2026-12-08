@@ -80,6 +80,9 @@ def run(site, output):
                     assert any("Browser render pixels: strip=1 normal=1 additive=1 no-color=1 mask=1 light=1 GL=1"
                                in m["text"] for m in records), "Native framebuffer regression: " + str([m for m in records if "Browser render pixels:" in m["text"]])
                     result["render_pixel_checks"] = True
+                    assert any("Browser render extended: emission=1 reset=1 texture=1 glow=1 alpha-mask=1 update=1 line=1" in m["text"] for m in records), "Extended framebuffer regression: " + str([m for m in records if "Browser render extended:" in m["text"]])
+                    result["render_extended_checks"] = True
+                    assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                     result["engine_download"] = page.evaluate("() => window.openitgEngineDownload")
                     assert result["engine_download"]["verified"], "Engine chunk verification missing"
                     assert page.evaluate("() => openitgStaticChunks.size > 0"), "Native engine did not read direct static packs"

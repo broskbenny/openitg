@@ -173,6 +173,10 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         assert any(render_check in m["text"] for m in records), "Native framebuffer regression: " + str([m for m in records if "Browser render pixels:" in m["text"]])
                         assert not any("GL emulation unsafe opts" in m["text"] for m in records), "Unsafe GL state reuse remains enabled"
                         result["render_pixel_checks"] = True
+                        extended_check = "Browser render extended: emission=1 reset=1 texture=1 glow=1 alpha-mask=1 update=1 line=1"
+                        assert any(extended_check in m["text"] for m in records), "Extended framebuffer regression: " + str([m for m in records if "Browser render extended:" in m["text"]])
+                        result["render_extended_checks"] = True
+                        assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                         picture("title")
                         key("Enter")
                         wait_screen("ScreenSelectStyle2")
