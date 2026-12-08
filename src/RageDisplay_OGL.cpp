@@ -789,6 +789,47 @@ CString RageDisplay_OGL::Init( VideoModeParams p, bool bAllowUnacceleratedRender
             1,1,GL_RGBA,GL_UNSIGNED_BYTE,edge);
         const bool lineOK = pixel(video.width/2,255,255,255) && edge[0] >= 252;
         const bool errorOK = textureErrorsOK && glGetError() == GL_NO_ERROR;
+        // Sparse model indices and a preceding mesh occupying all 16-bit
+        // indices reproduce the old client-array and absolute-index defects.
+        BeginFrame();
+        SetZWrite(false);
+        ClearAllTextures();
+        SetTextureModeModulate();
+        SetLighting(false);
+        SetMaterial(RageColor(0,0,0,0),RageColor(0,0,0,0),
+            RageColor(0.25f,0.5f,0.75f,1),RageColor(0,0,0,0),0);
+        vector<msMesh> meshes(2);
+        meshes[0].Vertices.resize(65536);
+        meshes[1].Vertices.resize(12);
+        meshes[1].Vertices[9].p=RageVector3(SCREEN_WIDTH*0.125f,SCREEN_HEIGHT*0.25f,0);
+        meshes[1].Vertices[10].p=RageVector3(SCREEN_WIDTH*0.125f,SCREEN_HEIGHT*0.75f,0);
+        meshes[1].Vertices[11].p=RageVector3(SCREEN_WIDTH*0.5f,SCREEN_HEIGHT*0.5f,0);
+        msTriangle tri;
+        tri.nVertexIndices[0]=9; tri.nVertexIndices[1]=10; tri.nVertexIndices[2]=11;
+        meshes[1].Triangles.push_back(tri);
+        RageCompiledGeometry *geometry=CreateCompiledGeometry();
+        geometry->Set(meshes,false);
+        DrawCompiledGeometryInternal(geometry,1);
+        const bool indicesOK=pixel(left,64,128,191) && pixel(right,0,0,0);
+        DeleteCompiledGeometry(geometry);
+
+        // A visible final quad after the batch boundary ensures no dropped
+        // or wrapped glyph/sprite indices. Earlier quads are offscreen.
+        BeginFrame();
+        SetZWrite(false);
+        vector<RageSpriteVertex> quads(24580,verts[0]);
+        for (int i=0; i<24576; ++i)
+            quads[i].p=RageVector3(-100,-100,0);
+        quads[24576]=verts[0]; quads[24577]=verts[1];
+        quads[24578]=verts[3]; quads[24579]=verts[2];
+        for (int i=24576; i<24580; ++i)
+        {
+            quads[i].c.r=30; quads[i].c.g=120; quads[i].c.b=220; quads[i].c.a=255;
+        }
+        DrawQuadsInternal(quads.data(),quads.size());
+        const bool batchOK=pixel(left,30,120,220) && pixel(right,0,0,0);
+        const bool geometryErrorsOK=glGetError()==GL_NO_ERROR;
+        LOG->Trace("Browser geometry checks: mesh-local=%i batch=%i GL=%i",indicesOK,batchOK,geometryErrorsOK);
         LOG->Trace("Browser render extended: emission=%i reset=%i texture=%i glow=%i alpha-mask=%i update=%i line=%i",
             emissionOK,emissionResetOK,textureOK,glowOK,alphaMaskOK,updateOK,lineOK);
         LOG->Trace("Browser render pixels: strip=%i normal=%i additive=%i no-color=%i mask=%i light=%i GL=%i",
@@ -1163,6 +1204,39 @@ RageDisplay::VideoModeParams RageDisplay_OGL::GetVideoModeParams() const { retur
 
 static void SetupVertices( const RageSpriteVertex v[], int iNumVerts )
 {
+#ifdef __EMSCRIPTEN__
+    // Legacy GL emulation's separate-array path repacks every draw into a
+    // fixed 2 MiB scratch buffer. Supply its native interleaved fast path
+    // instead, with explicit BGRA -> RGBA color conversion.
+    struct BrowserSpriteVertex
+    {
+        RageVector3 p,n;
+        GLubyte color[4];
+        RageVector2 t;
+    };
+    static_assert(sizeof(BrowserSpriteVertex)==36,"Unexpected browser sprite layout");
+    static vector<BrowserSpriteVertex> packed;
+    packed.resize(iNumVerts);
+    for (int i=0; i<iNumVerts; ++i)
+    {
+        packed[i].p=v[i].p;
+        packed[i].n=v[i].n;
+        packed[i].t=v[i].t;
+        packed[i].color[0]=v[i].c.r;
+        packed[i].color[1]=v[i].c.g;
+        packed[i].color[2]=v[i].c.b;
+        packed[i].color[3]=v[i].c.a;
+    }
+    const GLsizei stride=sizeof(BrowserSpriteVertex);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glVertexPointer(3,GL_FLOAT,stride,&packed[0].p);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glColorPointer(4,GL_UNSIGNED_BYTE,stride,packed[0].color);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glTexCoordPointer(2,GL_FLOAT,stride,&packed[0].t);
+    glEnableClientState(GL_NORMAL_ARRAY);
+    glNormalPointer(GL_FLOAT,stride,&packed[0].n);
+#else
 	static float *Vertex, *Texture, *Normal;	
 	static GLubyte *Color;
 	static int Size = 0;
@@ -1205,7 +1279,57 @@ static void SetupVertices( const RageSpriteVertex v[], int iNumVerts )
 
 	glEnableClientState(GL_NORMAL_ARRAY);
 	glNormalPointer(GL_FLOAT, 0, Normal);
+#endif
 }
+
+#ifdef __EMSCRIPTEN__
+// Stay below the SDK's 2 MiB temporary upload buffer and the 16-bit
+// emulated quad index limit. Preserve primitive boundaries and strip winding.
+static void BrowserDrawSpriteArrays(const RageSpriteVertex *v,int count,GLenum mode)
+{
+    const int limit=24576; // divisible by 2, 3 and 4
+    if (count<=limit)
+    {
+        if (count>0)
+        {
+            SetupVertices(v,count);
+            glDrawArrays(mode,0,count);
+        }
+        return;
+    }
+    if (mode==GL_TRIANGLE_FAN)
+    {
+        static vector<RageSpriteVertex> fan;
+        for (int rim=1; rim<count-1;)
+        {
+            int n=min(limit-1,count-rim);
+            fan.resize(n+1);
+            fan[0]=v[0];
+            std::copy(v+rim,v+rim+n,fan.begin()+1);
+            SetupVertices(fan.data(),n+1);
+            glDrawArrays(mode,0,n+1);
+            rim+=n-1;
+        }
+        return;
+    }
+    for (int offset=0; offset<count;)
+    {
+        int n=min(limit,count-offset);
+        SetupVertices(v+offset,n);
+        glDrawArrays(mode,0,n);
+        if (offset+n==count)
+            break;
+        offset+=n-(mode==GL_TRIANGLE_STRIP ? 2 : 0);
+    }
+}
+
+struct BrowserModelVertex
+{
+    RageVector3 p,n;
+    RageVector2 t;
+};
+static_assert(sizeof(BrowserModelVertex)==32,"Unexpected browser model layout");
+#endif
 
 void RageDisplay_OGL::SendCurrentMatrices()
 {
@@ -1239,6 +1363,9 @@ public:
 		m_vNormal.resize( GetTotalVertices() );
 		m_vTexMatrixScale.resize( GetTotalVertices() );
 		m_vTriangles.resize( GetTotalTriangles() );
+#ifdef __EMSCRIPTEN__
+        m_vBrowserVertices.resize(GetTotalVertices());
+#endif
 	}
 	void Change( const vector<msMesh> &vMeshes )
 	{
@@ -1255,13 +1382,27 @@ public:
 				m_vTexture[meshInfo.iVertexStart+j] = Vertices[j].t;
 				m_vNormal[meshInfo.iVertexStart+j] = Vertices[j].n;
 				m_vTexMatrixScale[meshInfo.iVertexStart+j] = Vertices[j].TextureMatrixScale;
+#ifdef __EMSCRIPTEN__
+                BrowserModelVertex &v=m_vBrowserVertices[meshInfo.iVertexStart+j];
+                v.p=Vertices[j].p;
+                v.n=Vertices[j].n;
+                v.t=Vertices[j].t;
+#endif
 			}
 
 			for( unsigned j=0; j<Triangles.size(); j++ )
 				for( unsigned k=0; k<3; k++ )
 				{
+#ifdef __EMSCRIPTEN__
+                    // Each mesh gets its own vertex base. Absolute uint16
+                    // indices silently wrap after 65536 combined vertices.
+                    const int index=Triangles[j].nVertexIndices[k];
+                    ASSERT(index<meshInfo.iVertexCount);
+                    m_vTriangles[meshInfo.iTriangleStart+j].nVertexIndices[k]=uint16_t(index);
+#else
 					int iVertexIndexInVBO = meshInfo.iVertexStart + Triangles[j].nVertexIndices[k];
 					m_vTriangles[meshInfo.iTriangleStart+j].nVertexIndices[k] = (uint16_t) iVertexIndexInVBO;
+#endif
 				}
 		}
 	}
@@ -1273,62 +1414,71 @@ public:
         if (!meshInfo.iVertexCount || !meshInfo.iTriangleCount)
             return;
 
-		glEnableClientState(GL_VERTEX_ARRAY);
-		glVertexPointer(3, GL_FLOAT, 0, &m_vPosition[0]);
-
-		glDisableClientState(GL_COLOR_ARRAY);
-
-		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 #ifdef __EMSCRIPTEN__
-        // Keep indices relative to the original shared vertex arrays.
-        static vector<RageVector2> browserUV;
-        const bool scaled = meshInfo.bNeedsTextureMatrixScale;
+        // The SDK's glDrawElements calls prepareClientAttributes with the
+        // INDEX count, not the vertex count. Planar arrays therefore read
+        // beyond the source or omit high sparse indices. Interleaved
+        // attributes skip that repack entirely.
+        const BrowserModelVertex *vertices=&m_vBrowserVertices[meshInfo.iVertexStart];
+        static vector<BrowserModelVertex> transformed;
+        const bool scaled=meshInfo.bNeedsTextureMatrixScale;
         if (g_bBrowserSphereMap || scaled)
         {
-            browserUV.resize(m_vTexture.size());
-            static bool loggedScaled = false;
-            for (int i = meshInfo.iVertexStart; i < meshInfo.iVertexStart + meshInfo.iVertexCount; ++i)
+            transformed.assign(vertices,vertices+meshInfo.iVertexCount);
+            static bool loggedScaled=false;
+            for (int j=0; j<meshInfo.iVertexCount; ++j)
             {
-                const RageVector2 uv = g_bBrowserSphereMap ?
-                    BrowserSphereUV(m_vPosition[i], m_vNormal[i]) : m_vTexture[i];
-                browserUV[i] = scaled ? BrowserScaledUV(uv, m_vTexMatrixScale[i],
+                const int i=meshInfo.iVertexStart+j;
+                const RageVector2 uv=g_bBrowserSphereMap ?
+                    BrowserSphereUV(m_vPosition[i],m_vNormal[i]) : m_vTexture[i];
+                transformed[j].t=scaled ? BrowserScaledUV(uv,m_vTexMatrixScale[i],
                     g_BrowserTextureMatrix) : uv;
                 if (scaled && !loggedScaled)
                 {
-                    const RageVector2 unmasked = BrowserScaledUV(uv, RageVector2(1, 1), g_BrowserTextureMatrix);
-                    if (fabsf(browserUV[i].x - unmasked.x) > 1e-5f ||
-                        fabsf(browserUV[i].y - unmasked.y) > 1e-5f)
+                    const RageVector2 unmasked=BrowserScaledUV(uv,RageVector2(1,1),g_BrowserTextureMatrix);
+                    if (fabsf(transformed[j].t.x-unmasked.x)>1e-5f ||
+                        fabsf(transformed[j].t.y-unmasked.y)>1e-5f)
                     {
-                        loggedScaled = true;
+                        loggedScaled=true;
                         LOG->Trace("Browser fixed UV regression: protected model coordinates from texture scroll");
                     }
                 }
             }
-            glTexCoordPointer(2, GL_FLOAT, 0, &browserUV[0]);
+            vertices=transformed.data();
         }
-        else
-#endif
-		glTexCoordPointer(2, GL_FLOAT, 0, &m_vTexture[0]);
-
-		glEnableClientState(GL_NORMAL_ARRAY);
-		glNormalPointer(GL_FLOAT, 0, &m_vNormal[0]);
-
-#ifdef __EMSCRIPTEN__
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glVertexPointer(3,GL_FLOAT,sizeof(BrowserModelVertex),&vertices[0].p);
+        glDisableClientState(GL_COLOR_ARRAY);
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        glTexCoordPointer(2,GL_FLOAT,sizeof(BrowserModelVertex),&vertices[0].t);
+        glEnableClientState(GL_NORMAL_ARRAY);
+        glNormalPointer(GL_FLOAT,sizeof(BrowserModelVertex),&vertices[0].n);
         if (scaled)
         {
-            // UVs already contain the complete texture transform.
             glMatrixMode(GL_TEXTURE);
             glLoadIdentity();
         }
-#endif
-		glDrawElements( 
-			GL_TRIANGLES, 
-			meshInfo.iTriangleCount*3, 
-			GL_UNSIGNED_SHORT, 
-			&m_vTriangles[0]+meshInfo.iTriangleStart );
-#ifdef __EMSCRIPTEN__
+        // Each local uint16 vertex address fits the 2 MiB vertex upload.
+        // Bound index uploads independently, including unusually large meshes.
+        const int limit=8192;
+        for (int first=0; first<meshInfo.iTriangleCount; first+=limit)
+        {
+            const int n=min(limit,meshInfo.iTriangleCount-first);
+            glDrawElements(GL_TRIANGLES,n*3,GL_UNSIGNED_SHORT,
+                &m_vTriangles[meshInfo.iTriangleStart+first]);
+        }
         if (scaled)
             glLoadMatrixf((const float*)&g_BrowserTextureMatrix);
+#else
+		glEnableClientState(GL_VERTEX_ARRAY);
+		glVertexPointer(3, GL_FLOAT, 0, &m_vPosition[0]);
+		glDisableClientState(GL_COLOR_ARRAY);
+		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		glTexCoordPointer(2, GL_FLOAT, 0, &m_vTexture[0]);
+		glEnableClientState(GL_NORMAL_ARRAY);
+		glNormalPointer(GL_FLOAT, 0, &m_vNormal[0]);
+		glDrawElements(GL_TRIANGLES,meshInfo.iTriangleCount*3,GL_UNSIGNED_SHORT,
+			&m_vTriangles[0]+meshInfo.iTriangleStart);
 #endif
 	}
 
@@ -1338,6 +1488,9 @@ protected:
 	vector<RageVector3> m_vNormal;
 	vector<msTriangle>	m_vTriangles;
 	vector<RageVector2>	m_vTexMatrixScale;
+#ifdef __EMSCRIPTEN__
+    vector<BrowserModelVertex> m_vBrowserVertices;
+#endif
 };
 
 class RageCompiledGeometryHWOGL : public RageCompiledGeometrySWOGL
@@ -1673,8 +1826,12 @@ void RageDisplay_OGL::DrawQuadsInternal( const RageSpriteVertex v[], int iNumVer
 	TurnOffHardwareVBO();
 	SendCurrentMatrices();
 
+#ifdef __EMSCRIPTEN__
+    BrowserDrawSpriteArrays(v,iNumVerts,GL_QUADS);
+#else
 	SetupVertices( v, iNumVerts );
 	glDrawArrays( GL_QUADS, 0, iNumVerts );
+#endif
 }
 
 void RageDisplay_OGL::DrawQuadStripInternal( const RageSpriteVertex v[], int iNumVerts )
@@ -1682,12 +1839,10 @@ void RageDisplay_OGL::DrawQuadStripInternal( const RageSpriteVertex v[], int iNu
 	TurnOffHardwareVBO();
 	SendCurrentMatrices();
 
-	SetupVertices( v, iNumVerts );
 #ifdef __EMSCRIPTEN__
-    // Legacy GL emulation supports GL_QUADS but throws for GL_QUAD_STRIP.
-    // The paired vertices of a quad strip also form a valid triangle strip.
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, iNumVerts);
+    BrowserDrawSpriteArrays(v,iNumVerts,GL_TRIANGLE_STRIP);
 #else
+	SetupVertices( v, iNumVerts );
 	glDrawArrays( GL_QUAD_STRIP, 0, iNumVerts );
 #endif
 }
@@ -1700,8 +1855,12 @@ void RageDisplay_OGL::DrawFanInternal( const RageSpriteVertex v[], int iNumVerts
 
 	SendCurrentMatrices();
 
+#ifdef __EMSCRIPTEN__
+    BrowserDrawSpriteArrays(v,iNumVerts,GL_TRIANGLE_FAN);
+#else
 	SetupVertices( v, iNumVerts );
 	glDrawArrays( GL_TRIANGLE_FAN, 0, iNumVerts );
+#endif
 }
 
 void RageDisplay_OGL::DrawStripInternal( const RageSpriteVertex v[], int iNumVerts )
@@ -1709,8 +1868,12 @@ void RageDisplay_OGL::DrawStripInternal( const RageSpriteVertex v[], int iNumVer
 	TurnOffHardwareVBO();
 	SendCurrentMatrices();
 
+#ifdef __EMSCRIPTEN__
+    BrowserDrawSpriteArrays(v,iNumVerts,GL_TRIANGLE_STRIP);
+#else
 	SetupVertices( v, iNumVerts );
 	glDrawArrays( GL_TRIANGLE_STRIP, 0, iNumVerts );
+#endif
 }
 
 void RageDisplay_OGL::DrawTrianglesInternal( const RageSpriteVertex v[], int iNumVerts )
@@ -1718,8 +1881,12 @@ void RageDisplay_OGL::DrawTrianglesInternal( const RageSpriteVertex v[], int iNu
 	TurnOffHardwareVBO();
 	SendCurrentMatrices();
 
+#ifdef __EMSCRIPTEN__
+    BrowserDrawSpriteArrays(v,iNumVerts,GL_TRIANGLES);
+#else
 	SetupVertices( v, iNumVerts );
 	glDrawArrays( GL_TRIANGLES, 0, iNumVerts );
+#endif
 }
 
 void RageDisplay_OGL::DrawCompiledGeometryInternal( const RageCompiledGeometry *p, int iMeshIndex )

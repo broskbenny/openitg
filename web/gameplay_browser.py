@@ -214,6 +214,8 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         surface_check = "Browser surface fixtures: gray1=1 gray16=1 palette=1 copy=1 bmp4=1 bmp-rows=1 gif=1 truncated=1 padding=1 edge=1"
                         assert any(surface_check in m["text"] for m in records), "Native image fixture regression: " + str([m for m in records if "Browser surface fixtures:" in m["text"]])
                         result["surface_fixture_checks"] = True
+                        assert any("Browser geometry checks: mesh-local=1 batch=1 GL=1" in m["text"] for m in records), "Native geometry regression: " + str([m for m in records if "Browser geometry checks:" in m["text"]])
+                        result["geometry_checks"] = True
                         assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                         picture("title")
                         key("Enter")
