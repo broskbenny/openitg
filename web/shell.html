@@ -29,7 +29,7 @@ const logPanel=document.getElementById("diagnostics"),logs=[];
 const metrics=globalThis.openitgPerformance={
     startup:{surfaceMs:performance.now()},
     gameplay:{frames:0,maxGapMs:0,over33ms:0,over50ms:0,elapsedMs:0,audioUnderruns:0,missingAudioFrames:0,lateAudioQueues:0,sourceMixUnderruns:0},
-    io:{mainMisses:0,mainWaitMs:0,maxMainWaitMs:0,mainGameplayMisses:0,mainGameplayWaitMs:0,prefetchedChunks:0,prefetchedBytes:0}
+    io:{mainMisses:0,mainWaitMs:0,maxMainWaitMs:0,mainGameplayMisses:0,mainGameplayWaitMs:0,prefetchedChunks:0,prefetchedBytes:0,prefetchHits:0,startupPrefetchHits:0}
 };
 let stopped=false,presented=false,previousFrame=0,progress=0;
 const diagnostics=new URLSearchParams(location.search).has("diagnostics");

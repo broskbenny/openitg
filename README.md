@@ -111,8 +111,11 @@ launcher or persistent HTML toolbar. A small canvas bootstrap presents startup
 until the first native frame. First-time Pages isolation requires one reload
 of the same URL. Alt+Enter toggles fullscreen; Ctrl+Shift+F8 opens diagnostic logs; plain F8 remains a native input.
 Engine chunks are downloaded in a bounded parallel pool while the content
-index and saved state load. A small startup/selected-song prefetch warms the
-native asset cache; speculative fetches stop on leaving song selection.
+index and saved state load. Publication isolates song payloads from core
+asset chunks and records the actual native cold-title read order. The
+first visit uses this bounded startup prefetch plan rather than guessing;
+return visits can reuse their own trace. Selected-song prefetch stays
+single-flight and stops on leaving song selection.
 Mobile browsers remain an experimental target; desktop Chrome is verified
 by the integration tests. Reopen that root address after uploading songs; it
 refreshes the deployed manifest and the engine scans its native library.

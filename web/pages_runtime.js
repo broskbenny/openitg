@@ -112,10 +112,19 @@ function installPrefetch(pages) {
     const cache=globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks=new Map());
     const io=globalThis.openitgPerformance.io;
     const planKey="openitg-startup:"+m.version;
-    const packSize=Object.values(m.files).reduce((end,[offset,size])=>Math.max(end,offset+size),0);
+    const packSize=m.packSize;
+    const prefetched=new WeakSet();
     let active=null,timer=null,running=false,startup=true;
     const startupReads=new Set();
-    pages.noteStartupChunk=key=>{if(startup&&startupReads.size<12)startupReads.add(key);};
+    // Record actual native reads (including cache hits), not merely misses.
+    // Weak references avoid retaining an evicted chunk just for telemetry.
+    pages.noteChunkRead=(key,bytes)=>{
+        if(startup&&startupReads.size<12)startupReads.add(key);
+        if(bytes&&prefetched.has(bytes)){
+            prefetched.delete(bytes);io.prefetchHits++;
+            if(startup)io.startupPrefetchHits++;
+        }
+    };
     function cancel(){
         clearTimeout(timer);
         if(active)active.abort();
@@ -131,11 +140,13 @@ function installPrefetch(pages) {
         }
         return [...keys];
     }
-    async function warm(keys,controller){
+    async function warm(keys,controller,parallel=1){
         if(running)return;
         running=true;
-        try{
-            for(const key of keys){
+        let next=0;
+        async function fetchNext(){
+            while(next<keys.length){
+                const key=keys[next++];
                 if(controller.signal.aborted||Module.gameScreen==="ScreenGameplay")break;
                 if(cache.has(key))continue;
                 try{
@@ -148,12 +159,15 @@ function installPrefetch(pages) {
                     if(!Number.isSafeInteger(index)||index<0||expected<=0||bytes[0]!==1||bytes.length!==expected+1)continue;
                     if(!cache.has(key)){
                         cache.set(key,bytes);
+                        prefetched.add(bytes);
                         while(cache.size>24)cache.delete(cache.keys().next().value);
                         io.prefetchedChunks++;io.prefetchedBytes+=bytes.length;
                     }
                 }catch(e){if(controller.signal.aborted)break;}
             }
-        }finally{running=false;}
+        }
+        try{await Promise.all(Array.from({length:Math.min(parallel,keys.length)},fetchNext));}
+        finally{running=false;}
     }
     let learned=[];
     try{learned=JSON.parse(localStorage.getItem(planKey)||"[]");}catch(_){}
@@ -161,10 +175,17 @@ function installPrefetch(pages) {
         /^\d+\.bin$/.test(k.slice(prefix.length))).slice(0,12):[];
     const critical=Object.keys(m.files).filter(p=>/^(Data\/[^/]+\.ini|Themes\/(home|default)\/metrics\.ini)$/i.test(p));
     const nativeIndexes=["Cache/index.cache","Cache/banners.cache"].filter(p=>Object.hasOwn(m.files,p));
-    const bootKeys=[...new Set([...learned,...indices(nativeIndexes,2),...indices(critical,4)])].slice(0,12);
-    active=new AbortController();warm(bootKeys,active);
+    const validIndex=i=>Number.isSafeInteger(i)&&i>=0&&i*m.chunkSize<packSize;
+    const published=Array.isArray(m.startupChunks)?m.startupChunks.filter(validIndex)
+        .slice(0,12).map(i=>prefix+i+".bin"):[];
+    const bootKeys=[...new Set([...learned,...published,...indices(nativeIndexes,2),...indices(critical,4)])].slice(0,12);
+    pages.startupPlan=bootKeys.map(key=>Number(key.slice(prefix.length,-4)));
+    // Two startup fetches can overlap engine transfer; song-selection
+    // speculation remains single-flight and is canceled during gameplay.
+    active=new AbortController();warm(bootKeys,active,2);
     pages.finishStartup=()=>{
         startup=false;cancel();
+        pages.startupChunks=[...startupReads].map(key=>Number(key.slice(prefix.length,-4)));
         try{localStorage.setItem(planKey,JSON.stringify([...new Set([...startupReads,...learned])].slice(0,12)));}catch(_){}
     };
     pages.prioritize=(screen,song)=>{
@@ -196,6 +217,12 @@ function installPrefetch(pages) {
         const manifest = await response.json();
         if (!/^[a-f0-9]{24}$/.test(manifest.version) || manifest.chunkSize !== 1048576)
             throw Error("Unsupported static content index");
+        // Older published manifests omit packSize; retain compatibility.
+        const actualSize=Object.values(manifest.files).reduce((end,[offset,size])=>Math.max(end,offset+size),0);
+        if(!Number.isSafeInteger(actualSize)||actualSize<0||actualSize>2147483647||
+           (manifest.packSize!==undefined&&manifest.packSize!==actualSize))
+            throw Error("Invalid static pack size");
+        manifest.packSize=actualSize;
         const scope = new URL("./", location.href).pathname;
         const db = await new Promise((resolve, reject) => {
             const open = indexedDB.open("openitg-pages:" + scope, 1);

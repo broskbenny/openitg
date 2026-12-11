@@ -56,6 +56,13 @@ function manifest(refresh = false) {
     if (refresh) manifestPromise = undefined;
     if (!manifestPromise) manifestPromise = fetch(new URL("demo-manifest.json", base), {cache:"no-cache"})
         .then(r => { if (!r.ok) throw Error("Demo manifest unavailable"); return r.json(); })
+        .then(m=>{
+            const size=Object.values(m.files).reduce((end,[offset,n])=>Math.max(end,offset+n),0);
+            if(!Number.isSafeInteger(size)||size<0||size>2147483647||
+               (m.packSize!==undefined&&m.packSize!==size))throw Error("Invalid static pack size");
+            m.packSize=size;
+            return m;
+        })
         .catch(e => { manifestPromise = undefined; throw e; });
     return manifestPromise;
 }
@@ -68,7 +75,9 @@ function chunk(m, i) {
         .then(r => { if (!r.ok) throw Error("Content chunk unavailable: " + i); return r.arrayBuffer(); })
         .then(b => {
             const bytes = new Uint8Array(b);
-            if (bytes[0] !== 1) throw Error("Invalid static pack sentinel");
+            const expected=Math.min(m.chunkSize,m.packSize-i*m.chunkSize);
+            if (expected<=0||bytes[0]!==1||bytes.length!==expected+1)
+                throw Error("Invalid or truncated static pack chunk");
             return bytes.subarray(1);
         })
         .catch(e => { chunks.delete(key); throw e; });

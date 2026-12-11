@@ -5,7 +5,8 @@ import tempfile
 import unittest
 
 from prepare_pages import (merge_songs, pack, CHUNK_SIZE, strip_wasm_debug,
-                           package_engine, publish, native_cache_path, repack_native_cache)
+                           package_engine, publish, native_cache_path, repack_native_cache,
+                           write_startup_plan)
 import hashlib
 
 
@@ -77,6 +78,46 @@ class TestPagesSongs(unittest.TestCase):
             self.assertFalse((site / "packs" / before["version"]).exists())
             self.assertIn("Cache/Songs/123", after["files"])
             self.assertIn("Cache/index.cache", after["files"])
+
+    def test_core_pack_never_contains_song_payload_and_trace_is_bounded(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            content, site = root / "content", root / "site"
+            expected = {
+                "Data/Static.ini": b"prefs",
+                "Themes/home/title.png": b"graphics" * 100,
+                "Cache/Songs/123": b"native chart cache",
+                "Songs/Pack/Song/music.ogg": b"\x7f" * (CHUNK_SIZE * 2 + 19),
+                "Songs/Pack/Song/chart.sm": b"chart",
+            }
+            for name, data in expected.items():
+                target = content / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            site.mkdir()
+            pack(content, site)
+            path = site / "demo-manifest.json"
+            m = json.loads(path.read_text())
+            boundary = m["songDataOffset"]
+            self.assertEqual(boundary, CHUNK_SIZE)
+            self.assertEqual(boundary % CHUNK_SIZE, 0)
+            folder = site / "packs" / m["version"]
+            raw = b"".join((folder / f"{i}.bin").read_bytes()[1:]
+                           for i in range(len(list(folder.glob("*.bin")))))
+            self.assertEqual(len(raw), m["packSize"])
+            for name, data in expected.items():
+                offset, size = m["files"][name]
+                self.assertEqual(raw[offset:offset+size], data)
+                if name.startswith("Songs/"):
+                    self.assertGreaterEqual(offset, boundary)
+                else:
+                    self.assertLessEqual(offset+size, boundary)
+            self.assertNotIn(b"\x7f", raw[:boundary])
+            write_startup_plan(site, [0])
+            self.assertEqual(json.loads(path.read_text())["startupChunks"], [0])
+            for bad in ([], [0, 0], [-1], [99], [True], ["0"], list(range(13))):
+                with self.assertRaises(ValueError):
+                    write_startup_plan(site, bad)
 
     def test_engine_debug_stripping_and_chunk_integrity(self):
         def custom(name, data):

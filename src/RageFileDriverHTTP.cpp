@@ -21,14 +21,18 @@ const int MAX_STATE_BYTES = 32 * 1024 * 1024;
 bool g_pages = false;
 char g_pagesVersion[64] = {0};
 int g_pagesChunkSize = 0;
+int g_pagesPackSize = 0;
 
 // Synchronous XHR bypasses service workers. Pages reads actual immutable
 // static pack files; only asynchronous persistence uses the service worker.
-EM_JS(int, BrowserPagesInfo, (char *version, int length), {
+EM_JS(int, BrowserPagesInfo, (char *version, int length, int *packSize), {
     const p = globalThis.openitgPages;
     if (!p) return 0;
     if (!/^[a-f0-9]{24}$/.test(p.manifest.version) ||
-        p.manifest.chunkSize !== 1048576) return -1;
+        p.manifest.chunkSize !== 1048576 ||
+        !Number.isSafeInteger(p.manifest.packSize) ||
+        p.manifest.packSize < 0 || p.manifest.packSize > 2147483647) return -1;
+    HEAP32[packSize>>2] = p.manifest.packSize;
     stringToUTF8(p.manifest.version, version, length);
     return p.manifest.chunkSize;
 });
@@ -51,18 +55,22 @@ EM_JS(void, BrowserPagesPersist, (int type, const char *path, const char *target
 });
 
 EM_JS(int, BrowserReadPagesRange, (const char *version, int chunkSize,
-                                   int start, int count, void *dest), {
+                                   int packSize, int start, int count, void *dest), {
     try {
         const cache = globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks = new Map());
         const prefix = "packs/" + UTF8ToString(version) + "/";
+        const main = typeof Window !== "undefined";
+        const pages = main ? globalThis.openitgPages : null;
+        if(start<0||count<0||start+count>packSize)return -1;
         let done = 0;
         while (done < count) {
             const absolute = start + done, index = Math.floor(absolute / chunkSize);
             const key = prefix + index + ".bin";
+            const expected = Math.min(chunkSize,packSize-index*chunkSize);
             let bytes = cache.get(key);
+            pages?.noteChunkRead?.(key,bytes);
             if (bytes) cache.delete(key);
             else {
-                const main = typeof Window !== "undefined";
                 const started = main ? performance.now() : 0;
                 const xhr = new XMLHttpRequest();
                 xhr.open("GET", key, false);
@@ -80,8 +88,7 @@ EM_JS(int, BrowserReadPagesRange, (const char *version, int chunkSize,
                             io.mainGameplayMisses++;io.mainGameplayWaitMs+=elapsed;
                         }
                     }
-                    globalThis.openitgPages?.noteStartupChunk?.(key);
-                }
+                 }
                 if (xhr.status !== 200) return -1;
                 if (worker) bytes = new Uint8Array(xhr.response);
                 else {
@@ -91,7 +98,7 @@ EM_JS(int, BrowserReadPagesRange, (const char *version, int chunkSize,
                 }
                 // The pack's first byte is an ASCII sentinel, not payload.
                 // This prevents XHR's text decoder from interpreting a BOM.
-                if (bytes[0] !== 1 || bytes.length > chunkSize + 1) return -1;
+                if (expected<=0 || bytes[0] !== 1 || bytes.length !== expected+1) return -1;
             }
             cache.set(key, bytes);
             while (cache.size > 24) cache.delete(cache.keys().next().value);
@@ -510,7 +517,7 @@ protected:
 				m_block.resize(length);
                 const int read = g_pages ?
                     (m_entry.state ? m_db->ReadPagesState(m_entry.path, start, length, &m_block[0]) :
-                     BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, m_entry.packOffset + start, length, &m_block[0])) :
+                     BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, g_pagesPackSize, m_entry.packOffset + start, length, &m_block[0])) :
                     BrowserReadRange(m_entry.path, m_entry.state, start, length, m_entry.size, &m_block[0]);
                 if (read != length) {
 					m_blockStart = -1;
@@ -597,7 +604,7 @@ class RageFileDriverHTTP : public RageFileDriver
 public:
 	explicit RageFileDriverHTTP(const CString &root): RageFileDriver(new BrowserFilenameDB)
 	{
-        g_pagesChunkSize = BrowserPagesInfo(g_pagesVersion, sizeof(g_pagesVersion));
+        g_pagesChunkSize = BrowserPagesInfo(g_pagesVersion, sizeof(g_pagesVersion), &g_pagesPackSize);
         g_pages = g_pagesChunkSize > 0;
 		if (g_pagesChunkSize < 0 || !DB()->Reload()) {
 			fprintf(stderr, "OpenITG: cannot load content manifest; open the game through its launcher.\n");

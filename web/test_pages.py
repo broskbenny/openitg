@@ -80,6 +80,13 @@ def run(site, output):
                     navigations = []
                     page.on("framenavigated", lambda frame: navigations.append(frame.url) if frame == page.main_frame else None)
                     import time
+                    # Apply a reproducible constrained link only for cold startup.
+                    # Never alter chart timing or the scored gameplay fixture.
+                    cdp = page.context.new_cdp_session(page)
+                    cdp.send("Network.enable")
+                    link = {"offline":False,"latency":80,
+                            "downloadThroughput":3*1024*1024,"uploadThroughput":1024*1024}
+                    cdp.send("Network.emulateNetworkConditions", link)
                     cold_start = time.monotonic()
                     page.goto(base + "?diagnostics=1", wait_until="commit")
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu' || window.openitgPagesError", timeout=180000)
@@ -89,6 +96,18 @@ def run(site, output):
                     assert page.evaluate("() => document.querySelector('#boot').hidden && !document.querySelector('header')")
                     assert page.evaluate("() => document.querySelector('#stage').getBoundingClientRect().height === innerHeight")
                     result["cold_title_wall_ms"] = round((time.monotonic()-cold_start)*1000)
+                    result["cold_link"] = link
+                    result["startup_prefetch"] = page.evaluate("""() => ({
+                        published:openitgPages.manifest.startupChunks,planned:openitgPages.startupPlan,
+                        read:openitgPages.startupChunks,io:{...openitgPerformance.io}
+                    })""")
+                    plan = result["startup_prefetch"]
+                    assert 0 < len(plan["published"]) <= 12
+                    assert plan["planned"][:len(plan["published"])] == plan["published"]
+                    assert set(plan["published"]) & set(plan["read"]), "Published startup trace did not match native reads"
+                    cdp.send("Network.emulateNetworkConditions",
+                             {"offline":False,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1})
+                    cdp.detach()
                     result["entry_navigations"] = navigations[:]
                     assert all(url == base + "?diagnostics=1" for url in navigations), navigations
                     assert len(navigations) == 2, "First visit must isolate with one same-URL reload"

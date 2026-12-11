@@ -51,20 +51,37 @@ def merge_songs(source, target):
 
 def pack(content, output):
     rows, files, offset = [], {}, 0
-    digest = hashlib.sha256(b"OpenITG sentinel pack v2\0")
+    digest = hashlib.sha256(b"OpenITG sentinel pack v3\0")
+    songs_start = None
     packs = output / "packs"
     packs.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=packs) as tmp:
         tmp = Path(tmp)
         buffer = bytearray()
         index = 0
-        for path in sorted(content.rglob("*")):
+        # Keep the application, generated caches and theme assets together.
+        # Song payloads start at a separate chunk boundary so a core read
+        # can never pull unrelated music/video into the startup cache.
+        def order(path):
+            relative = path.relative_to(content)
+            return (relative.parts[0].casefold() == "songs", relative.as_posix())
+        for path in sorted(content.rglob("*"), key=order):
             if path.is_symlink():
                 raise ValueError(f"Unexpected symlink: {path}")
             name = path.relative_to(content).as_posix()
             if path.is_dir():
                 rows.append(["content", name, None, 0])
                 continue
+            if songs_start is None and path.relative_to(content).parts[0].casefold() == "songs":
+                if buffer:
+                    padding = bytes(CHUNK_SIZE - len(buffer))
+                    digest.update(padding)
+                    buffer.extend(padding)
+                    offset += len(padding)
+                    (tmp / f"{index}.bin").write_bytes(b"\x01" + buffer)
+                    index += 1
+                    buffer.clear()
+                songs_start = offset
             size = path.stat().st_size
             files[name] = [offset, size]
             offset += size
@@ -91,7 +108,10 @@ def pack(content, output):
         if not (packs / version).exists():
             shutil.copytree(tmp, packs / version)
     (output / "demo-manifest.json").write_text(json.dumps({
-        "rows": rows, "files": files, "chunkSize": CHUNK_SIZE, "version": version,
+        "rows": sorted(rows, key=lambda row: row[1]), "files": files,
+        "chunkSize": CHUNK_SIZE, "version": version, "packSize": offset,
+        "songDataOffset": offset if songs_start is None else songs_start,
+        "startupChunks": [],
     }, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"Packed {len(files)} public files, {offset} bytes")
 
@@ -198,6 +218,21 @@ def repack_native_cache(content, output):
         shutil.rmtree(output / "packs" / previous["version"])
 
 
+def write_startup_plan(output, chunks):
+    """Attach the exact measured native cold-boot chunk order to this pack."""
+    path = output / "demo-manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    count = (manifest["packSize"] + CHUNK_SIZE - 1) // CHUNK_SIZE
+    if (not isinstance(chunks, list) or not 1 <= len(chunks) <= 12 or
+            any(type(i) is not int or not 0 <= i < count for i in chunks) or
+            len(set(chunks)) != len(chunks)):
+        raise ValueError("Invalid native startup chunk trace")
+    manifest["startupChunks"] = chunks
+    path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")),
+                    encoding="utf-8")
+    print(f"Native startup prefetch plan: {chunks}", flush=True)
+
+
 class CacheHost(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         # A large library can produce thousands of ordinary range reads.
@@ -244,8 +279,9 @@ def native_cache_boot(browser, url, content=None):
                            name.lower() == "cache/index.cache"]
             if regenerated:
                 raise RuntimeError("Published native song cache missed: " + str(regenerated[:20]))
+            stats["startup_chunks"] = page.evaluate("() => openitgPages.startupChunks")
             print("Native cached boot:", json.dumps(stats), flush=True)
-            return
+            return stats["startup_chunks"]
         names = {name.lower() for name, _ in cache}
         if ("cache/index.cache" not in names or
                 "cache/banners.cache" not in names or
@@ -293,7 +329,8 @@ def publish_with_native_cache(build, content, output):
                     url = f"http://127.0.0.1:{server.server_port}/"
                     native_cache_boot(browser, url, content)
                     repack_native_cache(content, output)
-                    native_cache_boot(browser, url)
+                    trace = native_cache_boot(browser, url)
+                    write_startup_plan(output, trace)
                 finally:
                     browser.close()
         finally:
