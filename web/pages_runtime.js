@@ -160,7 +160,8 @@ function installPrefetch(pages) {
     learned=Array.isArray(learned)?learned.filter(k=>typeof k==="string"&&k.startsWith(prefix)&&
         /^\d+\.bin$/.test(k.slice(prefix.length))).slice(0,12):[];
     const critical=Object.keys(m.files).filter(p=>/^(Data\/[^/]+\.ini|Themes\/(home|default)\/metrics\.ini)$/i.test(p));
-    const bootKeys=[...new Set([...learned,...indices(critical,4)])].slice(0,12);
+    const nativeIndexes=["Cache/index.cache","Cache/banners.cache"].filter(p=>Object.hasOwn(m.files,p));
+    const bootKeys=[...new Set([...learned,...indices(nativeIndexes,2),...indices(critical,4)])].slice(0,12);
     active=new AbortController();warm(bootKeys,active);
     pages.finishStartup=()=>{
         startup=false;cancel();
@@ -202,10 +203,24 @@ function installPrefetch(pages) {
             open.onsuccess = () => resolve(open.result);
             open.onerror = () => reject(open.error);
         });
+        // Published native caches are derived from this exact manifest.
+        // Old local cache entries must not shadow them; never discard
+        // preferences, profiles, edited charts or unrelated state.
+        const hasPublishedCache = Object.hasOwn(manifest.files, "Cache/index.cache");
+        const generatedCache = path => /^Cache\/(?:index\.cache|banners\.cache|(?:Songs|Banners)\/[0-9]+)$/i.test(path);
         const saved = await new Promise((resolve, reject) => {
-            const req = db.transaction("files", "readonly").objectStore("files").getAll();
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
+            const tx = db.transaction("files", hasPublishedCache ? "readwrite" : "readonly");
+            const store = tx.objectStore("files"), req = store.getAll();
+            let files = [];
+            req.onsuccess = () => {
+                for (const f of req.result) {
+                    if (hasPublishedCache && generatedCache(f.path) && f.cacheVersion !== manifest.version)
+                        store.delete(f.path);
+                    else files.push(f);
+                }
+            };
+            tx.oncomplete = () => resolve(files);
+            tx.onabort = tx.onerror = () => reject(tx.error || Error("State snapshot failed"));
         });
         db.close();
         const stateFiles = new Map(), stateRows = [];
@@ -222,7 +237,8 @@ function installPrefetch(pages) {
                 chain = chain.then(async () => {
                     let result;
                     const url = "./state" + path.split("/").map(encodeURIComponent).join("/");
-                    if (type === 0) result = await fetch(url, {method:"PUT", body:bytes});
+                    if (type === 0) result = await fetch(url, {method:"PUT", body:bytes,
+                        headers:generatedCache(path.slice(1)) ? {"X-OpenITG-Cache-Version":manifest.version} : {}});
                     else if (type === 1) result = await fetch(url, {method:"DELETE"});
                     else if (type === 2) result = await fetch("./api/move", {
                         method:"POST", headers:{"Content-Type":"application/json"},

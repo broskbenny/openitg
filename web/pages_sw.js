@@ -178,7 +178,10 @@ async function handle(req, url) {
         if (req.method === "PUT") {
             const data = await req.blob();
             if (data.size > MAX_STATE) return response(null, 413);
-            const code = await mutate(store => store.put({path:name, data, modified:Date.now()}));
+            const version = req.headers.get("X-OpenITG-Cache-Version");
+            const derived = /^Cache\/(?:index\.cache|banners\.cache|(?:Songs|Banners)\/[0-9]+)$/i.test(name);
+            const cacheVersion = derived && /^[a-f0-9]{24}$/.test(version || "") ? version : undefined;
+            const code = await mutate(store => store.put({path:name, data, modified:Date.now(), cacheVersion}));
             return response(null, code);
         }
         if (req.method === "DELETE") {

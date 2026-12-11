@@ -1,10 +1,18 @@
 """Build the static Pages library from bundled assets and repository Songs/."""
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
+import threading
+import time
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+from playwright.sync_api import sync_playwright
 
 from gameplay_browser import fixture
 
@@ -167,7 +175,131 @@ def publish(build, content, output):
     pack(content, output)
 
 
-def prepare(build, assets, output, songs, verification_output=None):
+def native_cache_path(path):
+    """Only derived native song/banner caches may enter public content."""
+    return re.fullmatch(
+        r"Cache/(?:index\.cache|banners\.cache|(?:Songs|Banners)/[0-9]+)",
+        path, flags=re.IGNORECASE) is not None
+
+
+def repack_native_cache(content, output):
+    """Pack generated cache files without changing native song-file hashes."""
+    manifest_path = output / "demo-manifest.json"
+    previous = json.loads(manifest_path.read_text(encoding="utf-8"))
+    pack(content, output)
+    current = json.loads(manifest_path.read_text(encoding="utf-8"))
+    before = {r[1]: r[2:] for r in previous["rows"] if r[1].startswith("Songs/")}
+    after = {r[1]: r[2:] for r in current["rows"] if r[1].startswith("Songs/")}
+    if before != after:
+        raise RuntimeError("Song hashes changed during native cache publication")
+    if previous["version"] != current["version"]:
+        shutil.rmtree(output / "packs" / previous["version"])
+
+
+class CacheHost(SimpleHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        # A large library can produce thousands of ordinary range reads.
+        # Keep errors visible without flooding the publication log.
+        if len(args) < 2 or not str(args[1]).startswith(("2", "3")):
+            super().log_message(fmt, *args)
+
+
+def native_cache_boot(browser, url, content=None):
+    """Run the exact Pages engine in a fresh, isolated browser context.
+
+    The first pass exports only generated cache files. The second pass
+    requires a native cache hit: no song-cache/index regeneration on title.
+    No alternative parser, duration estimate, chart rewrite or profile export.
+    """
+    context = browser.new_context(viewport={"width": 1280, "height": 960})
+    page = context.new_page()
+    errors, recent = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    def console(message):
+        recent.append(message.text)
+        if len(recent) > 40:
+            recent.pop(0)
+    page.on("console", console)
+    started = time.monotonic()
+    try:
+        page.goto(url, wait_until="commit")
+        page.wait_for_function(
+            """() => window.Module?.gameScreen === 'ScreenTitleMenu' ||
+                      window.openitgPagesError || window.openitgPages?.error""",
+            timeout=600000)
+        page.wait_for_function("() => window.openitgPages?.pending === 0", timeout=120000)
+        if errors or page.evaluate("() => window.openitgPagesError || openitgPages.error"):
+            raise RuntimeError("Native cache boot failed: " + str(errors + recent))
+        rows = page.evaluate("""async () =>
+            (await (await fetch('./api/manifest')).json())
+                .filter(row => row[0] === 'state')""")
+        cache = [(name, size) for _, name, size, _ in rows if native_cache_path(name)]
+        stats = page.evaluate("() => ({startup:openitgPerformance.startup, io:openitgPerformance.io})")
+        stats["title_wall_ms"] = round((time.monotonic() - started) * 1000)
+        if content is None:
+            regenerated = [name for name, _ in cache
+                           if name.lower().startswith("cache/songs/") or
+                           name.lower() == "cache/index.cache"]
+            if regenerated:
+                raise RuntimeError("Published native song cache missed: " + str(regenerated[:20]))
+            print("Native cached boot:", json.dumps(stats), flush=True)
+            return
+        names = {name.lower() for name, _ in cache}
+        if ("cache/index.cache" not in names or
+                "cache/banners.cache" not in names or
+                not any(name.startswith("cache/songs/") for name in names) or
+                not any(name.startswith("cache/banners/") for name in names)):
+            raise RuntimeError("Native song/banner cache incomplete: " + str(sorted(names)[:20]))
+        for name, size in cache:
+            encoded = page.evaluate("""async name => {
+                const url = './state/' + name.split('/').map(encodeURIComponent).join('/');
+                const response = await fetch(url);
+                if (!response.ok) throw Error('Cache export HTTP ' + response.status);
+                const bytes = new Uint8Array(await response.arrayBuffer());
+                let binary = '';
+                for (let i=0; i<bytes.length; i+=8192)
+                    binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+                return btoa(binary);
+            }""", name)
+            data = base64.b64decode(encoded, validate=True)
+            if len(data) != size or not data:
+                raise RuntimeError("Invalid generated cache file: " + name)
+            destination = content / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+        print(f"Native uncached boot: {json.dumps(stats)}; exported {len(cache)} cache files", flush=True)
+    except Exception as error:
+        raise RuntimeError("Native cache generation/verification failed: " + str(recent)) from error
+    finally:
+        context.close()
+
+
+def publish_with_native_cache(build, content, output):
+    publish(build, content, output)
+    # Use the same immutable manifest metadata and native WASM engine as
+    # the public client. A loopback file-server scan would hash mtimes
+    # differently from the content-addressed Pages manifest.
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(CacheHost, directory=output)) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=False, args=[
+                    "--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle",
+                    "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+                try:
+                    url = f"http://127.0.0.1:{server.server_port}/"
+                    native_cache_boot(browser, url, content)
+                    repack_native_cache(content, output)
+                    native_cache_boot(browser, url)
+                finally:
+                    browser.close()
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def prepare(build, assets, output, songs, verification_output=None, native_cache=False):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for directory in ("d4", "game-data", "patch-data"):
@@ -178,10 +310,14 @@ def prepare(build, assets, output, songs, verification_output=None):
         # make the automated gameplay test select a different track.
         (tmp / "demo" / "Songs").rename(tmp / "verification-songs")
         merge_songs(tmp / "verification-songs", tmp / "demo" / "Songs")
+        publisher = publish_with_native_cache if native_cache else publish
         if verification_output is not None:
-            publish(build, tmp / "demo", verification_output)
+            publisher(build, tmp / "demo", verification_output)
+            # Rebuild against the exact merged public library in its own
+            # fresh state. Do not mix verification and public cache indexes.
+            shutil.rmtree(tmp / "demo" / "Cache", ignore_errors=True)
         merge_songs(songs, tmp / "demo" / "Songs")
-        publish(build, tmp / "demo", output)
+        publisher(build, tmp / "demo", output)
 
 
 if __name__ == "__main__":
@@ -190,5 +326,8 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--songs", type=Path, default=Path("Songs"))
     parser.add_argument("--verification-output", type=Path)
+    parser.add_argument("--native-cache", action="store_true",
+                        help="Generate and validate native caches in Chromium (run under Xvfb)")
     args = parser.parse_args()
-    prepare(args.build, args.assets, args.output, args.songs, args.verification_output)
+    prepare(args.build, args.assets, args.output, args.songs, args.verification_output,
+            native_cache=args.native_cache)

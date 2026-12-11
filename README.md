@@ -116,9 +116,13 @@ native asset cache; speculative fetches stop on leaving song selection.
 Mobile browsers remain an experimental target; desktop Chrome is verified
 by the integration tests. Reopen that root address after uploading songs; it
 refreshes the deployed manifest and the engine scans its native library.
-An already running game must be restarted to discover changes. Song files
-remain packed on Pages and are fetched in bounded chunks as the engine reads
-them. No Python backend or separate upload service is required. GitHub upload
+Publication generates the song and banner cache using the exact native WASM
+engine and verifies a fresh cache-hit boot before deployment. Original chart,
+duration and radar semantics are retained; song directory hashes still
+invalidate changed data. Older derived local cache entries cannot shadow
+published caches, and saved preferences/profiles remain separate. An already
+running game must be restarted to discover changes. Song files remain packed
+on Pages and are fetched in bounded chunks as the engine reads them. No Python backend or separate upload service is required. GitHub upload
 and Pages site-size limits still apply.
 
 ### Build and verification

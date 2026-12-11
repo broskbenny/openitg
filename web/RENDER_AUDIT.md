@@ -148,3 +148,9 @@ audio producer/output, with cold/warm network tests and measured performance.
 Continue rendering queue from actor transforms and glyph clipping afterward.
 
 Follow-up: preserve native F8 via a modified diagnostics shortcut, reject short prefetched chunks, test a first visit in a fresh browser context, and retain full-chart performance telemetry. Next major performance milestone: precompute the native song/banner cache at publication (retain original duration/radar/chart semantics and invalidate by directory hash), then decouple native audio production from frame servicing using a bounded shared PCM buffer. No claim of uninterrupted playback until measured under slow network and main-thread stalls.
+
+
+## Publication-time native cache checkpoint
+
+- Baseline 8d66031: Browser build 48772380667 passed Linux WAV/MP3/Ogg, Windows gameplay, Pages publication and imported-song verification. Next change moves song/banner cache construction into the publication pipeline, using the exact Pages WASM engine in Chromium/Xvfb/SwiftShader with the same stable manifest file hashes. Export only derived native cache paths, repack, and require a second fresh native title boot without song-cache regeneration before publication. Retain all original game files and cache format; no custom parser or media conversion.
+- Cache state writes carry the mounted content version; stale generated cache entries are removed before the native snapshot while preferences, profiles and other files are preserved. Added pack-hash and stale-cache migration tests; extended Pages test requires cache presence and no song cache writes on fresh startup. Print uncached/cached title and I/O metrics for verification. Exact new CI results pending; no speedup or uninterrupted-audio claim yet. Next priority after verification: independently serviced bounded PCM production/output and slow-network/main-thread-stall regression tests.

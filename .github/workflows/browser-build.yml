@@ -234,7 +234,7 @@ jobs:
       github.ref == 'refs/heads/master' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_pages))
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: read
@@ -280,8 +280,8 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Test repository song import and cache invalidation
         run: cd web && python -m unittest -v test_prepare_pages
-      - name: Package public song library and isolated verification song
-        run: python web/prepare_pages.py --build packaged-build/src --assets assets --songs Songs --output pages-site --verification-output pages-verification
+      - name: Generate and verify native caches; package public song library
+        run: xvfb-run -a python web/prepare_pages.py --build packaged-build/src --assets assets --songs Songs --output pages-site --verification-output pages-verification --native-cache
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

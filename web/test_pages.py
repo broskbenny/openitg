@@ -127,6 +127,13 @@ def run(site, output):
                     result["native_state"] = page.evaluate("""async () =>
                         (await (await fetch('./api/manifest')).json()).filter(r => r[0] === 'state').map(r => r[1])""")
                     assert any(p.startswith("Data/") for p in result["native_state"]), "Native state was not saved"
+                    published_cache = page.evaluate("""() => Object.keys(openitgPages.manifest.files)
+                        .filter(p => /^Cache\/(?:index\.cache|banners\.cache|Songs\/[0-9]+|Banners\/[0-9]+)$/i.test(p))""")
+                    assert "Cache/index.cache" in published_cache and any(p.startswith("Cache/Songs/") for p in published_cache)
+                    assert "Cache/banners.cache" in published_cache and any(p.startswith("Cache/Banners/") for p in published_cache)
+                    assert not any(p.lower().startswith("cache/songs/") or p.lower() == "cache/index.cache"
+                                   for p in result["native_state"]), "Native song cache was regenerated on cold launch"
+                    result["published_native_cache"] = published_cache
                     page.locator("#canvas").screenshot(path=str(output / "title.png"))
                     def key(name):
                         page.keyboard.press(name, delay=80)
@@ -158,10 +165,24 @@ def run(site, output):
                     assert not errors, errors
                     page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)
                     assert page.evaluate("() => !openitgPages.error")
+                    # Simulate old unversioned cache state left by an earlier release.
+                    assert page.evaluate("""async () => {
+                        for (const [path,body] of [['Cache/index.cache','stale'],['Cache/Songs/0','stale'],
+                                                  ['Data/BrowserCacheProbe.bin','preserve']]) {
+                            const r = await fetch('./state/'+path,{method:'PUT',body});
+                            if (r.status !== 204) return false;
+                        }
+                        return true;
+                    }""")
                     page.reload()
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu' || window.openitgPagesError", timeout=180000)
                     assert not page.evaluate("() => window.openitgPagesError || null")
                     assert page.evaluate("() => openitgPages.stateRows.some(r => r[1].startsWith('Data/'))"), "Saved state not restored on native restart"
+                    assert page.evaluate("""() => !openitgPages.stateRows.some(
+                        r => r[1].toLowerCase() === 'cache/index.cache' ||
+                             r[1].toLowerCase() === 'cache/songs/0') &&
+                        openitgPages.stateRows.some(r => r[1] === 'Data/BrowserCacheProbe.bin')"""), "Cache release migration damaged state or retained stale entries"
+                    result["native_cache_migration"] = True
                     result["native_restart"] = True
                     result["passed"] = True
                     browser.close()

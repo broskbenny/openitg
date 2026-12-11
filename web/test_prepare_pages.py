@@ -4,7 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from prepare_pages import merge_songs, pack, CHUNK_SIZE, strip_wasm_debug, package_engine, publish
+from prepare_pages import (merge_songs, pack, CHUNK_SIZE, strip_wasm_debug,
+                           package_engine, publish, native_cache_path, repack_native_cache)
 import hashlib
 
 
@@ -46,6 +47,36 @@ class TestPagesSongs(unittest.TestCase):
             self.assertEqual(old[2], new[2])
             self.assertNotEqual(old[3], new[3])
             self.assertNotEqual(m["version"], n["version"])
+
+    def test_native_cache_repack_keeps_song_hashes_and_excludes_state(self):
+        for name in ("Cache/index.cache", "Cache/banners.cache", "Cache/Songs/123", "Cache/Banners/456"):
+            self.assertTrue(native_cache_path(name))
+        for name in ("Data/Preferences.ini", "Save/Profiles/00000000/Stats.xml",
+                     "Cache/Songs/../index.cache", "Cache/Songs/12/3",
+                     "Cache/Courses/123", "Cache/Songs/123.txt"):
+            self.assertFalse(native_cache_path(name))
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            content, site = root / "content", root / "site"
+            song = content / "Songs" / "Pack" / "Song"
+            song.mkdir(parents=True)
+            (song / "chart.sm").write_bytes(b"#TITLE:Unchanged;")
+            site.mkdir()
+            pack(content, site)
+            manifest_path = site / "demo-manifest.json"
+            before = json.loads(manifest_path.read_text())
+            cache = content / "Cache" / "Songs"
+            cache.mkdir(parents=True)
+            (cache / "123").write_bytes(b"native cache data")
+            (cache.parent / "index.cache").write_text("[Cache]\nCacheVersion=144\n")
+            repack_native_cache(content, site)
+            after = json.loads(manifest_path.read_text())
+            self.assertNotEqual(before["version"], after["version"])
+            self.assertEqual([r for r in before["rows"] if r[1].startswith("Songs/")],
+                             [r for r in after["rows"] if r[1].startswith("Songs/")])
+            self.assertFalse((site / "packs" / before["version"]).exists())
+            self.assertIn("Cache/Songs/123", after["files"])
+            self.assertIn("Cache/index.cache", after["files"])
 
     def test_engine_debug_stripping_and_chunk_integrity(self):
         def custom(name, data):
