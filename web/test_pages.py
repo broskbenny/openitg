@@ -157,6 +157,35 @@ def run(site, output):
                     result["local_course_cache_files"] = sum(
                         p.lower().startswith("cache/courses/") for p in result["native_state"])
                     result["published_native_cache"] = published_cache
+                    # Prove a real Wasm pthread can consume a Window-published
+                    # chunk without a private-cache or network fallback. Use
+                    # the original imported Ogg bytes and verify a range hash.
+                    result["shared_pack_probe"] = page.evaluate("""async () => {
+                        const pages=openitgPages,m=pages.manifest,shared=pages.sharedPack;
+                        if(!shared)throw Error("Native shared pack unavailable");
+                        const [start,size]=m.files["Songs/Browser Verification/Clock Test/clock.ogg"];
+                        const index=Math.floor(start/m.chunkSize),offset=start%m.chunkSize;
+                        const count=Math.min(size,4096,m.chunkSize-offset);
+                        const response=await fetch("packs/"+m.version+"/"+index+".bin");
+                        if(!response.ok)throw Error("Shared cache probe fetch failed");
+                        const bytes=new Uint8Array(await response.arrayBuffer());
+                        if(shared.publish(index,bytes.subarray(0,bytes.length-1),2))
+                            throw Error("Truncated shared cache chunk accepted");
+                        if(!shared.publish(index,bytes,2))throw Error("Shared chunk publication failed");
+                        let hash=2166136261;
+                        for(const byte of bytes.subarray(1+offset,1+offset+count))
+                            hash=Math.imul(hash^byte,16777619)>>>0;
+                        const before=shared.snapshot();
+                        if(Module._OpenITGSharedPackProbe(start,count,hash)!==-1)
+                            throw Error("Could not start native shared-cache probe");
+                        return {before,count};
+                    }""")
+                    page.wait_for_function("() => Module._OpenITGSharedPackProbe(0,0,0)!==-1", timeout=15000)
+                    assert page.evaluate("() => Module._OpenITGSharedPackProbe(0,0,0)") == 1, "Native worker shared-range bytes differ or cache missed"
+                    result["shared_pack_probe"]["after"] = page.evaluate("() => openitgPages.sharedPack.snapshot()")
+                    shared_probe = result["shared_pack_probe"]
+                    assert shared_probe["after"]["workerHits"] > shared_probe["before"]["workerHits"], shared_probe
+                    assert shared_probe["after"]["capacityBytes"] == 16*1024*1024
                     page.locator("#canvas").screenshot(path=str(output / "title.png"))
                     def key(name):
                         page.keyboard.press(name, delay=80)
@@ -185,6 +214,7 @@ def run(site, output):
                     page.locator("#canvas").screenshot(path=str(output / "gameplay.png"))
                     result["engine"] = page.evaluate("() => window.openitgDiagnostics")
                     result["performance"] = page.evaluate("() => openitgPerformance")
+                    result["shared_pack_gameplay"] = page.evaluate("() => openitgPages.sharedPack.snapshot()")
                     assert result["performance"]["gameplay"]["frames"] > 0
                     assert not errors, errors
                     page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)

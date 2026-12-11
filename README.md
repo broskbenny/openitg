@@ -248,3 +248,6 @@ without source or output underruns, then complete the unchanged scored
 chart. Next: staged native initialization, worker-side asset preparation,
 slow-network stress and device-specific latency measurement. Report
 failures, not just average FPS.
+
+
+**Browser shared asset exchange.** Pages uses a bounded 16 MiB shared Wasm chunk exchange alongside existing local LRU caches. Startup and selected-song prefetch can feed native decoder threads, and decoder reads can feed the rendering thread. Slot claims never wait on another thread or hold a lock during network I/O; contended or evicted chunks retain the existing checked range fallback. Track main/worker hits, cross-realm hits, worker HTTP misses/wait and contention separately. This does not yet eliminate synchronous misses or guarantee slow-link gameplay continuity.

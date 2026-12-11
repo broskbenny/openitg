@@ -105,8 +105,8 @@ async function isolate() {
     return true;
 }
 
-// Keep one bounded low-priority asset fetch in flight. Native synchronous
-// reads share this Window cache. No speculative requests during gameplay.
+// Bounded low-priority asset fetches warm the Window LRU and the native
+// shared chunk exchange. No speculative requests during gameplay.
 function installPrefetch(pages) {
     const m=pages.manifest,prefix="packs/"+m.version+"/";
     const cache=globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks=new Map());
@@ -148,7 +148,10 @@ function installPrefetch(pages) {
             while(next<keys.length){
                 const key=keys[next++];
                 if(controller.signal.aborted||Module.gameScreen==="ScreenGameplay")break;
-                if(cache.has(key))continue;
+                if(cache.has(key)){
+                    pages.sharedPack?.publish(Number(key.slice(prefix.length,-4)),cache.get(key),2);
+                    continue;
+                }
                 try{
                     const r=await fetch(key,{signal:controller.signal,priority:"low"});
                     if(!r.ok)continue;
@@ -163,6 +166,7 @@ function installPrefetch(pages) {
                         while(cache.size>24)cache.delete(cache.keys().next().value);
                         io.prefetchedChunks++;io.prefetchedBytes+=bytes.length;
                     }
+                    pages.sharedPack?.publish(index,cache.get(key),2);
                 }catch(e){if(controller.signal.aborted)break;}
             }
         }

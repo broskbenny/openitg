@@ -9,6 +9,8 @@
 #include "RageUtil_FileDB.h"
 #include "RageThreads.h"
 #include <emscripten.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -22,6 +24,87 @@ bool g_pages = false;
 char g_pagesVersion[64] = {0};
 int g_pagesChunkSize = 0;
 int g_pagesPackSize = 0;
+
+// One bounded, immutable-chunk exchange shared by Window and pthreads.
+// Keep the existing per-realm LRU for collision/contended-slot fallback.
+// Slot locks are try-only: never wait on another realm or hold a lock
+// during an HTTP request, allocation, decoder call or browser callback.
+const int SHARED_PACK_SLOTS = 16;
+const int SHARED_PACK_CHUNK = 1048576;
+const int SHARED_PACK_STATS = 10;
+alignas(4) int32_t sharedPackControl[SHARED_PACK_SLOTS*3 + SHARED_PACK_STATS];
+alignas(4) unsigned char sharedPackBytes[SHARED_PACK_SLOTS*SHARED_PACK_CHUNK];
+
+EM_JS(void, BrowserInitSharedPack, (int32_t *control, unsigned char *storage,
+                                    int slots, int chunkSize, int packSize, const char *version), {
+    if (globalThis.openitgSharedPack) return;
+    if (typeof SharedArrayBuffer === "undefined" || !(HEAPU8.buffer instanceof SharedArrayBuffer)) return;
+    // Fixed addresses and fixed-length views into shared Wasm memory remain
+    // valid across growth. Destination copies use the current heap view.
+    const words = new Int32Array(HEAPU8.buffer, control, slots*3+10);
+    const data = new Uint8Array(HEAPU8.buffer, storage, slots*chunkSize);
+    const main = typeof Window !== "undefined";
+    const stats = slots*3;
+    const names = ["mainHits","workerHits","workerFromMain","workerFromPrefetch",
+                   "mainFromWorker","mainPublished","workerPublished","contended",
+                   "workerNetworkMisses","workerNetworkWaitMs"];
+    const bump = (i,n=1) => Atomics.add(words, stats+i, n);
+    const expected = index => Number.isSafeInteger(index) && index>=0 ?
+        Math.max(0,Math.min(chunkSize,packSize-index*chunkSize)) : 0;
+    function publish(index,bytes,source) {
+        const length=expected(index);
+        if (!length || bytes.length!==length+1 || bytes[0]!==1 ||
+            (source!==1 && source!==2 && source!==3)) return false;
+        const slot=index%slots, h=slot*3;
+        if (Atomics.compareExchange(words,h,0,1)!==0) {bump(7);return false;}
+        try {
+            if (Atomics.load(words,h+1)===index+1) return true;
+            // Hide the old tag before replacing bytes; publish only once
+            // the entire validated chunk has been copied.
+            Atomics.store(words,h+1,0);
+            data.set(bytes.subarray(1),slot*chunkSize);
+            Atomics.store(words,h+2,source);
+            Atomics.store(words,h+1,index+1);
+            bump(main?5:6);
+            return true;
+        } finally {Atomics.store(words,h,0);}
+    }
+    function read(index,offset,length,dest) {
+        if (offset<0 || length<=0 || offset+length>expected(index) ||
+            dest<0 || dest+length>HEAPU8.length) return false;
+        const slot=index%slots,h=slot*3;
+        if (Atomics.compareExchange(words,h,0,1)!==0) {bump(7);return false;}
+        let source;
+        try {
+            if (Atomics.load(words,h+1)!==index+1) return false;
+            source=Atomics.load(words,h+2);
+            const from=slot*chunkSize+offset;
+            HEAPU8.set(data.subarray(from,from+length),dest);
+        } finally {Atomics.store(words,h,0);}
+        bump(main?0:1);
+        if (!main && source!==3) {bump(2);if(source===2)bump(3);}
+        if (main && source===3) bump(4);
+        return true;
+    }
+    const shared = globalThis.openitgSharedPack = {
+        publish,read,
+        workerNetwork(ms) {bump(8);bump(9,Math.max(0,Math.round(ms)));},
+        snapshot() {
+            const result={slots,capacityBytes:slots*chunkSize};
+            for(let i=0;i<names.length;i++)result[names[i]]=Atomics.load(words,stats+i)>>>0;
+            return result;
+        }
+    };
+    if (main && globalThis.openitgPages) {
+        globalThis.openitgPages.sharedPack=shared;
+        // Transfer the pre-runtime asynchronous warmup without refetching.
+        const prefix="packs/"+UTF8ToString(version)+"/";
+        for(const [key,bytes] of (globalThis.openitgStaticChunks||new Map())) {
+            if(key.startsWith(prefix)&&key.endsWith(".bin"))
+                publish(Number(key.slice(prefix.length,-4)),bytes,2);
+        }
+    }
+});
 
 // Synchronous XHR bypasses service workers. Pages reads actual immutable
 // static pack files; only asynchronous persistence uses the service worker.
@@ -54,24 +137,35 @@ EM_JS(void, BrowserPagesPersist, (int type, const char *path, const char *target
         target ? UTF8ToString(target) : "", type === 0 ? HEAPU8.slice(data, data + count) : null);
 });
 
-EM_JS(int, BrowserReadPagesRange, (const char *version, int chunkSize,
-                                   int packSize, int start, int count, void *dest), {
+EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
+                                     int packSize, int start, int count, void *dest, int sharedOnly), {
     try {
         const cache = globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks = new Map());
         const prefix = "packs/" + UTF8ToString(version) + "/";
         const main = typeof Window !== "undefined";
         const pages = main ? globalThis.openitgPages : null;
+        const shared = globalThis.openitgSharedPack;
         if(start<0||count<0||start+count>packSize)return -1;
         let done = 0;
         while (done < count) {
             const absolute = start + done, index = Math.floor(absolute / chunkSize);
             const key = prefix + index + ".bin";
             const expected = Math.min(chunkSize,packSize-index*chunkSize);
-            let bytes = cache.get(key);
-            pages?.noteChunkRead?.(key,bytes);
+            const relative=absolute%chunkSize;
+            const requested=Math.min(count-done,expected-relative);
+            if(requested<=0)return -1;
+            let bytes = sharedOnly ? null : cache.get(key);
+            if(!sharedOnly)pages?.noteChunkRead?.(key,bytes);
             if (bytes) cache.delete(key);
             else {
-                const started = main ? performance.now() : 0;
+                // A shared hit copies just the requested range, avoiding
+                // both a network request and a second whole-chunk allocation.
+                if(shared?.read(index,relative,requested,dest+done)) {
+                    done+=requested;
+                    continue;
+                }
+                if(sharedOnly)return -1;
+                const started = performance.now();
                 const xhr = new XMLHttpRequest();
                 xhr.open("GET", key, false);
                 const worker = typeof Window === "undefined";
@@ -89,6 +183,7 @@ EM_JS(int, BrowserReadPagesRange, (const char *version, int chunkSize,
                         }
                     }
                  }
+                if (!main) shared?.workerNetwork(performance.now()-started);
                 if (xhr.status !== 200) return -1;
                 if (worker) bytes = new Uint8Array(xhr.response);
                 else {
@@ -99,6 +194,7 @@ EM_JS(int, BrowserReadPagesRange, (const char *version, int chunkSize,
                 // The pack's first byte is an ASCII sentinel, not payload.
                 // This prevents XHR's text decoder from interpreting a BOM.
                 if (expected<=0 || bytes[0] !== 1 || bytes.length !== expected+1) return -1;
+                shared?.publish(index,bytes,main?1:3);
             }
             cache.set(key, bytes);
             while (cache.size > 24) cache.delete(cache.keys().next().value);
@@ -111,6 +207,39 @@ EM_JS(int, BrowserReadPagesRange, (const char *version, int chunkSize,
         return count;
     } catch (e) { console.error("OpenITG static pack read failed", e); return -1; }
 });
+
+int BrowserReadPagesRange(const char *version, int chunkSize, int packSize,
+                          int start, int count, void *dest, int sharedOnly = 0)
+{
+    BrowserInitSharedPack(sharedPackControl, sharedPackBytes, SHARED_PACK_SLOTS,
+                          chunkSize, packSize, version);
+    return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly);
+}
+
+// Diagnostics-only, bounded actual pthread read. The worker must use the
+// production shared-hit path and is not allowed to fall back to HTTP or
+// a private LRU. Poll asynchronously; never join a worker on the Window.
+EM_JS(int, BrowserSharedProbeEnabled, (), {
+    return typeof Window !== "undefined" && !!globalThis.openitgPages &&
+        new URLSearchParams(location.search).has("diagnostics");
+});
+struct SharedPackProbe { int start, count; uint32_t expected; };
+int32_t sharedPackProbeStatus = 0;
+void *RunSharedPackProbe(void *arg)
+{
+    const SharedPackProbe probe = *static_cast<SharedPackProbe *>(arg);
+    delete static_cast<SharedPackProbe *>(arg);
+    unsigned char bytes[4096];
+    const int got = BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, g_pagesPackSize,
+                                         probe.start, probe.count, bytes, 1);
+    uint32_t hash = 2166136261u;
+    if (got == probe.count) {
+        for (int i=0; i<got; ++i) hash = (hash ^ bytes[i])*16777619u;
+    }
+    __atomic_store_n(&sharedPackProbeStatus,
+        got == probe.count && hash == probe.expected ? 1 : -2, __ATOMIC_RELEASE);
+    return NULL;
+}
 
 // Transfer a length-checked NUL-delimited manifest into Wasm memory.
 // No asset bytes are read here. JSON is parsed by the browser.
@@ -593,6 +722,25 @@ protected:
 };
 } // namespace
 
+extern "C" EMSCRIPTEN_KEEPALIVE int OpenITGSharedPackProbe(int start, int count, uint32_t hash)
+{
+    if (!count) return __atomic_load_n(&sharedPackProbeStatus, __ATOMIC_ACQUIRE);
+    if (!g_pages || !BrowserSharedProbeEnabled() || start < 0 || count < 0 ||
+        count > 4096 || start > g_pagesPackSize-count) return -2;
+    int32_t previous = __atomic_load_n(&sharedPackProbeStatus, __ATOMIC_ACQUIRE);
+    if (previous == -1 || !__atomic_compare_exchange_n(&sharedPackProbeStatus,
+        &previous, -1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return -1;
+    SharedPackProbe *probe = new SharedPackProbe{start,count,hash};
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, RunSharedPackProbe, probe) != 0) {
+        delete probe;
+        __atomic_store_n(&sharedPackProbeStatus,-2,__ATOMIC_RELEASE);
+        return -2;
+    }
+    pthread_detach(thread);
+    return -1;
+}
+
 void FlushBrowserPagesState()
 {
     if (g_pagesDB) g_pagesDB->FlushPagesState();
@@ -606,6 +754,8 @@ public:
 	{
         g_pagesChunkSize = BrowserPagesInfo(g_pagesVersion, sizeof(g_pagesVersion), &g_pagesPackSize);
         g_pages = g_pagesChunkSize > 0;
+        if (g_pages) BrowserInitSharedPack(sharedPackControl, sharedPackBytes,
+            SHARED_PACK_SLOTS, g_pagesChunkSize, g_pagesPackSize, g_pagesVersion);
 		if (g_pagesChunkSize < 0 || !DB()->Reload()) {
 			fprintf(stderr, "OpenITG: cannot load content manifest; open the game through its launcher.\n");
 			exit(1);

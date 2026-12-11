@@ -315,7 +315,8 @@ def native_cache_boot(browser, url, content=None):
             (await (await fetch('./api/manifest')).json())
                 .filter(row => row[0] === 'state')""")
         cache = [(name, size) for _, name, size, _ in rows if native_cache_path(name)]
-        stats = page.evaluate("() => ({startup:openitgPerformance.startup, io:openitgPerformance.io})")
+        stats = page.evaluate("""() => ({startup:openitgPerformance.startup,
+            io:openitgPerformance.io, shared_pack:openitgPages.sharedPack?.snapshot()})""")
         stats["title_wall_ms"] = round((time.monotonic() - started) * 1000)
         # Course radar caches depend on the user's actual song library.
         # Deliberately keep them local; report their regeneration separately.
