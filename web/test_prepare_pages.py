@@ -62,6 +62,9 @@ class TestPagesSongs(unittest.TestCase):
             song = content / "Songs" / "Pack" / "Song"
             song.mkdir(parents=True)
             (song / "chart.sm").write_bytes(b"#TITLE:Unchanged;")
+            course = content / "Courses" / "Example.crs"
+            course.parent.mkdir()
+            course.write_bytes(b"#COURSE:Original;")
             site.mkdir()
             pack(content, site)
             manifest_path = site / "demo-manifest.json"
@@ -70,7 +73,7 @@ class TestPagesSongs(unittest.TestCase):
             cache.mkdir(parents=True)
             (cache / "123").write_bytes(b"native cache data")
             (cache.parent / "index.cache").write_text(
-                "[Cache]\nCacheVersion=144\n/Songs/Pack/Song/=123\n")
+                "[Cache]\nCacheVersion=144\n/Songs/Pack/Song/=123\n/Courses/Example.crs=456\n")
             repack_native_cache(content, site)
             after = json.loads(manifest_path.read_text())
             self.assertNotEqual(before["version"], after["version"])
@@ -79,6 +82,11 @@ class TestPagesSongs(unittest.TestCase):
             self.assertFalse((site / "packs" / before["version"]).exists())
             self.assertIn("Cache/Songs/123", after["files"])
             self.assertIn("Cache/index.cache", after["files"])
+            self.assertEqual([r for r in before["rows"] if r[1].startswith("Courses/")],
+                             [r for r in after["rows"] if r[1].startswith("Courses/")])
+            course.write_bytes(b"#COURSE:Modified;")
+            with self.assertRaisesRegex(RuntimeError, "Original content hashes changed"):
+                repack_native_cache(content, site)
 
     def test_native_cache_index_comment_regression(self):
         # The actual failed fixture produced this cache filename from the

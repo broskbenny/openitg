@@ -241,13 +241,18 @@ def repack_native_cache(content, output):
     previous = json.loads(manifest_path.read_text(encoding="utf-8"))
     index = content / "Cache" / "index.cache"
     keys = validate_native_cache_index(index.read_bytes())
-    print(f"Native index contains {len(keys)} readable song keys", flush=True)
+    song_keys = sum(key.lstrip("/").lower().startswith("songs/") for key in keys)
+    print(f"Native index contains {song_keys} song keys and {len(keys)-song_keys} other keys", flush=True)
     pack(content, output)
     current = json.loads(manifest_path.read_text(encoding="utf-8"))
-    before = {r[1]: r[2:] for r in previous["rows"] if r[1].startswith("Songs/")}
-    after = {r[1]: r[2:] for r in current["rows"] if r[1].startswith("Songs/")}
+    # Every original file (including courses) must keep its native hash.
+    # Only the allowlisted generated cache files may be added.
+    before = {r[1]: r[2:] for r in previous["rows"]
+              if r[2] is not None and not native_cache_path(r[1])}
+    after = {r[1]: r[2:] for r in current["rows"]
+             if r[2] is not None and not native_cache_path(r[1])}
     if before != after:
-        raise RuntimeError("Song hashes changed during native cache publication")
+        raise RuntimeError("Original content hashes changed during native cache publication")
     if previous["version"] != current["version"]:
         shutil.rmtree(output / "packs" / previous["version"])
 
@@ -288,7 +293,8 @@ def native_cache_boot(browser, url, content=None):
     page.on("pageerror", lambda error: errors.append(str(error)))
     def console(message):
         if any(term in message.text.lower() for term in
-               ("cache format", "cache/index.cache", "cache/songs/", "useless cache entry")):
+               ("cache format", "cache/index.cache", "cache/songs/", "useless cache entry",
+                "browser cache index write")):
             if len(cache_log) < 30:
                 cache_log.append(message.text)
         recent.append(message.text)
@@ -311,12 +317,17 @@ def native_cache_boot(browser, url, content=None):
         cache = [(name, size) for _, name, size, _ in rows if native_cache_path(name)]
         stats = page.evaluate("() => ({startup:openitgPerformance.startup, io:openitgPerformance.io})")
         stats["title_wall_ms"] = round((time.monotonic() - started) * 1000)
+        # Course radar caches depend on the user's actual song library.
+        # Deliberately keep them local; report their regeneration separately.
+        stats["local_course_cache_files"] = sum(
+            name.lower().startswith("cache/courses/") for _, name, _, _ in rows)
         if content is None:
             regenerated = [name for name, _ in cache
                            if name.lower().startswith(("cache/songs/", "cache/banners/")) or
                            name.lower() in ("cache/index.cache", "cache/banners.cache")]
             if regenerated:
                 raise RuntimeError("Published native cache missed: " + str(regenerated[:20]) +
+                                   "; boot metrics: " + json.dumps(stats) +
                                    "; native cache log: " + str(cache_log))
             stats["startup_chunks"] = page.evaluate("() => openitgPages.startupChunks")
             print("Native cached boot:", json.dumps(stats), flush=True)

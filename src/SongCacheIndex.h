@@ -6,6 +6,9 @@
 class SongCacheIndex
 {
 	IniFile CacheIndex;
+#ifdef __EMSCRIPTEN__
+	bool m_bIndexDirty;
+#endif
 	static CString MangleName( const CString &Name );
 
 public:

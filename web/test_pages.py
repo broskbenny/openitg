@@ -151,8 +151,11 @@ def run(site, output):
                         .filter(p => /^Cache\/(?:index\.cache|banners\.cache|Songs\/[0-9]+|Banners\/[0-9]+)$/i.test(p))""")
                     assert "Cache/index.cache" in published_cache and any(p.startswith("Cache/Songs/") for p in published_cache)
                     assert "Cache/banners.cache" in published_cache and any(p.startswith("Cache/Banners/") for p in published_cache)
-                    assert not any(p.lower().startswith("cache/songs/") or p.lower() == "cache/index.cache"
-                                   for p in result["native_state"]), "Native song cache was regenerated on cold launch"
+                    assert not any(p.lower().startswith(("cache/songs/", "cache/banners/")) or
+                                   p.lower() in ("cache/index.cache", "cache/banners.cache")
+                                   for p in result["native_state"]), "Published native cache was regenerated on cold launch"
+                    result["local_course_cache_files"] = sum(
+                        p.lower().startswith("cache/courses/") for p in result["native_state"])
                     result["published_native_cache"] = published_cache
                     page.locator("#canvas").screenshot(path=str(output / "title.png"))
                     def key(name):

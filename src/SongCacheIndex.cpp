@@ -38,6 +38,9 @@ CString SongCacheIndex::GetCacheFilePath( const CString &sGroup, const CString &
 
 SongCacheIndex::SongCacheIndex()
 {
+#ifdef __EMSCRIPTEN__
+	m_bIndexDirty = false;
+#endif
 	ReadCacheIndex();
 }
 
@@ -61,7 +64,12 @@ static void EmptyDir( CString dir )
 
 void SongCacheIndex::ReadCacheIndex()
 {
+#ifdef __EMSCRIPTEN__
+	// A failed read must not be mistaken for an already persisted index.
+	m_bIndexDirty = !CacheIndex.ReadFile( CACHE_INDEX );
+#else
 	CacheIndex.ReadFile( CACHE_INDEX );	// don't care if this fails
+#endif
 
 	int iCacheVersion = -1;
 	CacheIndex.GetValue( "Cache", "CacheVersion", iCacheVersion );
@@ -75,15 +83,43 @@ void SongCacheIndex::ReadCacheIndex()
 	EmptyDir( CACHE_DIR "Courses/" );
 
 	CacheIndex.Clear();
+#ifdef __EMSCRIPTEN__
+	m_bIndexDirty = true;
+#endif
 }
 
 void SongCacheIndex::AddCacheIndex(const CString &path, unsigned hash)
 {
 	if( hash == 0 )
 		++hash; /* no 0 hash values */
+#ifdef __EMSCRIPTEN__
+	// Songs and courses share this index. Courses can recalculate their
+	// derived radar data even when the original file hash is unchanged.
+	// Do not shadow the immutable published index with identical bytes.
+	// Missing/changed entries still persist, and failed writes are retried.
+	const CString key = MangleName(path);
+	unsigned previous = 0;
+	int version = -1;
+	const bool unchanged =
+		CacheIndex.GetValue( "Cache", "CacheVersion", version ) &&
+		version == FILE_CACHE_VERSION &&
+		CacheIndex.GetValue( "Cache", key, previous ) && previous == hash;
+	if( !unchanged )
+	{
+		CacheIndex.SetValue( "Cache", "CacheVersion", FILE_CACHE_VERSION );
+		CacheIndex.SetValue( "Cache", key, hash );
+		m_bIndexDirty = true;
+	}
+	if( m_bIndexDirty )
+	{
+		LOG->Trace( "Browser cache index write: %s (%u -> %u)", key.c_str(), previous, hash );
+		m_bIndexDirty = !CacheIndex.WriteFile( CACHE_INDEX );
+	}
+#else
 	CacheIndex.SetValue( "Cache", "CacheVersion", FILE_CACHE_VERSION );
 	CacheIndex.SetValue( "Cache", MangleName(path), hash );
 	CacheIndex.WriteFile( CACHE_INDEX );
+#endif
 }
 
 unsigned SongCacheIndex::GetCacheHash( const CString &path ) const
