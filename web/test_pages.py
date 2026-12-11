@@ -71,14 +71,26 @@ def run(site, output):
                         return JSON.stringify([...new Uint8Array(await r.arrayBuffer())]) === '[239,187,191,0,128,255]';
                     }""")
                     assert page.evaluate("async () => (await fetch('./state/Probe/saved.bin',{method:'DELETE'})).status") == 204
-                    # Test the normal public entrypoint, not a special engine wrapper.
-                    page.goto(base + "?diagnostics=1")
+                    # Test a truly fresh first visit, with no registered worker or saved state.
+                    page.context.close()
+                    page = browser.new_page(viewport={"width":1280, "height":960})
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.on("console", lambda m: records.append({"type":m.type, "text":m.text}))
+                    navigations = []
+                    page.on("framenavigated", lambda frame: navigations.append(frame.url) if frame == page.main_frame else None)
+                    import time
+                    cold_start = time.monotonic()
+                    page.goto(base + "?diagnostics=1", wait_until="commit")
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu' || window.openitgPagesError", timeout=180000)
                     assert not page.evaluate("() => window.openitgPagesError || null"), records[-20:]
                     assert page.evaluate("() => crossOriginIsolated")
                     assert page.evaluate("() => new URL(location.href).pathname.endsWith('/openitg/')")
                     assert page.evaluate("() => document.querySelector('#boot').hidden && !document.querySelector('header')")
                     assert page.evaluate("() => document.querySelector('#stage').getBoundingClientRect().height === innerHeight")
+                    result["cold_title_wall_ms"] = round((time.monotonic()-cold_start)*1000)
+                    result["entry_navigations"] = navigations[:]
+                    assert all(url == base + "?diagnostics=1" for url in navigations), navigations
+                    assert len(navigations) == 2, "First visit must isolate with one same-URL reload"
                     result["startup_performance"] = page.evaluate("() => openitgPerformance.startup")
                     assert result["startup_performance"]["firstNativeFrameMs"] > 0
                     assert any("Browser render pixels: strip=1 normal=1 additive=1 no-color=1 mask=1 light=1 GL=1"

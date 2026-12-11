@@ -112,6 +112,7 @@ function installPrefetch(pages) {
     const cache=globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks=new Map());
     const io=globalThis.openitgPerformance.io;
     const planKey="openitg-startup:"+m.version;
+    const packSize=Object.values(m.files).reduce((end,[offset,size])=>Math.max(end,offset+size),0);
     let active=null,timer=null,running=false,startup=true;
     const startupReads=new Set();
     pages.noteStartupChunk=key=>{if(startup&&startupReads.size<12)startupReads.add(key);};
@@ -142,7 +143,9 @@ function installPrefetch(pages) {
                     if(!r.ok)continue;
                     const bytes=new Uint8Array(await r.arrayBuffer());
                     if(controller.signal.aborted||Module.gameScreen==="ScreenGameplay")break;
-                    if(bytes[0]!==1||bytes.length>m.chunkSize+1||bytes.length<2)continue;
+                    const index=Number(key.slice(prefix.length,-4));
+                    const expected=Math.min(m.chunkSize,packSize-index*m.chunkSize);
+                    if(!Number.isSafeInteger(index)||index<0||expected<=0||bytes[0]!==1||bytes.length!==expected+1)continue;
                     if(!cache.has(key)){
                         cache.set(key,bytes);
                         while(cache.size>24)cache.delete(cache.keys().next().value);

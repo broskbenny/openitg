@@ -441,6 +441,10 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         # Save evidence before restarting; diagnostics are from
                         # the real Profile object, not the HTTP file itself.
                         result["gameplay_diagnostics"] = diagnostic()
+                        result["performance"] = page.evaluate("() => openitgPerformance")
+                        assert result["performance"]["gameplay"]["frames"] > 0, "Missing frame pacing telemetry"
+                        ages = sorted(result["chart_input_ages_ms"])
+                        result["input_age_p95_ms"] = ages[(95*len(ages)+99)//100-1]
                         saved_profile = {
                             "profileSongs": int(root.findtext("GeneralData/NumTotalSongsPlayed", "0")),
                             "profileRecent": len(root.findall("RecentSongScores/HighScoreForASongAndSteps")),

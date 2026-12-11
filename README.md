@@ -109,7 +109,7 @@ and downloads in verified 1 MiB chunks, retrying interrupted requests.
 The entire browser viewport is the game surface; there is no separate visible
 launcher or persistent HTML toolbar. A small canvas bootstrap presents startup
 until the first native frame. First-time Pages isolation requires one reload
-of the same URL. Alt+Enter toggles fullscreen; F8 opens diagnostic logs.
+of the same URL. Alt+Enter toggles fullscreen; Ctrl+Shift+F8 opens diagnostic logs; plain F8 remains a native input.
 Engine chunks are downloaded in a bounded parallel pool while the content
 index and saved state load. A small startup/selected-song prefetch warms the
 native asset cache; speculative fetches stop on leaving song selection.

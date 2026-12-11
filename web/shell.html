@@ -71,8 +71,11 @@ async function fullscreen(){
         focusGame();
     }catch(e){writeLog(true,["Fullscreen failed:",e.message]);}
 }
+const shellKeys=new Set();
 document.addEventListener("keydown",e=>{
-    if((e.altKey&&e.code==="Enter")||e.code==="F8"){
+    const debugChord=e.ctrlKey&&e.shiftKey&&!e.altKey&&e.code==="F8";
+    if((e.altKey&&!e.ctrlKey&&e.code==="Enter")||debugChord||shellKeys.has(e.code)){
+        shellKeys.add(e.code);
         e.preventDefault();e.stopImmediatePropagation();
         if(e.repeat)return;
         if(e.code==="F8"){
@@ -81,6 +84,10 @@ document.addEventListener("keydown",e=>{
         }else fullscreen();
     }
 },true);
+document.addEventListener("keyup",e=>{
+    if(shellKeys.delete(e.code)){e.preventDefault();e.stopImmediatePropagation();}
+},true);
+window.addEventListener("blur",()=>shellKeys.clear());
 document.addEventListener("fullscreenchange",focusGame);
 window.addEventListener("resize",paintBoot);
 var Module={
@@ -107,7 +114,7 @@ var Module={
         }
         previousFrame=now;
     },
-    onAbort:reason=>{writeLog(true,["Engine aborted:",reason]);stop("Game stopped. F8 for diagnostics. Reload to retry.");},
+    onAbort:reason=>{writeLog(true,["Engine aborted:",reason]);stop("Game stopped. Ctrl+Shift+F8 for diagnostics. Reload to retry.");},
     launchError:message=>stop(message)
 };
 paintBoot();

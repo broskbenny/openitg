@@ -146,3 +146,5 @@ uninterrupted playback or native modular startup until stress-tested.
 Next: staged startup + metadata scan, cache-aware worker I/O and independent
 audio producer/output, with cold/warm network tests and measured performance.
 Continue rendering queue from actor transforms and glyph clipping afterward.
+
+Follow-up: preserve native F8 via a modified diagnostics shortcut, reject short prefetched chunks, test a first visit in a fresh browser context, and retain full-chart performance telemetry. Next major performance milestone: precompute the native song/banner cache at publication (retain original duration/radar/chart semantics and invalidate by directory hash), then decouple native audio production from frame servicing using a bounded shared PCM buffer. No claim of uninterrupted playback until measured under slow network and main-thread stalls.
