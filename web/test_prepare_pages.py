@@ -6,7 +6,7 @@ import unittest
 
 from prepare_pages import (merge_songs, pack, CHUNK_SIZE, strip_wasm_debug,
                            package_engine, publish, native_cache_path, repack_native_cache,
-                           write_startup_plan)
+                           write_startup_plan, validate_native_cache_index)
 import hashlib
 
 
@@ -69,7 +69,8 @@ class TestPagesSongs(unittest.TestCase):
             cache = content / "Cache" / "Songs"
             cache.mkdir(parents=True)
             (cache / "123").write_bytes(b"native cache data")
-            (cache.parent / "index.cache").write_text("[Cache]\nCacheVersion=144\n")
+            (cache.parent / "index.cache").write_text(
+                "[Cache]\nCacheVersion=144\n/Songs/Pack/Song/=123\n")
             repack_native_cache(content, site)
             after = json.loads(manifest_path.read_text())
             self.assertNotEqual(before["version"], after["version"])
@@ -78,6 +79,21 @@ class TestPagesSongs(unittest.TestCase):
             self.assertFalse((site / "packs" / before["version"]).exists())
             self.assertIn("Cache/Songs/123", after["files"])
             self.assertIn("Cache/index.cache", after["files"])
+
+    def test_native_cache_index_comment_regression(self):
+        # The actual failed fixture produced this cache filename from the
+        # root-mounted "//Songs/..." path. Its index key was an INI comment.
+        prefix = b"[Cache]\nCacheVersion=144\n"
+        with self.assertRaisesRegex(ValueError, "unreadable"):
+            validate_native_cache_index(prefix + b"//Songs/Browser Verification/Clock Test/=123\n")
+        self.assertEqual(validate_native_cache_index(
+            prefix + b"/Songs/Browser Verification/Clock Test/=4294967295\n"),
+            {"/Songs/Browser Verification/Clock Test/"})
+        for entry in (b"", b"/Songs/Pack/Song/=0\n",
+                      b"/Songs/Pack/Song/=4294967296\n",
+                      b"/Songs/Pack/Song/=123\n/Songs/Pack/Song/=456\n"):
+            with self.assertRaises(ValueError):
+                validate_native_cache_index(prefix + entry)
 
     def test_core_pack_never_contains_song_payload_and_trace_is_bounded(self):
         with tempfile.TemporaryDirectory() as root:

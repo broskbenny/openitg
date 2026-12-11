@@ -204,10 +204,44 @@ def native_cache_path(path):
         path, flags=re.IGNORECASE) is not None
 
 
+def validate_native_cache_index(data):
+    """Reject generated INI entries the native reader would skip.
+
+    Keep native cache files byte-for-byte; never repair or synthesize the
+    index on the publication side. The engine must write a readable key.
+    """
+    lines = data.decode("utf-8-sig").splitlines()
+    section = None
+    version = None
+    keys = set()
+    for line in lines:
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1]
+            continue
+        if section != "Cache" or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key == "CacheVersion":
+            version = int(value)
+            continue
+        if key.startswith(("//", "#")) or not key or key in keys:
+            raise ValueError(f"Native cache index contains unreadable or duplicate key: {key!r}")
+        number = int(value)
+        if not 0 < number <= 0xffffffff:
+            raise ValueError(f"Invalid native directory hash for {key!r}")
+        keys.add(key)
+    if version is None or not keys:
+        raise ValueError("Native cache index contains no usable song entries")
+    return keys
+
+
 def repack_native_cache(content, output):
     """Pack generated cache files without changing native song-file hashes."""
     manifest_path = output / "demo-manifest.json"
     previous = json.loads(manifest_path.read_text(encoding="utf-8"))
+    index = content / "Cache" / "index.cache"
+    keys = validate_native_cache_index(index.read_bytes())
+    print(f"Native index contains {len(keys)} readable song keys", flush=True)
     pack(content, output)
     current = json.loads(manifest_path.read_text(encoding="utf-8"))
     before = {r[1]: r[2:] for r in previous["rows"] if r[1].startswith("Songs/")}
@@ -250,9 +284,13 @@ def native_cache_boot(browser, url, content=None):
     """
     context = browser.new_context(viewport={"width": 1280, "height": 960})
     page = context.new_page()
-    errors, recent = [], []
+    errors, recent, cache_log = [], [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
     def console(message):
+        if any(term in message.text.lower() for term in
+               ("cache format", "cache/index.cache", "cache/songs/", "useless cache entry")):
+            if len(cache_log) < 30:
+                cache_log.append(message.text)
         recent.append(message.text)
         if len(recent) > 40:
             recent.pop(0)
@@ -275,10 +313,11 @@ def native_cache_boot(browser, url, content=None):
         stats["title_wall_ms"] = round((time.monotonic() - started) * 1000)
         if content is None:
             regenerated = [name for name, _ in cache
-                           if name.lower().startswith("cache/songs/") or
-                           name.lower() == "cache/index.cache"]
+                           if name.lower().startswith(("cache/songs/", "cache/banners/")) or
+                           name.lower() in ("cache/index.cache", "cache/banners.cache")]
             if regenerated:
-                raise RuntimeError("Published native song cache missed: " + str(regenerated[:20]))
+                raise RuntimeError("Published native cache missed: " + str(regenerated[:20]) +
+                                   "; native cache log: " + str(cache_log))
             stats["startup_chunks"] = page.evaluate("() => openitgPages.startupChunks")
             print("Native cached boot:", json.dumps(stats), flush=True)
             return stats["startup_chunks"]

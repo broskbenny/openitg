@@ -3,6 +3,7 @@
 #include "SongCacheIndex.h"
 #include "RageLog.h"
 #include "RageFileManager.h"
+#include "RageUtil.h"
 #include "song.h"
 
 /*
@@ -99,6 +100,17 @@ CString SongCacheIndex::MangleName( const CString &Name )
 {
 	/* We store paths in an INI.  We can't store '='. */
 	CString ret = Name;
+#ifdef __EMSCRIPTEN__
+	// Root-mounted directory listings can return "//Songs/.../".
+	// IniFile::ReadFile treats a leading "//" as a comment, so an
+	// otherwise valid cache index entry disappeared on every reload.
+	// Normalize only the serialized key, not the native song path or
+	// its cache filename/directory hash.
+	FixSlashesInPlace( ret );
+	CollapsePath( ret, true );
+	while( ret.size() > 1 && ret[0] == '/' && ret[1] == '/' )
+		ret.erase( 0, 1 );
+#endif
 	ret.Replace( "=", "");
 	return ret;
 }
