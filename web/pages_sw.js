@@ -161,6 +161,8 @@ async function move(req) {
 }
 async function handle(req, url) {
     const path = decodeURIComponent(url.pathname.slice(base.pathname.length));
+    if (path === "demo-manifest.json" && req.method === "GET")
+        return response(JSON.stringify(await manifest(true)),200,{"Content-Type":"application/json; charset=utf-8"});
     if (path === "api/manifest" && (req.method === "GET" || req.method === "HEAD")) {
         // A fresh launch checks the currently deployed library. During
         // engine state moves, retain the mounted manifest snapshot.

@@ -106,6 +106,13 @@ preview build, not a fully verified release.
 Open https://broskbenny.github.io/openitg/ in desktop Chrome after the Pages
 deployment succeeds. The Pages executable omits compiler debug metadata
 and downloads in verified 1 MiB chunks, retrying interrupted requests.
+The entire browser viewport is the game surface; there is no separate visible
+launcher or persistent HTML toolbar. A small canvas bootstrap presents startup
+until the first native frame. First-time Pages isolation requires one reload
+of the same URL. Alt+Enter toggles fullscreen; F8 opens diagnostic logs.
+Engine chunks are downloaded in a bounded parallel pool while the content
+index and saved state load. A small startup/selected-song prefetch warms the
+native asset cache; speculative fetches stop on leaving song selection.
 Mobile browsers remain an experimental target; desktop Chrome is verified
 by the integration tests. Reopen that root address after uploading songs; it
 refreshes the deployed manifest and the engine scans its native library.
@@ -207,3 +214,24 @@ cd openitg
 4. For each of the project properties, under the configurations drop-down, select "All Configurations" and under Configuration "Options->General" select the appropriate platform toolset for your VS Version.
 5. If you use Visual Studio 2013, depending on your edition of it, there is a bug, you will need to add the /FS flag to Additional Options under "C/C++ -> Command Line", or you can simply build twice the first time you build.
 6. To compile the release, select the appropriate profile (usually the SSE2 build), then select "Build -> Rebuild Solution".
+
+### Browser performance contract
+
+Audio continuity, graphic fidelity, frame pacing and input-to-judgment latency
+are first-class acceptance criteria for every future change. Do not trade
+audio gaps, dropped graphics, delayed input or altered timing for faster
+startup or prettier loading indicators. Do not download the full song library
+to start or scan speculative media during gameplay. Preserve the native audio
+clock, chart timing, texture quality and player input mappings. Keep buffering
+bounded and prioritize the current screen/selected song; measure cold and
+warm startup, bytes, cache misses, main-thread I/O stalls, gameplay frame gaps,
+audio underruns and late queues with diagnostic captures. Retain the strict
+native chart-scoring and visual regression tests. Measure before optimizing;
+do not claim a target met without actual evidence.
+
+The bootstrap is not a split native engine: WebAssembly still must be
+downloaded and compiled before native rendering begins, and synchronous
+native asset reads can stall the game. Next architectural work is staged
+native initialization, metadata-only library scanning, worker-side asset
+preparation and an independently serviced bounded audio buffer. Compare real
+network/device performance and report failures, not just average FPS.

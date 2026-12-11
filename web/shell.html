@@ -1,95 +1,117 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenITG</title>
-  <style>
-    * { box-sizing: border-box; }
-    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: #e7e7e7; font: 14px system-ui, sans-serif; }
-    body { display: flex; flex-direction: column; }
-    header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 8px 14px; background: #151515; border-bottom: 1px solid #353535; }
-    header strong { font-size: 15px; letter-spacing: .04em; }
-    #status { flex: 1; min-width: 180px; color: #bfbfbf; }
-    button { padding: 7px 12px; border: 1px solid #626262; border-radius: 4px; background: #262626; color: inherit; font: inherit; cursor: pointer; }
-    button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-    #stage { flex: 1; min-height: 0; min-width: 0; display: grid; place-items: center; background: #000; overflow: hidden; }
-    #canvas { display: block; width: 100% !important; height: 100% !important; min-width: 0; min-height: 0; object-fit: contain; outline: none; background: #000; }
-    #stage:fullscreen { width: 100%; height: 100%; }
-    #diagnostics { position: absolute; z-index: 2; top: 54px; right: 12px; left: 12px; max-height: 40vh; margin: 0; padding: 12px; background: #111; color: #ddd; border: 1px solid #555; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenITG</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:#ddd}
+#stage{position:fixed;inset:0;display:grid;place-items:center;overflow:hidden;background:#000}
+#canvas{display:block;width:100%!important;height:100%!important;object-fit:contain;outline:none;background:#000}
+#boot{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#diagnostics{position:absolute;z-index:2;inset:12px 12px auto;max-height:65%;margin:0;padding:12px;background:#111;color:#ddd;border:1px solid #555;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}
+[hidden]{display:none!important}
+</style>
 </head>
 <body>
-  <header>
-    <strong>OpenITG</strong>
-    <span id="status" role="status">Loading game…</span>
-    <button id="fullscreen" type="button" title="Press Escape to exit fullscreen">Fullscreen</button>
-    <button id="show-diagnostics" type="button" aria-controls="diagnostics" aria-expanded="false">Diagnostics</button>
-  </header>
-  <main id="stage">
-    <canvas id="canvas" tabindex="0" aria-label="OpenITG game"></canvas>
-  </main>
+<main id="stage">
+  <canvas id="canvas" tabindex="0" aria-label="OpenITG game"></canvas>
+  <canvas id="boot" aria-hidden="true"></canvas>
+  <span id="status" role="status">Initializing</span>
   <pre id="diagnostics" hidden></pre>
-  <script>
-    const canvas = document.getElementById("canvas");
-    const stage = document.getElementById("stage");
-    const status = document.getElementById("status");
-    const logPanel = document.getElementById("diagnostics");
-    const logButton = document.getElementById("show-diagnostics");
-    const logs = [];
-    let stopped = false;
-    function writeLog(error, args) {
-      const line = args.join(" ");
-      (error ? console.error : console.log)(line);
-      logs.push(line.slice(0, 2048));
-      if (logs.length > 200) logs.shift();
-      if (!logPanel.hidden) {
-        logPanel.textContent = logs.join("\n");
-        logPanel.scrollTop = logPanel.scrollHeight;
-      }
+</main>
+<script>
+const canvas=document.getElementById("canvas"),stage=document.getElementById("stage");
+const boot=document.getElementById("boot"),status=document.getElementById("status");
+const logPanel=document.getElementById("diagnostics"),logs=[];
+const metrics=globalThis.openitgPerformance={
+    startup:{surfaceMs:performance.now()},
+    gameplay:{frames:0,maxGapMs:0,over33ms:0,over50ms:0,elapsedMs:0,audioUnderruns:0,missingAudioFrames:0,lateAudioQueues:0},
+    io:{mainMisses:0,mainWaitMs:0,maxMainWaitMs:0,mainGameplayMisses:0,mainGameplayWaitMs:0,prefetchedChunks:0,prefetchedBytes:0}
+};
+let stopped=false,presented=false,previousFrame=0,progress=0;
+const diagnostics=new URLSearchParams(location.search).has("diagnostics");
+function paintBoot(){
+    if(boot.hidden)return;
+    const ratio=Math.min(devicePixelRatio||1,2),w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight);
+    if(boot.width!==Math.round(w*ratio)||boot.height!==Math.round(h*ratio)){
+        boot.width=Math.round(w*ratio);boot.height=Math.round(h*ratio);
     }
-    function stop(message) {
-      stopped = true;
-      status.textContent = message;
-    }
-    const focusGame = () => canvas.focus({preventScroll: true});
-    canvas.addEventListener("pointerdown", focusGame);
-    canvas.addEventListener("contextmenu", e => e.preventDefault());
-    canvas.addEventListener("webglcontextlost", e => {
-      e.preventDefault();
-      stop("Graphics context lost. Reload the page to restart.");
-    });
-    document.getElementById("fullscreen").addEventListener("click", async () => {
-      try {
-        if (document.fullscreenElement) await document.exitFullscreen();
+    const c=boot.getContext("2d");
+    c.setTransform(ratio,0,0,ratio,0,0);c.fillStyle="#000";c.fillRect(0,0,w,h);
+    c.textAlign="center";c.textBaseline="middle";
+    c.fillStyle="#eee";c.font="italic bold "+Math.max(24,Math.min(w,h)*0.065)+"px sans-serif";
+    c.fillText("OpenITG",w/2,h*0.43);
+    c.font=Math.max(12,Math.min(16,w/34))+"px sans-serif";
+    c.fillStyle="#ccc";c.fillText(status.textContent,w/2,h*0.54,Math.max(1,w-24));
+    const bar=Math.min(w*0.64,320),y=h*0.60;
+    c.fillStyle="#282828";c.fillRect((w-bar)/2,y,bar,3);
+    c.fillStyle="#ddd";c.fillRect((w-bar)/2,y,bar*progress,3);
+}
+function writeLog(error,args){
+    const line=args.join(" ");
+    (error?console.error:console.log)(line);
+    logs.push(line.slice(0,2048));if(logs.length>200)logs.shift();
+    if(!logPanel.hidden){logPanel.textContent=logs.join("\n");logPanel.scrollTop=logPanel.scrollHeight;}
+}
+function stop(message){
+    stopped=true;status.textContent=message;boot.hidden=false;paintBoot();
+    if(diagnostics){logPanel.hidden=false;logPanel.textContent=logs.join("\n");}
+}
+const focusGame=()=>canvas.focus({preventScroll:true});
+canvas.addEventListener("pointerdown",focusGame);
+canvas.addEventListener("contextmenu",e=>e.preventDefault());
+canvas.addEventListener("webglcontextlost",e=>{e.preventDefault();stop("Graphics context lost. Reload to restart.");});
+async function fullscreen(){
+    try{
+        if(document.fullscreenElement)await document.exitFullscreen();
         else await stage.requestFullscreen();
         focusGame();
-      } catch (e) { writeLog(true, ["Fullscreen failed:", e.message]); }
-    });
-    document.addEventListener("fullscreenchange", focusGame);
-    logButton.addEventListener("click", () => {
-      logPanel.hidden = !logPanel.hidden;
-      logButton.setAttribute("aria-expanded", String(!logPanel.hidden));
-      if (!logPanel.hidden) logPanel.textContent = logs.join("\n");
-      else focusGame();
-    });
-    var Module = {
-      canvas,
-      print: (...args) => writeLog(false, args),
-      printErr: (...args) => writeLog(true, args),
-      setStatus: text => {
-        if (!stopped) status.textContent = text || "Press a key or click the game to enable sound.";
-      },
-      monitorRunDependencies: left => {
-        if (left) Module.setStatus("Preparing game (" + left + " remaining)");
-      },
-      onRuntimeInitialized: () => { Module.setStatus(""); focusGame(); },
-      onAbort: reason => {
-        writeLog(true, ["Engine aborted:", reason]);
-        stop("Game stopped. Open Diagnostics for details, then reload.");
-      }
-    };
-  </script>
-  {{{ SCRIPT }}}
+    }catch(e){writeLog(true,["Fullscreen failed:",e.message]);}
+}
+document.addEventListener("keydown",e=>{
+    if((e.altKey&&e.code==="Enter")||e.code==="F8"){
+        e.preventDefault();e.stopImmediatePropagation();
+        if(e.repeat)return;
+        if(e.code==="F8"){
+            logPanel.hidden=!logPanel.hidden;
+            if(!logPanel.hidden)logPanel.textContent=logs.join("\n");else focusGame();
+        }else fullscreen();
+    }
+},true);
+document.addEventListener("fullscreenchange",focusGame);
+window.addEventListener("resize",paintBoot);
+var Module={
+    canvas,gameScreen:"",
+    print:(...args)=>writeLog(false,args),printErr:(...args)=>writeLog(true,args),
+    setStatus:text=>{if(!stopped){status.textContent=text||"Initializing game";if(!presented)paintBoot();}},
+    setBootProgress:value=>{progress=Math.max(0,Math.min(1,value));if(!presented)paintBoot();},
+    monitorRunDependencies:left=>{if(left)Module.setStatus("Initializing engine ("+left+")");},
+    onRuntimeInitialized:()=>{metrics.startup.runtimeMs=performance.now();Module.setStatus("Initializing game");focusGame();},
+    presentFrame:(screen,song)=>{
+        if(stopped)return;
+        const now=performance.now();
+        if(!presented){
+            presented=true;metrics.startup.firstNativeFrameMs=now;boot.hidden=true;
+            focusGame();globalThis.openitgPages?.finishStartup?.();
+        }
+        const prior=Module.gameScreen;
+        if(screen!==null){Module.gameScreen=screen;globalThis.openitgPages?.prioritize?.(screen,song);}
+        if(Module.gameScreen==="ScreenTitleMenu"&&metrics.startup.titleMs===undefined)metrics.startup.titleMs=now;
+        if(diagnostics&&Module.gameScreen==="ScreenGameplay"&&prior==="ScreenGameplay"&&previousFrame&&!document.hidden){
+            const gap=now-previousFrame,g=metrics.gameplay;
+            g.frames++;g.elapsedMs+=gap;g.maxGapMs=Math.max(g.maxGapMs,gap);
+            if(gap>33.333)g.over33ms++;if(gap>50)g.over50ms++;
+        }
+        previousFrame=now;
+    },
+    onAbort:reason=>{writeLog(true,["Engine aborted:",reason]);stop("Game stopped. F8 for diagnostics. Reload to retry.");},
+    launchError:message=>stop(message)
+};
+paintBoot();
+</script>
+{{{ SCRIPT }}}
 </body>
 </html>

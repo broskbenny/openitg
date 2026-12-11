@@ -286,6 +286,18 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: pages-site
+      - name: Wait for Pages artifact metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 12); do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.name == "github-pages" and .expired == false) | .id' | grep -q '[0-9]'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Pages artifact not visible in Actions API" >&2
+          exit 1
       - name: Deploy public demo
         id: deployment
         uses: actions/deploy-pages@v4

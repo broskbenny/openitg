@@ -62,12 +62,26 @@ EM_JS(int, BrowserReadPagesRange, (const char *version, int chunkSize,
             let bytes = cache.get(key);
             if (bytes) cache.delete(key);
             else {
+                const main = typeof Window !== "undefined";
+                const started = main ? performance.now() : 0;
                 const xhr = new XMLHttpRequest();
                 xhr.open("GET", key, false);
                 const worker = typeof Window === "undefined";
                 if (worker) xhr.responseType = "arraybuffer";
                 else xhr.overrideMimeType("text/plain; charset=x-user-defined");
                 xhr.send(null);
+                if (main) {
+                    const io=globalThis.openitgPerformance?.io;
+                    if(io) {
+                        const elapsed=performance.now()-started;
+                        io.mainMisses++;io.mainWaitMs+=elapsed;
+                        io.maxMainWaitMs=Math.max(io.maxMainWaitMs,elapsed);
+                        if(Module.gameScreen==="ScreenGameplay") {
+                            io.mainGameplayMisses++;io.mainGameplayWaitMs+=elapsed;
+                        }
+                    }
+                    globalThis.openitgPages?.noteStartupChunk?.(key);
+                }
                 if (xhr.status !== 200) return -1;
                 if (worker) bytes = new Uint8Array(xhr.response);
                 else {

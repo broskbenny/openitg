@@ -19,16 +19,20 @@ async function loadPagesEngine() {
     }
     if (total !== index.size) throw Error("Invalid engine size");
     const bytes = new Uint8Array(index.size);
+    let downloaded = 0, next = 0;
+    const offsets = [];
     let offset = 0;
+    for (const part of index.parts) { offsets.push(offset); offset += part.size; }
+    const started = performance.now();
     const mib = n => (n / 1048576).toFixed(1);
     const digest = async buffer => Array.from(new Uint8Array(
         await crypto.subtle.digest("SHA-256", buffer)),
         b => b.toString(16).padStart(2, "0")).join("");
-    for (let i = 0; i < index.parts.length; i++) {
+    async function download(i) {
         const part = index.parts[i];
         let lastError;
         for (let attempt = 0; attempt < 4; attempt++) {
-            Module.setStatus("Downloading engine: " + mib(offset) + " / " + mib(index.size) +
+            Module.setStatus("Loading engine: " + mib(downloaded) + " / " + mib(index.size) +
                 " MiB" + (attempt ? " (retry " + attempt + "/3)" : ""));
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 45000);
@@ -40,8 +44,9 @@ async function loadPagesEngine() {
                 const data = await r.arrayBuffer();
                 if (data.byteLength !== part.size || await digest(data) !== part.sha256)
                     throw Error("Incomplete or corrupt chunk");
-                bytes.set(new Uint8Array(data), offset);
-                offset += part.size;
+                bytes.set(new Uint8Array(data), offsets[i]);
+                downloaded += part.size;
+                Module.setBootProgress(downloaded/index.size);
                 lastError = null;
                 break;
             } catch (e) {
@@ -54,6 +59,16 @@ async function loadPagesEngine() {
         if (lastError) throw Error("Engine download failed at chunk " + (i + 1) +
             "/" + index.parts.length + ": " + lastError.message + ". Reload to retry.");
     }
+    // Overlap request latency without unbounded concurrent downloads.
+    let failure = null;
+    await Promise.all(Array.from({length:Math.min(3,index.parts.length)},async ()=>{
+        while (!failure && next<index.parts.length) {
+            const i=next++;
+            try { await download(i); } catch(e) { failure=e; }
+        }
+    }));
+    if (failure) throw failure;
+    globalThis.openitgPerformance.startup.engineDownloadMs=performance.now()-started;
     if (await digest(bytes) !== index.version) throw Error("Engine checksum mismatch");
     if (bytes[0] !== 0 || bytes[1] !== 97 || bytes[2] !== 115 || bytes[3] !== 109)
         throw Error("Invalid WebAssembly executable");
@@ -64,11 +79,114 @@ async function loadPagesEngine() {
     return index.version;
 }
 
+// First visit needs a service-worker-controlled navigation to obtain
+// COOP/COEP. Reload the SAME application, never a separate launcher.
+async function isolate() {
+    if (!navigator.serviceWorker) throw Error("HTTPS and service workers are required");
+    await navigator.serviceWorker.register("./pages-sw.js",{scope:"./"});
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller) await new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>{cleanup();reject(Error("Filesystem activation timed out"));},15000);
+        const cleanup=()=>{clearTimeout(timeout);navigator.serviceWorker.removeEventListener("controllerchange",done);};
+        const done=()=>{if(navigator.serviceWorker.controller){cleanup();resolve();}};
+        navigator.serviceWorker.addEventListener("controllerchange",done);done();
+    });
+    const key="openitg-isolation:"+new URL("./",location.href).pathname;
+    if (!crossOriginIsolated) {
+        if (sessionStorage.getItem(key)) {
+            sessionStorage.removeItem(key);
+            throw Error("Threaded engine isolation unavailable. Reload in a supported browser.");
+        }
+        sessionStorage.setItem(key,"1");
+        location.reload();
+        return false;
+    }
+    sessionStorage.removeItem(key);
+    return true;
+}
+
+// Keep one bounded low-priority asset fetch in flight. Native synchronous
+// reads share this Window cache. No speculative requests during gameplay.
+function installPrefetch(pages) {
+    const m=pages.manifest,prefix="packs/"+m.version+"/";
+    const cache=globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks=new Map());
+    const io=globalThis.openitgPerformance.io;
+    const planKey="openitg-startup:"+m.version;
+    let active=null,timer=null,running=false,startup=true;
+    const startupReads=new Set();
+    pages.noteStartupChunk=key=>{if(startup&&startupReads.size<12)startupReads.add(key);};
+    function cancel(){
+        clearTimeout(timer);
+        if(active)active.abort();
+        active=null;
+    }
+    function indices(paths,limit){
+        const keys=new Set();
+        for(const name of paths){
+            const file=m.files[name];if(!file||!file[1])continue;
+            const first=Math.floor(file[0]/m.chunkSize),last=Math.floor((file[0]+file[1]-1)/m.chunkSize);
+            for(let i=first;i<=last&&keys.size<limit;i++)keys.add(prefix+i+".bin");
+            if(keys.size>=limit)break;
+        }
+        return [...keys];
+    }
+    async function warm(keys,controller){
+        if(running)return;
+        running=true;
+        try{
+            for(const key of keys){
+                if(controller.signal.aborted||Module.gameScreen==="ScreenGameplay")break;
+                if(cache.has(key))continue;
+                try{
+                    const r=await fetch(key,{signal:controller.signal,priority:"low"});
+                    if(!r.ok)continue;
+                    const bytes=new Uint8Array(await r.arrayBuffer());
+                    if(controller.signal.aborted||Module.gameScreen==="ScreenGameplay")break;
+                    if(bytes[0]!==1||bytes.length>m.chunkSize+1||bytes.length<2)continue;
+                    if(!cache.has(key)){
+                        cache.set(key,bytes);
+                        while(cache.size>24)cache.delete(cache.keys().next().value);
+                        io.prefetchedChunks++;io.prefetchedBytes+=bytes.length;
+                    }
+                }catch(e){if(controller.signal.aborted)break;}
+            }
+        }finally{running=false;}
+    }
+    let learned=[];
+    try{learned=JSON.parse(localStorage.getItem(planKey)||"[]");}catch(_){}
+    learned=Array.isArray(learned)?learned.filter(k=>typeof k==="string"&&k.startsWith(prefix)&&
+        /^\d+\.bin$/.test(k.slice(prefix.length))).slice(0,12):[];
+    const critical=Object.keys(m.files).filter(p=>/^(Data\/[^/]+\.ini|Themes\/(home|default)\/metrics\.ini)$/i.test(p));
+    const bootKeys=[...new Set([...learned,...indices(critical,4)])].slice(0,12);
+    active=new AbortController();warm(bootKeys,active);
+    pages.finishStartup=()=>{
+        startup=false;cancel();
+        try{localStorage.setItem(planKey,JSON.stringify([...new Set([...startupReads,...learned])].slice(0,12)));}catch(_){}
+    };
+    pages.prioritize=(screen,song)=>{
+        cancel();
+        if(screen!=="ScreenSelectMusic"||!song)return;
+        const dir=song.replace(/^\/+|\/+$/g,"")+"/";
+        timer=setTimeout(()=>{
+            if(Module.gameScreen!=="ScreenSelectMusic")return;
+            const files=Object.keys(m.files).filter(p=>p.startsWith(dir)&&!p.slice(dir.length).includes("/"));
+            const charts=files.filter(p=>/\.(sm|dwi|ssc)$/i.test(p));
+            const graphics=files.filter(p=>/\.(png|jpe?g|gif|bmp)$/i.test(p));
+            const audio=files.filter(p=>/\.(ogg|mp3|wav)$/i.test(p));
+            const keys=[...new Set([...indices(charts,2),...indices(audio,5),...indices(graphics,3)])].slice(0,8);
+            active=new AbortController();
+            const controller=active;
+            const start=()=>{if(controller.signal.aborted)return;if(running){timer=setTimeout(start,50);return;}warm(keys,controller);};
+            start();
+        },180);
+    };
+}
 (async () => {
     try {
-        Module.setStatus("Loading song index and saved state…");
-        if (!crossOriginIsolated || !navigator.serviceWorker.controller)
-            throw Error("Open the Pages root address to activate the isolated runtime.");
+        Module.setStatus("Initializing filesystem");
+        if (!(await isolate())) return;
+        const engineReady=loadPagesEngine();
+        engineReady.catch(()=>{});
         const response = await fetch("./demo-manifest.json", {cache:"no-cache"});
         if (!response.ok) throw Error("Cannot load static content index");
         const manifest = await response.json();
@@ -116,18 +234,20 @@ async function loadPagesEngine() {
                 }).finally(() => { pages.pending--; });
             }
         };
-        const engineVersion = await loadPagesEngine();
+        installPrefetch(pages);
+        globalThis.openitgPerformance.startup.contentReadyMs=performance.now();
+        const engineVersion = await engineReady;
         Module.setStatus("Compiling game engine…");
         const engine = document.createElement("script");
         engine.src = "./openitg.js?v=" + engineVersion;
         engine.onerror = () => {
             globalThis.openitgPagesError = "Engine script failed to load";
-            Module.setStatus(globalThis.openitgPagesError);
+            Module.launchError(globalThis.openitgPagesError);
         };
         document.body.appendChild(engine);
     } catch (e) {
         globalThis.openitgPagesError = String(e);
         Module.printErr(globalThis.openitgPagesError);
-        Module.setStatus("Cannot launch: " + e.message);
+        Module.launchError("Cannot launch: " + e.message);
     }
 })();

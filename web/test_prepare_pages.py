@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from prepare_pages import merge_songs, pack, CHUNK_SIZE, strip_wasm_debug, package_engine
+from prepare_pages import merge_songs, pack, CHUNK_SIZE, strip_wasm_debug, package_engine, publish
 import hashlib
 
 
@@ -71,6 +71,21 @@ class TestPagesSongs(unittest.TestCase):
             self.assertEqual(part["size"], len(expected))
             self.assertEqual(part["sha256"], hashlib.sha256(expected).hexdigest())
             self.assertEqual(index["version"], hashlib.sha256(expected).hexdigest())
+
+    def test_single_application_entrypoint(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            build, content = root / "build", root / "content"
+            build.mkdir()
+            content.mkdir()
+            (build / "openitg.html").write_text('<canvas id="canvas"></canvas><script async type="text/javascript" src="openitg.js"></script>')
+            (build / "openitg.js").write_text("")
+            (build / "openitg.wasm").write_bytes(b"\0asm\x01\0\0\0")
+            publish(build, content, root / "site")
+            a = (root / "site" / "index.html").read_bytes()
+            self.assertEqual(a, (root / "site" / "openitg.html").read_bytes())
+            self.assertIn(b'pages-runtime.js', a)
+            self.assertNotIn(b'location.replace', a)
 
     def test_no_overwriting_reserved_song(self):
         with tempfile.TemporaryDirectory() as root:

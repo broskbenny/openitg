@@ -39,6 +39,8 @@ def run(build, content, output):
                         page.wait_for_function("() => crossOriginIsolated", timeout=10000)
                         canvas = page.locator("canvas#canvas")
                         canvas.wait_for(state="visible", timeout=60000)
+                        page.wait_for_function("() => document.querySelector('#boot').hidden && openitgPerformance.startup.firstNativeFrameMs > 0", timeout=180000)
+                        assert page.evaluate("() => !document.querySelector('header')")
                         deadline = time.monotonic() + 180
                         # Require engine asset reads and non-uniform actual canvas pixels.
                         # A blank WebGL context, placeholder shell or loading text cannot pass.
@@ -67,7 +69,8 @@ def run(build, content, output):
                         # Fullscreen is a presentation change, not a reset of
                         # the original engine's rendering resolution.
                         backing = canvas.evaluate("(c) => [c.width, c.height]")
-                        page.locator("#fullscreen").click()
+                        page.locator("#canvas").focus()
+                        page.keyboard.press("Alt+Enter")
                         page.wait_for_function("() => document.fullscreenElement?.id === 'stage'", timeout=10000)
                         page.screenshot(path=str(output / "fullscreen.png"))
                         assert canvas.evaluate("(c) => [c.width, c.height]") == backing, "Fullscreen changed native render dimensions"

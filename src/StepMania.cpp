@@ -1337,8 +1337,8 @@ int main(int argc, char* argv[])
     {
         BitmapText text;
         text.LoadFromFont("Data/BrowserRenderFixtures/font-probe 2x1.png");
-        text.SetHorizAlign(align_center);
-        text.SetVertAlign(align_middle);
+        text.SetHorizAlign(Actor::align_center);
+        text.SetVertAlign(Actor::align_middle);
         text.SetText("1\n2");
         const bool spacingOK=text.GetUnzoomedHeight()==12 &&
             text.m_pFont->GetHeight()==8 && text.m_pFont->GetLineSpacing()==4;
@@ -1666,6 +1666,11 @@ EM_JS(void, BrowserDiagnosticsInput, (int device, int button, int pressed, int c
     d.inputs.push({device, button, pressed: !!pressed, controller, stamp, age, screen: d.screen});
     if (d.inputs.length > 512) d.inputs.shift();
 });
+EM_JS(void, BrowserPresentFrame, (const char *screen, const char *song), {
+    if (Module.presentFrame)
+        Module.presentFrame(screen ? UTF8ToString(screen) : null,
+                            song ? UTF8ToString(song) : "");
+});
 static bool g_bBrowserDiagnostics = false;
 #endif
 
@@ -1858,6 +1863,20 @@ static void BrowserGameFrame( void *pTimer )
         }
         GameFrame( *static_cast<RageTimer *>(pTimer) );
         FlushBrowserPagesState();
+        if (!g_bQuitting) {
+            static CString previousScreen, previousSong;
+            Screen *screen = SCREENMAN->GetTopScreen();
+            const Song *song = GAMESTATE->m_pCurSong;
+            const CString name = screen ? screen->GetName() : CString("");
+            const CString dir = song ? song->GetSongDir() : CString("");
+            if (name != previousScreen || dir != previousSong) {
+                previousScreen = name;
+                previousSong = dir;
+                BrowserPresentFrame(name.c_str(),dir.c_str());
+            } else {
+                BrowserPresentFrame(NULL,NULL);
+            }
+        }
         if (g_bBrowserDiagnostics && !g_bQuitting) {
             Screen *screen = SCREENMAN->GetTopScreen();
             if (screen) {

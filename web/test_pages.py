@@ -73,10 +73,14 @@ def run(site, output):
                     assert page.evaluate("async () => (await fetch('./state/Probe/saved.bin',{method:'DELETE'})).status") == 204
                     # Test the normal public entrypoint, not a special engine wrapper.
                     page.goto(base + "?diagnostics=1")
-                    page.wait_for_url("**/openitg.html?diagnostics=1", timeout=30000)
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu' || window.openitgPagesError", timeout=180000)
                     assert not page.evaluate("() => window.openitgPagesError || null"), records[-20:]
                     assert page.evaluate("() => crossOriginIsolated")
+                    assert page.evaluate("() => new URL(location.href).pathname.endsWith('/openitg/')")
+                    assert page.evaluate("() => document.querySelector('#boot').hidden && !document.querySelector('header')")
+                    assert page.evaluate("() => document.querySelector('#stage').getBoundingClientRect().height === innerHeight")
+                    result["startup_performance"] = page.evaluate("() => openitgPerformance.startup")
+                    assert result["startup_performance"]["firstNativeFrameMs"] > 0
                     assert any("Browser render pixels: strip=1 normal=1 additive=1 no-color=1 mask=1 light=1 GL=1"
                                in m["text"] for m in records), "Native framebuffer regression: " + str([m for m in records if "Browser render pixels:" in m["text"]])
                     result["render_pixel_checks"] = True
@@ -137,6 +141,8 @@ def run(site, output):
                     assert result["audio"]["state"] == "running" and result["audio"]["nonzero"] > 22050
                     page.locator("#canvas").screenshot(path=str(output / "gameplay.png"))
                     result["engine"] = page.evaluate("() => window.openitgDiagnostics")
+                    result["performance"] = page.evaluate("() => openitgPerformance")
+                    assert result["performance"]["gameplay"]["frames"] > 0
                     assert not errors, errors
                     page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)
                     assert page.evaluate("() => !openitgPages.error")

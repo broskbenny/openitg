@@ -155,12 +155,13 @@ def publish(build, content, output):
     engine = '<script async type="text/javascript" src="openitg.js"></script>'
     if html.count(engine) != 1:
         raise ValueError("Unexpected Emscripten engine script tag")
-    (output / "openitg.html").write_text(
-        html.replace(engine, '<script src="pages-runtime.js"></script>'), encoding="utf-8")
+    # The root and legacy deep link use the same application surface.
+    application = html.replace(engine, '<script src="pages-runtime.js"></script>')
+    for name in ("index.html", "openitg.html"):
+        (output / name).write_text(application, encoding="utf-8")
     shutil.copyfile(here / "pages_runtime.js", output / "pages-runtime.js")
     for worker in build.glob("openitg*.worker.js"):
         shutil.copyfile(worker, output / worker.name)
-    shutil.copyfile(here / "pages_index.html", output / "index.html")
     shutil.copyfile(here / "pages_sw.js", output / "pages-sw.js")
     (output / ".nojekyll").touch()
     pack(content, output)

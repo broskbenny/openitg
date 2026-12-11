@@ -9,6 +9,7 @@
 #include <emscripten/emscripten.h>
 #include <emscripten/threading.h>
 #include <atomic>
+#include <climits>
 
 EM_JS(int, OpenBrowserAudio, (), {
     try {
@@ -63,6 +64,13 @@ EM_JS(double, BrowserOutputTime, (), {
     return state.lastOutput;
 });
 
+EM_JS(void, ReportBrowserAudioGap, (int frames), {
+    const g=globalThis.openitgPerformance?.gameplay;
+    if(g && Module.gameScreen==="ScreenGameplay") {
+        g.audioUnderruns++;g.missingAudioFrames+=frames;
+    }
+});
+
 EM_JS(int, QueueBrowserAudio, (const int16_t *pcm, int frames, double when), {
     const state = globalThis.openitgAudio;
     if (!state || state.context.state !== "running") return 0;
@@ -83,6 +91,9 @@ EM_JS(int, QueueBrowserAudio, (const int16_t *pcm, int frames, double when), {
         node.connect(c.destination);
         state.nodes.add(node);
         node.onended = () => { state.nodes.delete(node); node.disconnect(); };
+        const g=globalThis.openitgPerformance?.gameplay;
+        if(g && Module.gameScreen==="ScreenGameplay" && when<c.currentTime)
+            g.lateAudioQueues++;
         node.start(when);
         state.queuedFrames = (state.queuedFrames || 0) + frames;
         state.nonzeroFrames = (state.nonzeroFrames || 0) + nonzero;
@@ -140,8 +151,11 @@ public:
             // Rebase after suspension or starvation rather than scheduling in the past.
             const int64_t safety = m_rate / 100;
             const int64_t target = rendered + m_rate * 8 / 100;
-            if (m_nextFrame < rendered + safety)
+            if (m_nextFrame < rendered + safety) {
+                if (m_nextFrame > 0 && m_nextFrame < rendered)
+                    ReportBrowserAudioGap(int(std::min<int64_t>(INT_MAX,rendered-m_nextFrame)));
                 m_nextFrame = rendered + safety;
+            }
             int16_t samples[512 * 2];
             while (m_nextFrame < target)
             {

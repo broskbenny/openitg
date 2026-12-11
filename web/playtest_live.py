@@ -42,6 +42,10 @@ def run(url, output):
             page.goto(url.rstrip("/") + "/?diagnostics=1", timeout=60000)
             wait_screen("ScreenTitleMenu", 180000)
             result["startup_seconds"] = round(time.monotonic() - started, 2)
+            result["startup_performance"] = page.evaluate("() => window.openitgPerformance?.startup || null")
+            if result["startup_performance"]:
+                assert page.evaluate("() => document.querySelector('#boot').hidden && !document.querySelector('header')")
+                assert page.evaluate("() => new URL(location.href).pathname.endsWith('/openitg/')")
             result["engine_download"] = page.evaluate("() => window.openitgEngineDownload")
             assert result["engine_download"]["verified"], "Unverified WASM download"
             assert page.evaluate("() => crossOriginIsolated"), "Missing isolation"
@@ -117,6 +121,7 @@ def run(url, output):
             assert result["gameplay"]["pcm_frames"] > 22050, "No sustained song audio"
             assert result["gameplay"]["audio_state"] == "running"
             picture("gameplay")
+            result["performance"] = page.evaluate("() => window.openitgPerformance || null")
             result["native_pack_requests"] = [
                 r for r in responses if "/packs/" in urlparse(r["url"]).path]
             assert result["native_pack_requests"], "No observed static asset responses"

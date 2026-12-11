@@ -122,3 +122,27 @@ Remaining 03: test JPEG (RGB/gray), real decoded-image GPU pixel output, alpha i
 2. Finish 01/02 tests and outline path; continue with 03 in table order, open complete files and trace backwards through visible actor/asset usage. Record file paths, exact confirmed failures, commit and evidence, plus next item. Group fixes to avoid unnecessary full builds; no clones, branches or temporary workflows.
 3. Before any remote modification check size of EVERY existing file that will change; if any >300000 bytes, stop and report, no workarounds. The audit ledger is normal project documentation, not a workaround for a size limit.
 4. Actual browser screenshot capture: Chromium + Playwright + Xvfb + SwiftShader. If net::ERR_BLOCKED_BY_ADMINISTRATOR use about:blank set_content for isolated tests; distinguish from full engine test. Actions performs full engine tests on an accessible origin. Preserve uploaded Songs/.
+
+## Performance / application integration checkpoint (2026-12-11)
+
+User prioritizes continuous audio, graphics, low latency and native application
+presentation over external website chrome. Previous skinning and outline
+Linux/Windows jobs passed; Pages jobs 48145481307 and 48146354809 failed to find
+github-pages artifact metadata immediately after successful upload. Font
+commit 6d52456 failed compilation on unqualified Actor alignment enum names.
+These are release blockers, not proof of new rendering failures. Fix those
+names and wait for Pages artifact visibility before deployment. Current live
+revision must be confirmed from deployment evidence, not from a live-test
+workflow's checkout SHA.
+
+Single full-window application surface, canvas-only boot with first-native-
+frame handoff, same-URL first-visit isolation reload, parallel verified engine
+chunks and state/index preparation, bounded startup/selected-song prefetch.
+Record startup milestones, native synchronous misses/wait, frame gaps, audio
+queue starvation and late scheduling. Preserve all prior graphics/48-note
+checks. Existing audio queue remains main-thread serviced; native startup
+remains monolithic and synchronous misses remain possible. No claim of
+uninterrupted playback or native modular startup until stress-tested.
+Next: staged startup + metadata scan, cache-aware worker I/O and independent
+audio producer/output, with cold/warm network tests and measured performance.
+Continue rendering queue from actor transforms and glyph clipping afterward.
