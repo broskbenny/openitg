@@ -235,7 +235,13 @@ do not claim a target met without actual evidence.
 
 The bootstrap is not a split native engine: WebAssembly still must be
 downloaded and compiled before native rendering begins, and synchronous
-native asset reads can stall the game. Next architectural work is staged
-native initialization, metadata-only library scanning, worker-side asset
-preparation and an independently serviced bounded audio buffer. Compare real
-network/device performance and report failures, not just average FPS.
+native asset reads can stall the game. Browser audio uses a separate native
+PCM mixer worker and AudioWorklet sharing a bounded 16,384-frame stereo
+ring, with the original 80 ms writeahead target and hardware timestamp.
+The old frame-serviced output is used only if worklet setup fails; that
+fallback does not meet the stall-resilience goal. Gameplay tests require
+the worklet to render nonzero PCM through a 350 ms blocked main thread
+without source or output underruns, then complete the unchanged scored
+chart. Next: staged native initialization, worker-side asset preparation,
+slow-network stress and device-specific latency measurement. Report
+failures, not just average FPS.

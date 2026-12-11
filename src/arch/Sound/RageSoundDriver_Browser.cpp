@@ -1,7 +1,7 @@
 /* Browser output for the original OpenITG software mixer.
- * AudioBufferSourceNodes share the device's AudioContext timeline. The
- * hardware-position estimate uses getOutputTimestamp when available.
- * File decoding and sound-position mapping remain in the native engine.
+ * A native worker writes bounded stereo PCM into shared Wasm memory.
+ * AudioWorklet consumes it on the device clock, independent of graphics.
+ * The old scheduled-node path is an initialization-only fallback.
  */
 #include "global.h"
 #include "RageSoundDriver_Generic_Software.h"
@@ -11,7 +11,21 @@
 #include <atomic>
 #include <climits>
 
-EM_JS(int, OpenBrowserAudio, (), {
+// Fixed lifetime and addresses: the worklet's views remain valid across
+// Wasm memory growth. Cursor values are absolute audio frames modulo 2^32.
+// Only the producer publishes write; only the worklet publishes read.
+namespace {
+enum { MODE, READ_FRAME, WRITE_FRAME, CLOCK_READY, PRIMED, MISSING, GAPS,
+       NONZERO, CONSUMED, OUTPUT_DELAY, GAMEPLAY, GAME_MISSING, GAME_GAPS,
+       QUEUED, SOURCE_GAPS, CONTROL_WORDS=16 };
+const unsigned PCM_CAPACITY = 16384;
+alignas(4) int32_t pcmControl[CONTROL_WORDS];
+alignas(4) int16_t pcmRing[PCM_CAPACITY*2];
+inline int32_t LoadControl(int slot) { return __atomic_load_n(&pcmControl[slot], __ATOMIC_ACQUIRE); }
+inline void StoreControl(int slot, int32_t value) { __atomic_store_n(&pcmControl[slot], value, __ATOMIC_RELEASE); }
+}
+
+EM_JS(int, OpenBrowserAudio, (int32_t *control, int16_t *pcm, unsigned capacity), {
     try {
         const Audio = globalThis.AudioContext || globalThis.webkitAudioContext;
         if (!Audio) return 0;
@@ -23,6 +37,19 @@ EM_JS(int, OpenBrowserAudio, (), {
         document.addEventListener("keydown", state.unlock, true);
         document.addEventListener("pointerdown", state.unlock, true);
         globalThis.openitgAudio = state;
+        const memory = HEAPU8.buffer;
+        const shared = new Int32Array(memory, control, 16);
+        state.control = shared;
+        state.backend = "pending";
+        const fallback = error => {
+            if (state.closed) return;
+            state.backend = "scheduled";
+            Atomics.store(shared,0,-1);
+            console.warn("OpenITG AudioWorklet unavailable; using frame-serviced audio",error);
+        };
+        if (Module.installAudioWorklet && context.audioWorklet && globalThis.crossOriginIsolated) {
+            Module.installAudioWorklet(state, memory, control, pcm, capacity).catch(fallback);
+        } else fallback("Shared AudioWorklet unavailable");
         return context.sampleRate;
     } catch (e) {
         console.error("OpenITG audio initialization failed", e);
@@ -33,6 +60,9 @@ EM_JS(int, OpenBrowserAudio, (), {
 EM_JS(void, CloseBrowserAudio, (), {
     const state = globalThis.openitgAudio;
     if (!state) return;
+    state.closed = true;
+    Atomics.store(state.control,0,-2);
+    if (state.worklet) state.worklet.disconnect();
     document.removeEventListener("keydown", state.unlock, true);
     document.removeEventListener("pointerdown", state.unlock, true);
     for (const node of state.nodes) {
@@ -104,26 +134,55 @@ EM_JS(int, QueueBrowserAudio, (const int16_t *pcm, int frames, double when), {
     }
 });
 
+// Main thread retains the exact hardware timestamp estimate. Publish its
+// relationship to the render cursor so the mixer can extrapolate while
+// requestAnimationFrame (or synchronous asset I/O) is stalled.
+EM_JS(void, UpdateWorkletClock, (double output), {
+    const state = globalThis.openitgAudio;
+    if (!state || state.backend !== "worklet") return;
+    const c = state.control;
+    const game = Module.gameScreen === "ScreenGameplay";
+    Atomics.store(c,10,game ? 1 : 0);
+    if (Atomics.load(c,3)) {
+        const rendered = Atomics.load(c,1) >>> 0;
+        const delay = (rendered - (Math.floor(output) >>> 0)) | 0;
+        Atomics.store(c,9,Math.max(0,Math.min(state.context.sampleRate*2,delay)));
+    }
+    const g = globalThis.openitgPerformance?.gameplay;
+    if (g) {
+        g.audioUnderruns = Atomics.load(c,12) >>> 0;
+        g.missingAudioFrames = Atomics.load(c,11) >>> 0;
+        const source = Atomics.load(c,14) >>> 0;
+        if (game) g.sourceMixUnderruns = (g.sourceMixUnderruns || 0) +
+            ((source - (state.previousSourceGaps || 0)) >>> 0);
+        state.previousSourceGaps = source;
+    }
+});
+
 class RageSoundDriver_Browser : public RageSoundDriver_Generic_Software
 {
 public:
     RageSoundDriver_Browser(): m_rate(44100), m_open(false), m_nextFrame(0),
-        m_outputFrame(0), m_latencyUs(80000) {}
+        m_outputFrame(0), m_latencyUs(80000), m_stop(false) {}
     virtual ~RageSoundDriver_Browser()
     {
-        if (m_open)
-            CloseBrowserAudio();
+        m_stop.store(true);
+        if (m_mixerThread.IsCreated()) m_mixerThread.Wait();
+        if (m_open) CloseBrowserAudio();
     }
 
     CString Init()
     {
-        const int rate = OpenBrowserAudio();
+        memset(pcmControl, 0, sizeof(pcmControl));
+        const int rate = OpenBrowserAudio(pcmControl, pcmRing, PCM_CAPACITY);
         if (rate <= 0)
             return "Web Audio is unavailable";
         m_rate = rate;
         m_open = true;
         SetDecodeBufferSize(8192);
         StartDecodeThread();
+        m_mixerThread.SetName("Browser PCM mixer");
+        m_mixerThread.Create(MixerEntry, this);
         LOG->Info("Browser audio: %i Hz, click or press a key to enable output", m_rate);
         return "";
     }
@@ -133,16 +192,27 @@ public:
     int64_t GetPosition(const RageSoundBase * /* sound */) const
     {
         // Other engine threads must not access the Window AudioContext.
-        if (emscripten_is_main_browser_thread())
-            m_outputFrame.store(int64_t(BrowserOutputTime() * m_rate));
-        return m_outputFrame.load();
+        if (emscripten_is_main_browser_thread()) {
+            const int64_t output = int64_t(BrowserOutputTime() * m_rate);
+            m_outputFrame.store(output);
+            return output;
+        }
+        const int64_t last = m_outputFrame.load();
+        if (LoadControl(MODE)==1 && LoadControl(CLOCK_READY)) {
+            const uint32_t estimate = uint32_t(LoadControl(READ_FRAME)) -
+                                      uint32_t(LoadControl(OUTPUT_DELAY));
+            return std::max<int64_t>(last,last+int32_t(estimate-uint32_t(last)));
+        }
+        return last;
     }
 
     float GetPlayLatency() const { return m_latencyUs.load() / 1000000.0f; }
 
     void Update(float delta)
     {
-        const double render = BrowserRenderTime();
+        const int mode = LoadControl(MODE);
+        if (mode == 1) UpdateWorkletClock(double(GetPosition(NULL)));
+        const double render = mode == -1 ? BrowserRenderTime() : -1;
         if (render >= 0)
         {
             const int64_t output = GetPosition(NULL);
@@ -172,11 +242,62 @@ public:
     }
 
 private:
+    static int MixerEntry(void *p)
+    {
+        static_cast<RageSoundDriver_Browser *>(p)->MixerLoop();
+        return 0;
+    }
+
+    void MixerLoop()
+    {
+        int64_t read64 = 0, next = 0;
+        uint32_t previous = 0;
+        bool started = false;
+        int16_t samples[512*2];
+        const int ahead = std::min<int>(m_rate*8/100, PCM_CAPACITY-512);
+        while (!m_stop.load()) {
+            if (LoadControl(MODE)!=1 || !LoadControl(CLOCK_READY)) {
+                usleep(10000);
+                continue;
+            }
+            const uint32_t read = uint32_t(LoadControl(READ_FRAME));
+            if (!started) {
+                read64 = next = read;
+                started = true;
+            } else read64 += uint32_t(read-previous);
+            previous = read;
+            // Underflow advances the device clock, never replays old PCM.
+            if (next < read64) next = read64;
+            const int64_t output = std::max<int64_t>(0,read64-LoadControl(OUTPUT_DELAY));
+            const int64_t target = read64 + ahead;
+            while (next < target && !m_stop.load()) {
+                const int frames = int(std::min<int64_t>(512,target-next));
+                Mix(samples,frames,next,output);
+                for (int i=0;i<frames;i++) {
+                    const unsigned at = (uint32_t(next+i)&(PCM_CAPACITY-1))*2;
+                    pcmRing[at] = samples[2*i];
+                    pcmRing[at+1] = samples[2*i+1];
+                }
+                next += frames;
+                // Release makes the completed stereo samples visible.
+                StoreControl(WRITE_FRAME,int32_t(uint32_t(next)));
+                StoreControl(PRIMED,1);
+                __atomic_fetch_add(&pcmControl[QUEUED],frames,__ATOMIC_RELAXED);
+                StoreControl(SOURCE_GAPS,GetMixUnderruns());
+            }
+            m_latencyUs.store(int(std::min<int64_t>(2000000,
+                std::max<int64_t>(0,next-output)*1000000/m_rate)));
+            usleep(4000);
+        }
+    }
+
     int m_rate;
     bool m_open;
     int64_t m_nextFrame;
     mutable std::atomic<int64_t> m_outputFrame;
     std::atomic<int> m_latencyUs;
+    std::atomic<bool> m_stop;
+    RageThread m_mixerThread;
 };
 
 REGISTER_SOUND_DRIVER(Browser);

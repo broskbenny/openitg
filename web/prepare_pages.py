@@ -53,7 +53,7 @@ def pack(content, output):
     rows, files, offset = [], {}, 0
     digest = hashlib.sha256(b"OpenITG sentinel pack v2\0")
     packs = output / "packs"
-    packs.mkdir(parents=True)
+    packs.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=packs) as tmp:
         tmp = Path(tmp)
         buffer = bytearray()
@@ -87,7 +87,9 @@ def pack(content, output):
         # Content-addressed chunk paths avoid mixing releases in CDN caches.
         digest.update(json.dumps(files, ensure_ascii=False, sort_keys=True).encode())
         version = digest.hexdigest()[:24]
-        shutil.copytree(tmp, packs / version)
+        # A second identical pack needs no duplicate directory.
+        if not (packs / version).exists():
+            shutil.copytree(tmp, packs / version)
     (output / "demo-manifest.json").write_text(json.dumps({
         "rows": rows, "files": files, "chunkSize": CHUNK_SIZE, "version": version,
     }, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

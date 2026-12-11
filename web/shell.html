@@ -28,7 +28,7 @@ const boot=document.getElementById("boot"),status=document.getElementById("statu
 const logPanel=document.getElementById("diagnostics"),logs=[];
 const metrics=globalThis.openitgPerformance={
     startup:{surfaceMs:performance.now()},
-    gameplay:{frames:0,maxGapMs:0,over33ms:0,over50ms:0,elapsedMs:0,audioUnderruns:0,missingAudioFrames:0,lateAudioQueues:0},
+    gameplay:{frames:0,maxGapMs:0,over33ms:0,over50ms:0,elapsedMs:0,audioUnderruns:0,missingAudioFrames:0,lateAudioQueues:0,sourceMixUnderruns:0},
     io:{mainMisses:0,mainWaitMs:0,maxMainWaitMs:0,mainGameplayMisses:0,mainGameplayWaitMs:0,prefetchedChunks:0,prefetchedBytes:0}
 };
 let stopped=false,presented=false,previousFrame=0,progress=0;
@@ -90,7 +90,78 @@ document.addEventListener("keyup",e=>{
 window.addEventListener("blur",()=>shellKeys.clear());
 document.addEventListener("fullscreenchange",focusGame);
 window.addEventListener("resize",paintBoot);
+function openitgPCMProcessor(){
+    class OpenITGPCM extends AudioWorkletProcessor {
+        constructor(options){
+            super();
+            const {memory,control,pcm,capacity}=options.processorOptions;
+            this.control=new Int32Array(memory,control,16);
+            this.pcm=new Int16Array(memory,pcm,capacity*2);
+            this.mask=capacity-1;
+        }
+        process(inputs,outputs){
+            const c=this.control, channels=outputs[0];
+            if(Atomics.load(c,0)===-2)return false;
+            if(!channels||channels.length<2)return true;
+            const left=channels[0],right=channels[1],n=left.length;
+            const primed=Atomics.load(c,4)!==0;
+            const start=currentFrame>>>0,write=Atomics.load(c,2)>>>0;
+            const available=primed?Math.max(0,Math.min(n,(write-start)|0)):0;
+            let nonzero=0;
+            for(let i=0;i<available;i++){
+                const p=((start+i)&this.mask)*2;
+                const l=this.pcm[p],r=this.pcm[p+1];
+                left[i]=l/32768;right[i]=r/32768;
+                if(l||r)nonzero++;
+            }
+            for(let i=available;i<n;i++){left[i]=0;right[i]=0;}
+            Atomics.add(c,8,n);
+            if(nonzero)Atomics.add(c,7,nonzero);
+            if(primed&&available<n){
+                Atomics.add(c,5,n-available);Atomics.add(c,6,1);
+                if(Atomics.load(c,10)){
+                    Atomics.add(c,11,n-available);Atomics.add(c,12,1);
+                }
+            }
+            Atomics.store(c,1,(start+n)|0);
+            Atomics.store(c,3,1);
+            return true;
+        }
+    }
+    registerProcessor('openitg-pcm',OpenITGPCM);
+}
+async function installAudioWorklet(state,memory,control,pcm,capacity){
+    const c=state.control,context=state.context;
+    const url=URL.createObjectURL(new Blob(
+        ["("+openitgPCMProcessor.toString()+")();"],{type:"text/javascript"}));
+    try{await context.audioWorklet.addModule(url);}
+    finally{URL.revokeObjectURL(url);}
+    if(state.closed)return;
+    const node=new AudioWorkletNode(context,"openitg-pcm",{
+        numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],
+        processorOptions:{memory,control,pcm,capacity}
+    });
+    node.onprocessorerror=()=>{
+        // Do not switch producers mid-stream or silently lose timing.
+        Atomics.store(c,0,-2);
+        Module.launchError("Audio renderer failed. Reload to retry.");
+    };
+    node.connect(context.destination);
+    state.worklet=node;
+    state.backend="worklet";
+    const count=i=>Atomics.load(c,i)>>>0;
+    Object.defineProperties(state,{
+        nonzeroFrames:{get:()=>count(7)},
+        queuedFrames:{get:()=>count(13)}
+    });
+    state.snapshot=()=>({backend:state.backend,frames:count(8),nonzero:count(7),
+        missing:count(5),underruns:count(6),sourceUnderruns:count(14),queued:count(13),
+        rate:context.sampleRate});
+    Atomics.store(c,9,Math.round(((context.baseLatency||0)+(context.outputLatency||0))*context.sampleRate));
+    Atomics.store(c,0,1);
+}
 var Module={
+    installAudioWorklet,
     canvas,gameScreen:"",
     print:(...args)=>writeLog(false,args),printErr:(...args)=>writeLog(true,args),
     setStatus:text=>{if(!stopped){status.textContent=text||"Initializing game";if(!presented)paintBoot();}},

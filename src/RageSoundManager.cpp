@@ -26,7 +26,13 @@ RageSoundManager *SOUNDMAN = NULL;
 
 RageSoundManager::RageSoundManager()
 {
+#ifdef __EMSCRIPTEN__
+	// The independent mixer keeps committing positions during render stalls.
+	// Keep the SPSC queue bounded, with headroom for all 32 simultaneous sounds.
+	pos_map_queue.reserve( 8192 );
+#else
 	pos_map_queue.reserve( 1024 );
+#endif
 	MixVolume = 1.0f;
 }
 

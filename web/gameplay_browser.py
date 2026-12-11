@@ -158,6 +158,26 @@ def fixture(source, target, audio_format):
     with metrics.open("a") as out:
         out.write("\n[Common]\nInitialScreen=ScreenTitleMenu\n\n[ScreenGameplay]\nFailAfter30Misses=0\n")
 
+def audio_stall_probe(page):
+    """Prove rendered, nonzero PCM advances while the game thread is blocked.
+    Run during the generated sine song, before the first scored note.
+    """
+    page.wait_for_function("""() => openitgAudio?.backend === 'worklet' &&
+        openitgAudio.context.state === 'running' && openitgAudio.nonzeroFrames > 22050""",
+        timeout=15000)
+    result = page.evaluate("""() => {
+        const a=openitgAudio, before=a.snapshot(), start=performance.now();
+        while(performance.now()-start<350) {}
+        return {before,after:a.snapshot(),stallMs:performance.now()-start};
+    }""")
+    before, after = result["before"], result["after"]
+    assert after["frames"] - before["frames"] > before["rate"] * 0.20, result
+    assert after["nonzero"] - before["nonzero"] > before["rate"] * 0.20, result
+    assert after["missing"] == before["missing"], result
+    assert after["sourceUnderruns"] == before["sourceUnderruns"], result
+    return result
+
+
 @contextmanager
 def game_service(build, content, state, output, launcher=None):
     if launcher is None:
@@ -305,6 +325,7 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         page.wait_for_function("() => window.openitgDiagnostics?.music > 0.3", timeout=30000)
                         start = diagnostic()["music"]
                         pcm_before = page.evaluate("() => window.openitgAudio?.nonzeroFrames || 0")
+                        result["audio_main_thread_stall"] = audio_stall_probe(page)
                         key("ArrowLeft")
                         key("Numpad4")
                         page.evaluate("""() => {
@@ -327,7 +348,7 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         result["audio"] = page.evaluate("""() => {
                             const a = window.openitgAudio;
                             return a && {state:a.context.state, output:a.lastOutput,
-                                queued:a.queuedFrames, nonzero:a.nonzeroFrames,
+                                queued:a.queuedFrames, nonzero:a.nonzeroFrames, backend:a.backend,
                                 baseLatency:a.context.baseLatency, outputLatency:a.context.outputLatency};
                         }""")
                         result["input_events"] = d["inputs"]

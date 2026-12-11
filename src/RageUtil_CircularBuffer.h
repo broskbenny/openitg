@@ -3,6 +3,10 @@
 #ifndef RAGE_UTIL_CIRCULAR_BUFFER
 #define RAGE_UTIL_CIRCULAR_BUFFER
 
+#ifdef __EMSCRIPTEN__
+#include <atomic>
+#endif
+
 /* Lock-free circular buffer.  This should be threadsafe if one thread is reading
  * and another is writing. */
 template<class T>
@@ -18,13 +22,20 @@ class CircBuf
 	 * Invariants: read_pos < size, write_pos < size. */
 	unsigned size;
 
+#ifdef __EMSCRIPTEN__
+	// The browser uses actual concurrent Wasm workers. Volatile is not
+	// synchronization; publishing a cursor must also publish its PCM/data.
+	std::atomic<unsigned> read_pos, write_pos;
+#else
 	/* These are volatile to prevent reads and writes to them from being optimized. */
 	volatile unsigned read_pos, write_pos;
+#endif
 
 public:
 	CircBuf()
 	{
 		buf = NULL;
+		size = 0;
 		clear();
 	}
 
@@ -93,7 +104,8 @@ public:
 
 	void clear()
 	{
-		read_pos = write_pos = 0;
+		read_pos = 0;
+		write_pos = 0;
 	}
 
 	/* Indicate that n elements have been written. */

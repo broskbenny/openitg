@@ -9,6 +9,7 @@ import tempfile
 import threading
 
 from playwright.sync_api import sync_playwright
+from gameplay_browser import audio_stall_probe
 
 
 def run(site, output):
@@ -156,7 +157,8 @@ def run(site, output):
                         page.wait_for_timeout(2200)
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenGameplay' && window.openitgDiagnostics.music > 0.3", timeout=90000)
                     page.wait_for_timeout(2000)
-                    result["audio"] = page.evaluate("() => ({state:openitgAudio.context.state, nonzero:openitgAudio.nonzeroFrames})")
+                    result["audio_main_thread_stall"] = audio_stall_probe(page)
+                    result["audio"] = page.evaluate("() => ({state:openitgAudio.context.state, nonzero:openitgAudio.nonzeroFrames, backend:openitgAudio.backend})")
                     assert result["audio"]["state"] == "running" and result["audio"]["nonzero"] > 22050
                     page.locator("#canvas").screenshot(path=str(output / "gameplay.png"))
                     result["engine"] = page.evaluate("() => window.openitgDiagnostics")

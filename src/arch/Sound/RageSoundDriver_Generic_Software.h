@@ -5,6 +5,9 @@
 #include "RageThreads.h"
 #include "RageTimer.h"
 #include "RageUtil_CircularBuffer.h"
+#ifdef __EMSCRIPTEN__
+#include <atomic>
+#endif
 
 static const int samples_per_block = 512;
 class RageSoundDriver_Generic_Software: public RageSoundDriver
@@ -29,6 +32,9 @@ protected:
 	 * at once.  This should generally be slightly larger than the sound writeahead,
 	 * to allow filling the buffer after an underrun.  The default is 4096 frames. */
 	void SetDecodeBufferSize( int frames );
+#ifdef __EMSCRIPTEN__
+	int GetMixUnderruns() const;
+#endif
 	
 	/* Override this to set the priority of the decoding thread, which should be above
 	 * normal priority but not realtime. */
@@ -102,15 +108,22 @@ private:
 	    RageSoundBase *snd;
 		int sound_id;
 		RageTimer start_time;
+#ifdef __EMSCRIPTEN__
+		std::atomic<float> volume;
+#else
 		float volume;
+#endif
 		CircBuf<sound_block> buffer;
 
 		/* If true, this sound is in STOPPED and available for use. */
+#ifdef __EMSCRIPTEN__
+		std::atomic<bool> available, paused;
+#else
 		bool available;
-
 		bool paused;
+#endif
 
-		enum
+		enum State
 		{
 			STOPPED,	/* idle */
 
@@ -121,7 +134,12 @@ private:
 
 			HALTING,	/* stop immediately */
 			PLAYING
-		} state;
+		};
+#ifdef __EMSCRIPTEN__
+		std::atomic<State> state;
+#else
+		State state;
+#endif
 
 	    sound();
 		void Allocate( int frames );
@@ -131,7 +149,11 @@ private:
 	/* List of currently playing sounds: XXX no vector */
 	sound sounds[32];
 
+#ifdef __EMSCRIPTEN__
+	std::atomic<bool> shutdown_decode_thread;
+#else
 	bool shutdown_decode_thread;
+#endif
 
 	static int DecodeThread_start(void *p);
 	void DecodeThread();

@@ -19,7 +19,13 @@ static int min_streaming_buffer_size = 1024*32;
 /* 512 is about 10ms, which is big enough for the tolerance of most schedulers. */
 static int chunksize() { return 512; }
 
-static int underruns = 0, logged_underruns = 0;
+#ifdef __EMSCRIPTEN__
+static std::atomic<int> underruns(0);
+int RageSoundDriver_Generic_Software::GetMixUnderruns() const { return underruns.load(); }
+#else
+static int underruns = 0;
+#endif
+static int logged_underruns = 0;
 
 RageSoundDriver_Generic_Software::sound::sound()
 {
@@ -49,7 +55,7 @@ int RageSoundDriver_Generic_Software::DecodeThread_start( void *p )
 	return 0;
 }
 
-static int g_TotalAhead = 0;
+static int64_t g_TotalAhead = 0;
 static int g_TotalAheadCount = 0;
 
 void RageSoundDriver_Generic_Software::Mix( int16_t *buf, int frames, int64_t frameno, int64_t current_frameno )
@@ -73,8 +79,8 @@ void RageSoundDriver_Generic_Software::Mix( int16_t *buf, int frames, int64_t fr
 			/* This indicates that this stream can be reused. */
 			s.Deallocate();
 			s.state = sound::STOPPED;
-			s.available = true; /* do this last */
 			s.paused = false;
+			s.available = true; /* publish only after all slot cleanup */
 
 //			LOG->Trace("set %p from HALTING to STOPPED", sounds[i].snd);
 			continue;
@@ -269,19 +275,26 @@ void RageSoundDriver_Generic_Software::Update(float delta)
 		if( sounds[i].state != sound::STOPPING )
 			continue;
 
+#ifdef __EMSCRIPTEN__
+		// The decode worker can still read snd for a STOPPING stream.
+		// Detach it under the decoder lock, but never block the game frame.
+		if (!m_Mutex.TryLock()) continue;
+		RageSoundBase *finished = NULL;
+		if (sounds[i].state == sound::STOPPING && sounds[i].buffer.num_readable() == 0) {
+			finished = sounds[i].snd;
+			sounds[i].snd = NULL;
+			sounds[i].state = sound::HALTING;
+		}
+		m_Mutex.Unlock();
+		if (finished) finished->SoundIsFinishedPlaying();
+#else
 		if( sounds[i].buffer.num_readable() != 0 )
 			continue;
-
-//		LOG->Trace("finishing sound %i", i);
-
 		sounds[i].snd->SoundIsFinishedPlaying();
 		sounds[i].snd = NULL;
-
-		/* This sound is done.  Set it to HALTING, since the mixer thread might
-		 * be accessing it; it'll change it back to STOPPED once it's ready to
-		 * be used again. */
+		/* The mixer owns final slot cleanup. */
 		sounds[i].state = sound::HALTING;
-//		LOG->Trace("set (#%i) %p from STOPPING to HALTING", i, sounds[i].snd);
+#endif
 	}
 
 	static float fNext = 0;
