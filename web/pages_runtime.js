@@ -375,9 +375,63 @@ function installPrefetch(pages) {
     };
     pages.hasSongPlan=song=>pinRequest?.dir===normalize(song);
     pages.cancelSong=()=>{
-        if(pinRequest&&!pinRequest.ready)pinRequest.controller.abort();
+        if(pinRequest){
+            pinRequest.controller.abort();
+            clearTimeout(pinRequest.streamTimer);
+        }
         pinRequest=null;
     };
+    // Fill each media's independent rolling partition, prioritizing the
+    // earliest estimated starvation. Cursor publication is from real native
+    // reads on either realm, not a timer estimate of song position.
+    async function refillStream(q){
+        if(pinRequest!==q||q.controller.signal.aborted)return false;
+        const pack=pages.streamPack,signal=q.controller.signal,stats=io.streamPreparation;
+        if(!q.streamConfigured){
+            if(!pack.configure(q.media.map(r=>[r.start,r.size])))return false;
+            q.streamConfigured=true;
+        }
+        const now=performance.now(),cursors=pack.cursors(),jobs=[];
+        for(let i=0;i<q.media.length;i++){
+            const r=q.media[i],cursor=Math.max(r.first,Math.min(r.last,cursors[i]));
+            if(cursor!==r.cursor){
+                if(cursor>r.cursor){
+                    const rate=(cursor-r.cursor)/Math.max(.05,(now-r.observed)/1000);
+                    r.rate=r.rate?0.7*r.rate+0.3*rate:rate;
+                }
+                r.cursor=cursor;r.observed=now;
+            }
+            const from=Math.max(r.first,cursor-1),to=Math.min(r.last,from+r.capacity-1);
+            for(let index=from;index<=to;index++){
+                const key=prefix+index+".bin",slot=r.slot+(index-r.first)%r.capacity;
+                if(q.reserved.has(key)||pack.has(slot,index))continue;
+                jobs.push({index,key,slot,urgency:(index-cursor)/Math.max(.1,r.rate)});
+            }
+        }
+        jobs.sort((a,b)=>a.urgency-b.urgency);
+        let next=0,ok=true;
+        const run=async()=>{
+            while(!signal.aborted&&pinRequest===q&&next<jobs.length){
+                const job=jobs[next++];
+                const loaded=await loadChunk(job.key,signal,"high");
+                if(signal.aborted||pinRequest!==q)return;
+                const bytes=cache.get(job.key);
+                if(!loaded||!bytes||!pack.pin(job.slot,job.index,bytes)){
+                    stats.failures++;ok=false;continue;
+                }
+                stats.loadedChunks++;
+                if(Module.gameScreen==="ScreenGameplay")stats.gameplayChunks++;
+            }
+        };
+        await Promise.all(Array.from({length:Math.min(3,jobs.length)},run));
+        return ok&&!signal.aborted&&pinRequest===q;
+    }
+    function keepStreaming(q){
+        if(pinRequest!==q||q.controller.signal.aborted)return;
+        q.streamTimer=setTimeout(async()=>{
+            try{await refillStream(q);}finally{keepStreaming(q);}
+        },250);
+    }
     pages.prepareSong=(song,music,chart,refs=[])=>{
         const dir=normalize(song);
         if(!dir)return 1;
@@ -420,7 +474,26 @@ function installPrefetch(pages) {
             }
             const request=pinRequest={dir,keys,slots,full,ready:false,running:false,retry:0,
                 controller:new AbortController(),started:performance.now(),
-                fetched:0,reused:0,failures:0};
+                fetched:0,reused:0,failures:0,streamTimer:null};
+            const media=unique([audio,...referenceFiles.filter(streamed),...songFiles.filter(streamed)])
+                .filter(p=>indices([p],2049).some(key=>!reserved.has(key)));
+            if(media.length){
+                if(!Module._OpenITGPrepareStreamPack?.()||!pages.streamPack){
+                    pages.cancelSong();return -1;
+                }
+                request.media=media.slice(0,4).map((p,i,arr)=>{
+                    const [start,size]=m.files[p];
+                    const first=Math.floor(start/m.chunkSize),last=Math.floor((start+size-1)/m.chunkSize);
+                    return {start,size,first,last,slot:Math.floor(i*16/arr.length),
+                        capacity:Math.floor((i+1)*16/arr.length)-Math.floor(i*16/arr.length),
+                        cursor:first,observed:performance.now(),rate:0};
+                });
+                request.reserved=reserved;
+                request.streamConfigured=false;
+                io.streamPreparation={capacityBytes:16*m.chunkSize,files:request.media.length,
+                    omittedFiles:media.length-request.media.length,loadedChunks:0,
+                    gameplayChunks:0,failures:0,ready:false};
+            }
             io.songPreparation={dir,coverage:full?"complete-directory":"partial",requiredChunks:allKeys.length,
                 reservedChunks:keys.length,routeChunks:routeKeys.length,
                 reservedRouteChunks:routeKeys.filter(k=>reserved.has(k)).length,
@@ -447,10 +520,13 @@ function installPrefetch(pages) {
                 if(wasCached)q.reused++;else q.fetched+=bytes.length;
             }
         };
-        Promise.all(Array.from({length:Math.min(3,q.keys.length)},run)).finally(()=>{
+        Promise.all(Array.from({length:Math.min(3,q.keys.length)},run)).then(async()=>{
             if(signal.aborted||pinRequest!==q)return;
+            const fixedReady=q.keys.every((key,i)=>pack.has(q.slots[i],Number(key.slice(prefix.length,-4))));
+            q.ready=fixedReady&&(!q.media||await refillStream(q));
+            if(signal.aborted||pinRequest!==q)return;
+            if(q.media){io.streamPreparation.ready=q.ready;if(q.ready)keepStreaming(q);}
             q.running=false;
-            q.ready=q.keys.every((key,i)=>pack.has(q.slots[i],Number(key.slice(prefix.length,-4))));
             q.retry=performance.now()+500;
             Object.assign(io.songPreparation,{ready:q.ready,bytes:q.fetched,reusedChunks:q.reused,
                 failures:q.failures,elapsedMs:performance.now()-q.started});
@@ -459,7 +535,7 @@ function installPrefetch(pages) {
     };
     pages.prioritize=(screen,song)=>{
         cancel();
-        if(pinRequest&&!pinRequest.ready&&screen!=="ScreenStage"&&screen!=="ScreenGameplay"&&
+        if(pinRequest&&(pinRequest.media||!pinRequest.ready)&&screen!=="ScreenStage"&&screen!=="ScreenGameplay"&&screen!=="ScreenBranchStage"&&
             (screen!=="ScreenSelectMusic"||normalize(song||"")!==pinRequest.dir))
             pages.cancelSong();
         if(screen!=="ScreenSelectMusic"||!song||pinRequest?.dir===normalize(song))return;

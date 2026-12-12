@@ -50,11 +50,18 @@ const int PIN_PACK_SLOTS = 32;
 alignas(4) int32_t pinnedPackControl[PIN_PACK_SLOTS*2+2];
 unsigned char *pinnedPackBytes = NULL;
 
+// A separate rolling reservation for media exceeding the fixed song pins.
+const int STREAM_PACK_SLOTS = 16;
+const int STREAM_PACK_FILES = 4;
+alignas(4) int32_t streamPackControl[STREAM_PACK_SLOTS*2+2+STREAM_PACK_FILES*5];
+unsigned char *streamPackBytes = NULL;
+
 EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
-                                   int slots, int chunkSize, double packSize), {
-    if (!storage || globalThis.openitgPinnedPack) return;
+                                   int slots, int chunkSize, double packSize, int streaming), {
+    const name=streaming?"openitgStreamPack":"openitgPinnedPack";
+    if (!storage || globalThis[name]) return;
     if (!(HEAPU8.buffer instanceof SharedArrayBuffer)) return;
-    const words=new Int32Array(HEAPU8.buffer,control,slots*2+2);
+    const words=new Int32Array(HEAPU8.buffer,control,slots*2+2+(streaming?20:0));
     const data=new Uint8Array(HEAPU8.buffer,storage,slots*chunkSize);
     const main=typeof Window!=="undefined";
     const length=index=>Number.isSafeInteger(index)&&index>=0?
@@ -89,12 +96,52 @@ EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
         }
         return false;
     }
-    const pinned=globalThis.openitgPinnedPack={pin,has,read,snapshot(){
+    const base=slots*2+2;
+    function configure(ranges){
+        if(!streaming||!main)return false;
+        // The small descriptor lock never spans a copy or I/O operation.
+        for(let i=0;i<4;i++)if(Atomics.compareExchange(words,base+i*5,0,1)!==0){
+            for(let j=0;j<i;j++)Atomics.store(words,base+j*5,0);
+            return false;
+        }
+        try{
+            for(let i=0;i<4;i++){
+                const h=base+i*5,r=ranges[i];
+                const start=r?Math.floor(r[0]/chunkSize)+1:0;
+                Atomics.store(words,h+1,start);
+                Atomics.store(words,h+2,r?r[0]%chunkSize:0);
+                Atomics.store(words,h+3,r?Math.floor((r[0]+r[1]-1)/chunkSize)+1:0);
+                Atomics.store(words,h+4,start);
+            }
+        }finally{for(let i=0;i<4;i++)Atomics.store(words,base+i*5,0);}
+        return true;
+    }
+    function note(fileStart,index){
+        if(!streaming||fileStart<0)return;
+        const tag=Math.floor(fileStart/chunkSize)+1,offset=fileStart%chunkSize;
+        for(let i=0;i<4;i++){
+            const h=base+i*5;
+            if(Atomics.load(words,h+1)!==tag||Atomics.load(words,h+2)!==offset)continue;
+            if(Atomics.compareExchange(words,h,0,1)!==0)continue;
+            try{
+                if(Atomics.load(words,h+1)!==tag||Atomics.load(words,h+2)!==offset)continue;
+                const end=Atomics.load(words,h+3),old=Atomics.load(words,h+4);
+                // Ignore isolated decoder end-of-file probes. A subsequent
+                // sequential read advances the real playback cursor.
+                if(index+1>=tag&&index+1<=end&&!(index+1===end&&old<end-2))
+                    Atomics.store(words,h+4,index+1);
+            }finally{Atomics.store(words,h,0);}
+        }
+    }
+    function cursors(){
+        return Array.from({length:4},(_,i)=>Atomics.load(words,base+i*5+4)-1);
+    }
+    const pinned=globalThis[name]={pin,has,read,configure,note,cursors,snapshot(){
         return {slots,capacityBytes:slots*chunkSize,
             mainHits:Atomics.load(words,slots*2)>>>0,
             workerHits:Atomics.load(words,slots*2+1)>>>0};
     }};
-    if(main&&globalThis.openitgPages)globalThis.openitgPages.pinnedPack=pinned;
+    if(main&&globalThis.openitgPages)globalThis.openitgPages[streaming?"streamPack":"pinnedPack"]=pinned;
 });
 
 EM_JS(void, BrowserInitSharedPack, (int32_t *control, unsigned char *storage,
@@ -200,7 +247,7 @@ EM_JS(void, BrowserPagesPersist, (int type, const char *path, const char *target
 });
 
 EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
-                                     double packSize, double start, int count, void *dest, int sharedOnly), {
+                                     double packSize, double start, int count, void *dest, int sharedOnly, double fileStart), {
     try {
         const cache = globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks = new Map());
         const prefix = "packs/" + UTF8ToString(version) + "/";
@@ -208,6 +255,7 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
         const pages = main ? globalThis.openitgPages : null;
         const shared = globalThis.openitgSharedPack;
         const pinned = globalThis.openitgPinnedPack;
+        const stream = globalThis.openitgStreamPack;
         if(!Number.isSafeInteger(start)||start<0||count<0||start+count>packSize)return -1;
         let done = 0;
         while (done < count) {
@@ -219,7 +267,9 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
             if(requested<=0)return -1;
             let bytes = sharedOnly ? null : cache.get(key);
             if(!sharedOnly)pages?.noteChunkRead?.(key,bytes);
-            if(!sharedOnly&&pinned?.read(index,relative,requested,dest+done)) {
+            if(!sharedOnly)stream?.note(fileStart,index);
+            if(!sharedOnly&&(pinned?.read(index,relative,requested,dest+done)||
+                stream?.read(index,relative,requested,dest+done))) {
                 done+=requested;
                 continue;
             }
@@ -277,15 +327,17 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
 });
 
 int BrowserReadPagesRange(const char *version, int chunkSize, double packSize,
-                          double start, int count, void *dest, int sharedOnly = 0)
+                          double start, int count, void *dest, int sharedOnly = 0, double fileStart = -1)
 {
     if (sharedPackBytes)
         BrowserInitSharedPack(sharedPackControl, sharedPackBytes, SHARED_PACK_SLOTS,
                               chunkSize, packSize, version);
     unsigned char *pinned = __atomic_load_n(&pinnedPackBytes, __ATOMIC_ACQUIRE);
     if(pinned)
-        BrowserInitPinnedPack(pinnedPackControl,pinned,PIN_PACK_SLOTS,chunkSize,packSize);
-    return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly);
+        BrowserInitPinnedPack(pinnedPackControl,pinned,PIN_PACK_SLOTS,chunkSize,packSize,0);
+    unsigned char *stream=__atomic_load_n(&streamPackBytes,__ATOMIC_ACQUIRE);
+    if(stream)BrowserInitPinnedPack(streamPackControl,stream,STREAM_PACK_SLOTS,chunkSize,packSize,1);
+    return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly,fileStart);
 }
 
 // Diagnostics-only, bounded actual pthread read. The worker must use the
@@ -729,7 +781,7 @@ protected:
                     BrowserTraceNativeRange(m_entry.path.c_str(),start,length);
                 const int read = g_pages ?
                     (m_entry.state ? m_db->ReadPagesState(m_entry.path, start, length, &m_block[0]) :
-                     BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, g_pagesPackSize, m_entry.packOffset + start, length, &m_block[0])) :
+                     BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, g_pagesPackSize, m_entry.packOffset + start, length, &m_block[0], 0, m_entry.packOffset)) :
                     BrowserReadRange(m_entry.path, m_entry.state, start, length, m_entry.size, &m_block[0]);
                 if (read != length) {
 					m_blockStart = -1;
@@ -814,7 +866,20 @@ extern "C" EMSCRIPTEN_KEEPALIVE int OpenITGPreparePinnedPack()
         if(!pinned)return 0;
         __atomic_store_n(&pinnedPackBytes,pinned,__ATOMIC_RELEASE);
     }
-    BrowserInitPinnedPack(pinnedPackControl,pinned,PIN_PACK_SLOTS,g_pagesChunkSize,g_pagesPackSize);
+    BrowserInitPinnedPack(pinnedPackControl,pinned,PIN_PACK_SLOTS,g_pagesChunkSize,g_pagesPackSize,0);
+    return 1;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int OpenITGPrepareStreamPack()
+{
+    if(!g_pages)return 0;
+    unsigned char *stream=__atomic_load_n(&streamPackBytes,__ATOMIC_ACQUIRE);
+    if(!stream){
+        stream=static_cast<unsigned char *>(malloc(size_t(STREAM_PACK_SLOTS)*SHARED_PACK_CHUNK));
+        if(!stream)return 0;
+        __atomic_store_n(&streamPackBytes,stream,__ATOMIC_RELEASE);
+    }
+    BrowserInitPinnedPack(streamPackControl,stream,STREAM_PACK_SLOTS,g_pagesChunkSize,g_pagesPackSize,1);
     return 1;
 }
 
