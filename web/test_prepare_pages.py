@@ -6,7 +6,7 @@ import unittest
 
 from prepare_pages import (merge_songs, pack, CHUNK_SIZE, strip_wasm_debug,
                            package_engine, publish, native_cache_path, repack_native_cache,
-                           write_startup_plan, validate_native_cache_index)
+                           write_startup_plan, validate_native_cache_index, remap_screen_ranges)
 import hashlib
 
 
@@ -154,6 +154,17 @@ class TestPagesSongs(unittest.TestCase):
             for bad in ([], [0, 0], [-1], [99], [True], ["0"], list(range(25))):
                 with self.assertRaises(ValueError):
                     write_startup_plan(site, bad)
+
+    def test_screen_ranges_remap_to_changed_pack_offsets(self):
+        trace = {"ScreenGameplay": [["Themes/home/asset.png", 4, 8]]}
+        first = {"files": {"Themes/home/asset.png": [CHUNK_SIZE-8, 24]}}
+        second = {"files": {"Themes/home/asset.png": [2*CHUNK_SIZE+20, 24]}}
+        self.assertEqual(remap_screen_ranges(first, trace), {"ScreenGameplay": [0, 1]})
+        self.assertEqual(remap_screen_ranges(second, trace), {"ScreenGameplay": [2]})
+        for row in (["Themes/home/asset.png", 20, 8], ["Songs/Pack/Song/music.ogg", 0, 1],
+                    ["Themes/home/missing.png", 0, 1]):
+            with self.assertRaises(ValueError):
+                remap_screen_ranges(first, {"ScreenGameplay":[row]})
 
     def test_engine_debug_stripping_and_chunk_integrity(self):
         def custom(name, data):

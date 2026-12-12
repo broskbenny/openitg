@@ -18,6 +18,22 @@
  */
 
 #include "global.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_JS(int, BrowserScreenDependenciesReady, (const char *name), {
+    return globalThis.openitgPages?.prepareScreen?.(UTF8ToString(name))===false?0:1;
+});
+EM_JS(void, BrowserScreenTraceBegin, (const char *name), {
+    globalThis.openitgPages?.traceScreenBegin?.(UTF8ToString(name));
+});
+EM_JS(void, BrowserScreenTraceEnd, (), {
+    globalThis.openitgPages?.traceScreenEnd?.();
+});
+struct BrowserScreenTrace {
+    BrowserScreenTrace(const CString &name) { BrowserScreenTraceBegin(name.c_str()); }
+    ~BrowserScreenTrace() { BrowserScreenTraceEnd(); }
+};
+#endif
 #include "PrefsManager.h"
 #include "RageLog.h"
 #include "GameSoundManager.h"
@@ -156,6 +172,9 @@ void ScreenManager::Update( float fDeltaTime )
 	ASSERT( !m_ScreenStack.empty() || m_sDelayedScreen != "" );	// Why play the game if there is nothing showing?
 
 	Screen* pScreen = m_ScreenStack.empty() ? NULL : GetTopScreen();
+#ifdef __EMSCRIPTEN__
+    BrowserScreenTrace trace(pScreen?pScreen->GetName():CString(""));
+#endif
 
 	bool bFirstUpdate = pScreen && pScreen->IsFirstUpdate();
 
@@ -191,6 +210,10 @@ void ScreenManager::Update( float fDeltaTime )
         if(SONGMAN->BrowserLibraryPending() &&
             m_sDelayedScreen!="ScreenTitleMenu" && m_sDelayedScreen!="ScreenSelectStyle2" &&
             m_sDelayedScreen!="ScreenExit")return;
+        // Only gate measured, ordinary menu transitions here. Branch
+        // constructors may recursively change screens; do not defer them.
+        if((m_sDelayedScreen=="ScreenSelectStyle2"||m_sDelayedScreen=="ScreenSelectMusic")&&
+            !BrowserScreenReady(m_sDelayedScreen))return;
 #endif
 		/* We have a screen to display.  Delete the current screens and load it. */
 		ClearScreenStack();
@@ -217,6 +240,10 @@ void ScreenManager::Draw()
 
 	if( !DISPLAY->BeginFrame() )
 		return;
+#ifdef __EMSCRIPTEN__
+    Screen *top=GetTopScreen();
+    BrowserScreenTrace trace(top?top->GetName():CString(""));
+#endif
 
 	m_pSharedBGA->Draw();
 
@@ -266,6 +293,9 @@ void ScreenManager::Input( const DeviceInput& DeviceI, const InputEventType type
 /* Just create a new screen; don't do any associated cleanup. */
 Screen* ScreenManager::MakeNewScreenInternal( const CString &sScreenName )
 {
+#ifdef __EMSCRIPTEN__
+    BrowserScreenTrace trace(sScreenName);
+#endif
 	LOG->Trace( "ScreenManager::MakeNewScreenInternal( %s )", sScreenName.c_str() );
 	RageTimer t;
 	LOG->Trace( "Loading screen name '%s'", sScreenName.c_str() );
@@ -309,6 +339,13 @@ Screen* ScreenManager::MakeNewScreen( const CString &sScreenName )
 
 	return ret;
 }
+
+#ifdef __EMSCRIPTEN__
+bool ScreenManager::BrowserScreenReady(const CString &name)
+{
+    return BrowserScreenDependenciesReady(name.c_str())!=0;
+}
+#endif
 
 void ScreenManager::PrepareScreen( const CString &sScreenName )
 {
@@ -384,6 +421,9 @@ void ScreenManager::SetNewScreen( const CString &sScreenName )
         if(SONGMAN->BrowserLibraryPending() && !m_ScreenStack.empty() &&
             sScreenName!="ScreenTitleMenu" && sScreenName!="ScreenSelectStyle2" &&
             sScreenName!="ScreenExit")return;
+        if(!m_ScreenStack.empty()&&
+            (sScreenName=="ScreenSelectStyle2"||sScreenName=="ScreenSelectMusic")&&
+            !BrowserScreenReady(sScreenName))return;
 #endif
 		LoadDelayedScreen();
     }
@@ -396,6 +436,9 @@ void ScreenManager::LoadDelayedScreen()
 retry:
 	CString sScreenName = m_sDelayedScreen;
 	m_sDelayedScreen = "";
+#ifdef __EMSCRIPTEN__
+    BrowserScreenTrace trace(sScreenName);
+#endif
 
 	Screen* pOldTopScreen = m_ScreenStack.empty() ? NULL : m_ScreenStack.back();
 

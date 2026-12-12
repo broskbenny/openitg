@@ -95,6 +95,13 @@ void ScreenStage::HandleScreenMessage( const ScreenMessage SM )
 {
 	if( SM == SM_PrepScreen )
 	{
+#ifdef __EMSCRIPTEN__
+        if(!SCREENMAN->BrowserScreenReady(NEXT_SCREEN)) {
+            m_browserPrepPending=true;
+            return;
+        }
+        m_browserPrepPending=false;
+#endif
 		RageTimer length;
 		SCREENMAN->PrepareScreen( NEXT_SCREEN );
 		float fScreenLoadSeconds = length.GetDeltaTime();
@@ -132,6 +139,10 @@ void ScreenStage::Update( float fDeltaTime )
 	}
 
 	Screen::Update( fDeltaTime );
+#ifdef __EMSCRIPTEN__
+    if(m_browserPrepPending&&SCREENMAN->BrowserScreenReady(NEXT_SCREEN))
+        HandleScreenMessage(SM_PrepScreen);
+#endif
 }
 
 void ScreenStage::MenuBack( PlayerNumber pn )
@@ -142,6 +153,9 @@ void ScreenStage::MenuBack( PlayerNumber pn )
 	if( !ALLOW_BACK )
 		return;
 	
+#ifdef __EMSCRIPTEN__
+    m_browserPrepPending=false;
+#endif
 	this->ClearMessageQueue();
 	m_Cancel.StartTransitioning( SM_GoToPrevScreen );
 

@@ -33,6 +33,9 @@ private:
 	Sprite m_sprCharacterIcon[NUM_PLAYERS];
 
 	bool			m_bZeroDeltaOnNextUpdate;
+#ifdef __EMSCRIPTEN__
+    bool m_browserPrepPending=false;
+#endif
 };
 
 #endif

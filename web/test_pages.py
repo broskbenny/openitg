@@ -236,6 +236,8 @@ def run(site, output):
                     play_link.send("Network.emulateNetworkConditions", {
                         "offline":False,"latency":180,"downloadThroughput":768*1024,
                         "uploadThroughput":256*1024})
+                    transition_before = page.evaluate("() => ({...openitgPerformance.io})")
+                    assert page.evaluate("() => openitgPages.manifest.screenChunks.ScreenGameplay.length > 0")
                     select_start = time.monotonic()
                     for _ in range(4):
                         if page.evaluate("() => window.openitgDiagnostics.screen") != "ScreenSelectMusic":
@@ -248,6 +250,15 @@ def run(site, output):
                     assert result["song_preparation"]["ready"], result["song_preparation"]
                     assert result["song_preparation"]["coverage"] == "complete-directory", result["song_preparation"]
                     assert 0 < result["song_preparation"]["reservedChunks"] <= 32
+                    assert result["song_preparation"]["routeChunks"] > 0
+                    assert result["song_preparation"]["reservedRouteChunks"] == result["song_preparation"]["routeChunks"]
+                    transition_after = page.evaluate("() => ({...openitgPerformance.io})")
+                    result["transition_io"] = {"misses":transition_after["mainMisses"]-transition_before["mainMisses"],
+                        "wait_ms":transition_after["mainWaitMs"]-transition_before["mainWaitMs"],
+                        "screen_preparation":transition_after.get("screenPreparation"),
+                        "screen_misses":transition_after.get("screenMisses")}
+                    print("Confirmed stage transition:",json.dumps(result["transition_io"]),flush=True)
+                    assert result["transition_io"]["misses"] == 0, result["transition_io"]
                     result["pinned_before"] = page.evaluate("() => openitgPages.pinnedPack.snapshot()")
                     assert result["pinned_before"]["capacityBytes"] == 32*1024*1024
                     baseline = page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
@@ -318,6 +329,8 @@ def run(site, output):
                     result["shared_pack_gameplay"] = page.evaluate("() => openitgPages.sharedPack.snapshot()")
                     print("Shared pack gameplay:", json.dumps(result["shared_pack_gameplay"]), flush=True)
                     print("Native gameplay performance:", json.dumps(result["performance"]["gameplay"]), flush=True)
+                    costs = result["performance"]["gameplay"]["cpuCosts"]
+                    assert costs["samples"] > 0 and costs["drawMs"] > 0, costs
                     assert result["performance"]["gameplay"]["frames"] > 0
                     assert not errors, errors
                     page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)

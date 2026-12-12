@@ -1717,6 +1717,15 @@ EM_JS(void, BrowserPresentFrame, (const char *screen, const char *song), {
                             song ? UTF8ToString(song) : "");
 });
 static bool g_bBrowserDiagnostics = false;
+EM_JS(void, BrowserFrameCosts, (double update, double input, double draw), {
+    if(Module.gameScreen!=="ScreenGameplay")return;
+    const g=globalThis.openitgPerformance.gameplay;
+    const c=g.cpuCosts||(g.cpuCosts={samples:0,updateMs:0,inputMs:0,drawMs:0,maxUpdateMs:0,maxInputMs:0,maxDrawMs:0});
+    c.samples++;c.updateMs+=update;c.inputMs+=input;c.drawMs+=draw;
+    c.maxUpdateMs=Math.max(c.maxUpdateMs,update);
+    c.maxInputMs=Math.max(c.maxInputMs,input);
+    c.maxDrawMs=Math.max(c.maxDrawMs,draw);
+});
 #endif
 
 static void HandleInputEvents(float fDeltaTime)
@@ -1831,6 +1840,9 @@ static void CheckSkips( float fDeltaTime )
 
 static void GameFrame( RageTimer &timer )
 {
+#ifdef __EMSCRIPTEN__
+    RageTimer browserFrameCost;
+#endif
 	/*
 	 * Update
 	 */
@@ -1880,7 +1892,13 @@ static void GameFrame( RageTimer &timer )
 	NSMAN->Update( fDeltaTime );
 
 	/* Important:  Process input AFTER updating game logic, or input will be acting on song beat from last frame */
+#ifdef __EMSCRIPTEN__
+    const double browserUpdateMs=browserFrameCost.GetDeltaTime()*1000.0;
+#endif
 	HandleInputEvents( fDeltaTime );
+#ifdef __EMSCRIPTEN__
+    const double browserInputMs=browserFrameCost.GetDeltaTime()*1000.0;
+#endif
 
 	LIGHTSMAN->Update( fDeltaTime );
 	HOOKS->Update( fDeltaTime );
@@ -1888,7 +1906,14 @@ static void GameFrame( RageTimer &timer )
 	/*
 	 * Render
 	 */
+#ifdef __EMSCRIPTEN__
+    const double browserOtherMs=browserFrameCost.GetDeltaTime()*1000.0;
+#endif
 	SCREENMAN->Draw();
+#ifdef __EMSCRIPTEN__
+    if(g_bBrowserDiagnostics)
+        BrowserFrameCosts(browserUpdateMs+browserOtherMs,browserInputMs,browserFrameCost.GetDeltaTime()*1000.0);
+#endif
 }
 
 #ifdef __EMSCRIPTEN__

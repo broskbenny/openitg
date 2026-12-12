@@ -257,7 +257,38 @@ def repack_native_cache(content, output):
         shutil.rmtree(output / "packs" / previous["version"])
 
 
-def write_startup_plan(output, chunks, library_tasks=None):
+def remap_screen_ranges(manifest, traces):
+    """Translate native file-relative reads into this pack's chunk numbers."""
+    files = {name.casefold(): (offset, size)
+             for name, (offset, size) in manifest["files"].items()}
+    result = {}
+    for screen, rows in traces.items():
+        if not isinstance(screen, str) or not screen or not isinstance(rows, list) or len(rows) > 4096:
+            raise ValueError("Invalid native screen trace")
+        keys = {}
+        for row in rows:
+            if not isinstance(row, list) or len(row) != 3:
+                raise ValueError("Invalid native screen range")
+            name, start, length = row
+            if (not isinstance(name, str) or name.casefold().split("/")[0] not in
+                    ("themes", "noteskins", "characters", "announcers", "data", "bganimations", "randommovies") or
+                    type(start) is not int or type(length) is not int or start < 0 or length <= 0):
+                raise ValueError("Invalid native screen range")
+            if name.casefold() not in files:
+                raise ValueError("Native screen dependency missing: " + name)
+            offset, size = files[name.casefold()]
+            if start + length > size:
+                raise ValueError("Native screen range exceeds file: " + name)
+            first, last = (offset + start)//CHUNK_SIZE, (offset + start + length - 1)//CHUNK_SIZE
+            for index in range(first, last+1):
+                keys[index] = None
+        if len(keys) > 24:
+            print(f"Native screen trace {screen}: {len(keys)} chunks, bounded to 24", flush=True)
+        result[screen] = list(keys)[:24]
+    return result
+
+
+def write_startup_plan(output, chunks, library_tasks=None, screen_ranges=None):
     """Attach the exact measured native cold-boot chunk order to this pack."""
     path = output / "demo-manifest.json"
     manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -276,6 +307,9 @@ def write_startup_plan(output, chunks, library_tasks=None):
                     len(set(values)) != len(values)):
                 raise ValueError("Invalid native library task trace")
         manifest["libraryTasks"] = library_tasks
+    if screen_ranges is not None:
+        manifest["screenChunks"] = remap_screen_ranges(manifest, screen_ranges)
+        print("Native screen dependency plans:", json.dumps(manifest["screenChunks"]), flush=True)
     path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")),
                     encoding="utf-8")
     print(f"Native startup prefetch plan: {chunks}", flush=True)
@@ -289,7 +323,7 @@ class CacheHost(SimpleHTTPRequestHandler):
             super().log_message(fmt, *args)
 
 
-def native_cache_boot(browser, url, content=None):
+def native_cache_boot(browser, url, content=None, trace_screens=False):
     """Run the exact Pages engine in a fresh, isolated browser context.
 
     The first pass exports only generated cache files. The second pass
@@ -312,7 +346,7 @@ def native_cache_boot(browser, url, content=None):
     page.on("console", console)
     started = time.monotonic()
     try:
-        page.goto(url, wait_until="commit")
+        page.goto(url + ("?assettrace=1" if trace_screens else ""), wait_until="commit")
         page.wait_for_function(
             """() => window.Module?.gameScreen === 'ScreenTitleMenu' ||
                       window.openitgPagesError || window.openitgPages?.error""",
@@ -348,7 +382,38 @@ def native_cache_boot(browser, url, content=None):
             stats["startup_chunks"] = page.evaluate("() => openitgPages.startupChunks")
             stats["published_plan"] = page.evaluate("() => openitgPages.manifest.startupChunks")
             print("Native cached boot:", json.dumps(stats), flush=True)
-            return stats["startup_chunks"], page.evaluate("() => openitgPages.libraryTraces")
+            library_traces = page.evaluate("() => openitgPages.libraryTraces")
+            screen_ranges = None
+            if trace_screens:
+                # The verification pack has one deterministic imported song.
+                # Follow the same real two-player native route as gameplay CI.
+                def key(name):
+                    page.keyboard.press(name, delay=80)
+                    page.wait_for_timeout(500)
+                key("Enter")
+                page.wait_for_function("() => Module.gameScreen === 'ScreenSelectStyle2'", timeout=60000)
+                page.wait_for_timeout(1200)
+                key("ArrowRight")
+                key("Enter")
+                page.wait_for_function("() => Module.gameScreen === 'ScreenSelectMusic'", timeout=60000)
+                page.wait_for_timeout(1200)
+                for _ in range(4):
+                    if page.evaluate("() => Module.gameScreen") != "ScreenSelectMusic":
+                        break
+                    key("Enter")
+                    page.wait_for_timeout(2200)
+                page.wait_for_function("() => Module.gameScreen === 'ScreenGameplay'", timeout=90000)
+                # Record initial native gameplay asset reads, including
+                # first updates/draws after the prepared screen is installed.
+                page.wait_for_timeout(2000)
+                screen_ranges = page.evaluate("() => openitgPages.screenRanges")
+                if not screen_ranges.get("ScreenGameplay") or not screen_ranges.get("ScreenSelectMusic"):
+                    raise RuntimeError("Incomplete native screen range trace")
+                if errors or page.evaluate("() => openitgPages.error"):
+                    raise RuntimeError("Native screen trace failed: " + str(errors + recent))
+                print("Native screen range counts:", json.dumps(
+                    {name:len(rows) for name, rows in screen_ranges.items()}), flush=True)
+            return stats["startup_chunks"], library_traces, screen_ranges
         names = {name.lower() for name, _ in cache}
         if ("cache/index.cache" not in names or
                 "cache/banners.cache" not in names or
@@ -379,7 +444,7 @@ def native_cache_boot(browser, url, content=None):
         context.close()
 
 
-def publish_with_native_cache(build, content, output):
+def publish_with_native_cache(build, content, output, trace_screens=False, screen_ranges=None):
     publish(build, content, output)
     # Use the same immutable manifest metadata and native WASM engine as
     # the public client. A loopback file-server scan would hash mtimes
@@ -396,12 +461,15 @@ def publish_with_native_cache(build, content, output):
                     url = f"http://127.0.0.1:{server.server_port}/"
                     native_cache_boot(browser, url, content)
                     repack_native_cache(content, output)
-                    trace, library_tasks = native_cache_boot(browser, url)
-                    write_startup_plan(output, trace, library_tasks)
+                    trace, library_tasks, measured_screens = native_cache_boot(
+                        browser, url, trace_screens=trace_screens)
+                    if measured_screens is not None:
+                        screen_ranges = measured_screens
+                    write_startup_plan(output, trace, library_tasks, screen_ranges)
                     # Verify the exact published trace in a third fresh
                     # context, after it actually exists in the manifest.
                     # The prior cached pass is the same-host no-plan baseline.
-                    planned_trace, _ = native_cache_boot(browser, url)
+                    planned_trace, _, _ = native_cache_boot(browser, url)
                     if not set(trace) & set(planned_trace):
                         raise RuntimeError("Published startup plan did not match native reads")
                 finally:
@@ -409,6 +477,7 @@ def publish_with_native_cache(build, content, output):
         finally:
             server.shutdown()
             thread.join(timeout=5)
+    return screen_ranges
 
 
 def prepare(build, assets, output, songs, verification_output=None, native_cache=False):
@@ -422,14 +491,21 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
         # make the automated gameplay test select a different track.
         (tmp / "demo" / "Songs").rename(tmp / "verification-songs")
         merge_songs(tmp / "verification-songs", tmp / "demo" / "Songs")
-        publisher = publish_with_native_cache if native_cache else publish
+        screen_ranges = None
         if verification_output is not None:
-            publisher(build, tmp / "demo", verification_output)
+            if native_cache:
+                screen_ranges = publish_with_native_cache(build, tmp / "demo", verification_output,
+                                                          trace_screens=True)
+            else:
+                publish(build, tmp / "demo", verification_output)
             # Rebuild against the exact merged public library in its own
             # fresh state. Do not mix verification and public cache indexes.
             shutil.rmtree(tmp / "demo" / "Cache", ignore_errors=True)
         merge_songs(songs, tmp / "demo" / "Songs")
-        publisher(build, tmp / "demo", output)
+        if native_cache:
+            publish_with_native_cache(build, tmp / "demo", output, screen_ranges=screen_ranges)
+        else:
+            publish(build, tmp / "demo", output)
 
 
 if __name__ == "__main__":

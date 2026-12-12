@@ -242,6 +242,7 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
                         const elapsed=performance.now()-started;
                         io.mainMisses++;io.mainWaitMs+=elapsed;
                         io.maxMainWaitMs=Math.max(io.maxMainWaitMs,elapsed);
+                        pages?.noteScreenMiss?.(index,elapsed);
                         if(Module.gameScreen==="ScreenGameplay") {
                             io.mainGameplayMisses++;io.mainGameplayWaitMs+=elapsed;
                         }
@@ -685,6 +686,13 @@ public:
 
 BrowserFilenameDB *g_pagesDB = NULL;
 
+// Publication records the actual file-relative ranges rather than pack
+// offsets, so shared theme dependencies can be remapped to another library.
+EM_JS(void, BrowserTraceNativeRange, (const char *path, int offset, int count), {
+    if(typeof Window!=="undefined"&&globalThis.openitgPages?.traceNativeRange)
+        globalThis.openitgPages.traceNativeRange(UTF8ToString(path),offset,count);
+});
+
 class HTTPReadFile : public RageFileObj
 {
     BrowserFilenameDB *m_db;
@@ -712,6 +720,8 @@ protected:
 			if (start != m_blockStart) {
 				const int length = min(RANGE_BYTES, m_entry.size - start);
 				m_block.resize(length);
+                if(g_pages&&!m_entry.state)
+                    BrowserTraceNativeRange(m_entry.path.c_str(),start,length);
                 const int read = g_pages ?
                     (m_entry.state ? m_db->ReadPagesState(m_entry.path, start, length, &m_block[0]) :
                      BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, g_pagesPackSize, m_entry.packOffset + start, length, &m_block[0])) :

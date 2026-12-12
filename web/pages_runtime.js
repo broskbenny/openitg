@@ -123,6 +123,33 @@ function installPrefetch(pages) {
     const libraryTraces=Object.create(null), libraryPlan=m.libraryTasks||{};
     let taskKey=null,taskReads=null,taskRequest=null;
     const inFlight=new Map();
+    const screenStack=[], screenRanges=Object.create(null), screenRangeSets=new Map();
+    // Keep detailed file tracing publication-only. Normal users receive
+    // version-specific chunk plans, not unbounded per-frame trace data.
+    const traceEnabled=new URLSearchParams(location.search).has("assettrace");
+    if(traceEnabled){
+        pages.screenRanges=screenRanges;
+        pages.traceScreenBegin=name=>screenStack.push(name);
+        pages.traceScreenEnd=()=>screenStack.pop();
+        pages.traceNativeRange=(path,offset,length)=>{
+            if(taskKey!==null||startup)return;
+            const name=screenStack.at(-1)||Module.gameScreen;
+            const file=path.replace(/^\/+|\/+$/g,"").replace(/\/+/g,"/");
+            if(!name||!/^(Themes|NoteSkins|Characters|Announcers|Data|BGAnimations|RandomMovies)\//i.test(file))return;
+            const rows=screenRanges[name]||(screenRanges[name]=[]);
+            const seen=screenRangeSets.get(name)||new Set();
+            screenRangeSets.set(name,seen);
+            const key=file+":"+offset+":"+length;
+            if(rows.length<4096&&!seen.has(key)){seen.add(key);rows.push([file,offset,length]);}
+        };
+    }
+    pages.noteScreenMiss=(index,ms)=>{
+        const name=screenStack.at(-1)||Module.gameScreen||"core";
+        const table=io.screenMisses||(io.screenMisses=Object.create(null));
+        const row=table[name]||(table[name]={count:0,waitMs:0,chunks:[]});
+        row.count++;row.waitMs+=ms;
+        if(row.chunks.length<32&&!row.chunks.includes(index))row.chunks.push(index);
+    };
     pages.libraryTraces=libraryTraces;
     pages.beginLibraryTask=key=>{taskKey=key;taskReads=new Set();};
     pages.endLibraryTask=()=>{
@@ -260,7 +287,40 @@ function installPrefetch(pages) {
     // Reserve only a confirmed song, never a library sweep. Song assets
     // use an independently bounded non-evictable shared Wasm reservation.
     // Requests share the same in-flight table as the ordinary cache.
-    let pinRequest=null;
+    let pinRequest=null, screenRequest=null;
+    const screenPlan=m.screenChunks||{};
+    const screenKeys=name=>Array.isArray(screenPlan[name])?
+        [...new Set(screenPlan[name].filter(validIndex).slice(0,24).map(i=>prefix+i+".bin"))]:[];
+    const pinnedHas=key=>{
+        if(!pinRequest?.ready)return false;
+        const slot=pinRequest.keys.indexOf(key);
+        return slot>=0&&pages.pinnedPack?.has(slot,Number(key.slice(prefix.length,-4)));
+    };
+    pages.prepareScreen=name=>{
+        const keys=screenKeys(name),resident=key=>cache.has(key)||pinnedHas(key);
+        if(!keys.length||keys.every(resident)){
+            if(screenRequest?.name===name){
+                const row=io.screenPreparation?.[name];
+                if(row){row.ready=true;row.elapsedMs=performance.now()-screenRequest.started;}
+                screenRequest=null;
+            }
+            return true;
+        }
+        if(screenRequest?.name===name&&(screenRequest.running||performance.now()<screenRequest.retry))return false;
+        const previous=screenRequest?.name===name?screenRequest:null;
+        const q=screenRequest={name,running:true,retry:0,started:previous?.started||performance.now()};
+        cancel();
+        const table=io.screenPreparation||(io.screenPreparation=Object.create(null));
+        table[name]={ready:false,chunks:keys.length,initialMissing:keys.filter(k=>!resident(k)).length};
+        let next=0;
+        const run=async()=>{while(screenRequest===q&&next<keys.length){
+            const key=keys[next++];if(!resident(key))await loadChunk(key,undefined,"high");
+        }};
+        Promise.all(Array.from({length:Math.min(3,keys.length)},run)).finally(()=>{
+            q.running=false;q.retry=performance.now()+500;
+        });
+        return false;
+    };
     // Normalize repeated slashes produced by native root mounts.
     const normalize=path=>path.replace(/\\/g,"/").replace(/\/+/g,"/").replace(/^\/+|\/+$/g,"").toLowerCase();
     pages.cancelSong=()=>{
@@ -281,16 +341,22 @@ function installPrefetch(pages) {
             const chartKeys=indices([cachedChart,...songFiles.filter(p=>/\.(sm|dwi|ssc|ksf|bms)$/i.test(p))].filter(Boolean),2049);
             const allKeys=[...new Set([...audioKeys,...chartKeys,...indices(songFiles,2049)])];
             const full=allKeys.length<=32;
-            // Oversized media retain native streaming, but reserve the
-            // compressed audio prefix and chart first. Never pin >32 MiB.
-            const keys=full?allKeys:[...new Set([
+            // Confirmed regular-song path: preserve all selected media
+            // first, then reserve measured stage/gameplay theme ranges
+            // in the SAME bounded reservation. No extra heap allocation.
+            const routeKeys=[...new Set([...screenKeys("ScreenBranchStage"),
+                ...screenKeys("ScreenStage"),...screenKeys("ScreenGameplay")])];
+            const mediaKeys=full?allKeys:[...new Set([
                 ...audioKeys.slice(0,audioKeys.length<=24?audioKeys.length:8),
                 ...chartKeys,...allKeys.slice(0,32)])].slice(0,32);
+            const keys=[...new Set([...mediaKeys,...routeKeys])].slice(0,32);
             const request=pinRequest={dir,keys,full,ready:false,running:false,retry:0,
                 controller:new AbortController(),started:performance.now(),
                 fetched:0,reused:0,failures:0};
             io.songPreparation={dir,coverage:full?"complete-directory":"partial",requiredChunks:allKeys.length,
-                reservedChunks:keys.length,ready:false,bytes:0,reusedChunks:0,failures:0};
+                reservedChunks:keys.length,routeChunks:routeKeys.length,
+                reservedRouteChunks:routeKeys.filter(k=>keys.includes(k)).length,
+                ready:false,bytes:0,reusedChunks:0,failures:0};
         }
         const q=pinRequest;
         if(q.ready)return 1;

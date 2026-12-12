@@ -53,6 +53,9 @@ public:
 
 	void PrepareScreen( const CString &sScreenName );	// creates and caches screen so that the next call to SetNewScreen for the prep'd screen will be very quick.
 	void DeletePreparedScreens();
+#ifdef __EMSCRIPTEN__
+    bool BrowserScreenReady(const CString &name);
+#endif
 	
 	void SetNewScreen( const CString &sName );
 	void AddNewScreenToTop( const CString &sName );
