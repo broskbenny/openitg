@@ -257,9 +257,74 @@ function installPrefetch(pages) {
         pages.startupChunks=[...startupReads].map(key=>Number(key.slice(prefix.length,-4)));
         try{localStorage.setItem(planKey,JSON.stringify([...new Set([...startupReads,...learned])].slice(0,startupLimit)));}catch(_){}
     };
+    // Reserve only a confirmed song, never a library sweep. Song assets
+    // use an independently bounded non-evictable shared Wasm reservation.
+    // Requests share the same in-flight table as the ordinary cache.
+    let pinRequest=null;
+    // Normalize repeated slashes produced by native root mounts.
+    const normalize=path=>path.replace(/\\/g,"/").replace(/\/+/g,"/").replace(/^\/+|\/+$/g,"").toLowerCase();
+    pages.cancelSong=()=>{
+        if(pinRequest&&!pinRequest.ready)pinRequest.controller.abort();
+        pinRequest=null;
+    };
+    pages.prepareSong=(song,music,chart)=>{
+        const dir=normalize(song);
+        if(!dir)return 1;
+        if(pinRequest?.dir!==dir){
+            pages.cancelSong();cancel();
+            const files=Object.keys(m.files);
+            const find=path=>files.find(p=>normalize(p)===normalize(path));
+            const songFiles=files.filter(p=>normalize(p).startsWith(dir+"/"));
+            const audio=find(music),cachedChart=find(chart);
+            if(!audio||!Module._OpenITGPreparePinnedPack?.()||!pages.pinnedPack)return -1;
+            const audioKeys=indices([audio],2049);
+            const chartKeys=indices([cachedChart,...songFiles.filter(p=>/\.(sm|dwi|ssc|ksf|bms)$/i.test(p))].filter(Boolean),2049);
+            const allKeys=[...new Set([...audioKeys,...chartKeys,...indices(songFiles,2049)])];
+            const full=allKeys.length<=32;
+            // Oversized media retain native streaming, but reserve the
+            // compressed audio prefix and chart first. Never pin >32 MiB.
+            const keys=full?allKeys:[...new Set([
+                ...audioKeys.slice(0,audioKeys.length<=24?audioKeys.length:8),
+                ...chartKeys,...allKeys.slice(0,32)])].slice(0,32);
+            const request=pinRequest={dir,keys,full,ready:false,running:false,retry:0,
+                controller:new AbortController(),started:performance.now(),
+                fetched:0,reused:0,failures:0};
+            io.songPreparation={dir,coverage:full?"complete-directory":"partial",requiredChunks:allKeys.length,
+                reservedChunks:keys.length,ready:false,bytes:0,reusedChunks:0,failures:0};
+        }
+        const q=pinRequest;
+        if(q.ready)return 1;
+        if(q.running||performance.now()<q.retry)return 0;
+        q.running=true;
+        const signal=q.controller.signal,pack=pages.pinnedPack;
+        let next=0;
+        const run=async()=>{
+            while(!signal.aborted&&next<q.keys.length){
+                const slot=next++,key=q.keys[slot],index=Number(key.slice(prefix.length,-4));
+                if(pack.has(slot,index))continue;
+                const wasCached=cache.has(key);
+                const loaded=await loadChunk(key,signal,"high");
+                if(signal.aborted||pinRequest!==q)return;
+                const bytes=cache.get(key);
+                if(!loaded||!bytes||!pack.pin(slot,index,bytes)){q.failures++;continue;}
+                if(wasCached)q.reused++;else q.fetched+=bytes.length;
+            }
+        };
+        Promise.all(Array.from({length:Math.min(3,q.keys.length)},run)).finally(()=>{
+            if(signal.aborted||pinRequest!==q)return;
+            q.running=false;
+            q.ready=q.keys.every((key,slot)=>pack.has(slot,Number(key.slice(prefix.length,-4))));
+            q.retry=performance.now()+500;
+            Object.assign(io.songPreparation,{ready:q.ready,bytes:q.fetched,reusedChunks:q.reused,
+                failures:q.failures,elapsedMs:performance.now()-q.started});
+        });
+        return 0;
+    };
     pages.prioritize=(screen,song)=>{
         cancel();
-        if(screen!=="ScreenSelectMusic"||!song)return;
+        if(pinRequest&&!pinRequest.ready&&(screen!=="ScreenSelectMusic"||normalize(song||"")!==pinRequest.dir))
+            pages.cancelSong();
+        if(screen!=="ScreenSelectMusic"||!song||pinRequest?.dir===normalize(song))return;
         const dir=song.replace(/^\/+|\/+$/g,"")+"/";
         timer=setTimeout(()=>{
             if(Module.gameScreen!=="ScreenSelectMusic")return;

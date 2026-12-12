@@ -33,6 +33,10 @@ RageSoundDriver_Generic_Software::sound::sound()
 	state = STOPPED;
 	available = true;
 	paused = false;
+#ifdef __EMSCRIPTEN__
+    streaming=false;
+    decodeTarget=decodeCapacity=0;
+#endif
 }
 
 void RageSoundDriver_Generic_Software::sound::Allocate( int frames )
@@ -215,7 +219,13 @@ void RageSoundDriver_Generic_Software::DecodeThread()
 			{
 				/* If there are more than min_fill_frames available, check for
 				 * rate clamping. */
+#ifdef __EMSCRIPTEN__
+                const unsigned buffered=pSound->buffer.num_readable()*(samples_per_block/channels);
+                if(pSound->streaming&&buffered>=unsigned(pSound->decodeTarget))break;
+                if(buffered>=unsigned(min_fill_frames))
+#else
 				if( pSound->buffer.num_readable()*samples_per_block >= unsigned(min_fill_frames) )
+#endif
 				{
 					/* Don't write more than two chunks worth of data in one
 					 * iteration.  Since we delay for one chunk period per loop,
@@ -224,7 +234,22 @@ void RageSoundDriver_Generic_Software::DecodeThread()
 						break;
 				}
 
+#ifdef __EMSCRIPTEN__
+                RageTimer decodeTime;
+#endif
 				int wrote = GetDataForSound( *pSound );
+#ifdef __EMSCRIPTEN__
+                if(pSound->streaming) {
+                    const float elapsed=decodeTime.GetDeltaTime();
+                    // Increase source reserve after slow reads/decodes; let
+                    // it decay gradually after the link recovers. No change
+                    // to the scheduled start, output ring or audio clock.
+                    const int observed=int(min(2.0f,0.5f+4.0f*elapsed)*GetSampleRate(0));
+                    pSound->decodeTarget=min(pSound->decodeCapacity,
+                        max(min_streaming_buffer_size,max(observed,
+                            pSound->decodeTarget-max(1,pSound->decodeTarget/1024))));
+                }
+#endif
 				if( !wrote )
 				{
 					/* This sound is finishing. */
@@ -354,6 +379,12 @@ void RageSoundDriver_Generic_Software::StartMixing( RageSoundBase *snd )
 	 * non-streaming sounds. */
 	if( s.snd->IsStreamingFromDisk() )
 		BufferSize = max( BufferSize, min_streaming_buffer_size );
+#ifdef __EMSCRIPTEN__
+    s.streaming=s.snd->IsStreamingFromDisk();
+    s.decodeTarget=BufferSize;
+    if(s.streaming)BufferSize=max(BufferSize,2*GetSampleRate(0));
+    s.decodeCapacity=BufferSize;
+#endif
 	s.Allocate( BufferSize );
 
 //	LOG->Trace("StartMixing(%s) (%p)", s.snd->GetLoadedFilePath().c_str(), s.snd );

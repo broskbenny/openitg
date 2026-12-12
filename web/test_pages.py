@@ -9,7 +9,7 @@ import tempfile
 import threading
 
 from playwright.sync_api import sync_playwright
-from gameplay_browser import audio_stall_probe
+from gameplay_browser import audio_stall_probe, FIRST_BEAT, TAP_COUNT
 
 
 def run(site, output):
@@ -19,7 +19,17 @@ def run(site, output):
         shutil.copytree(site, root / "openitg")
         # No Python range API or isolation headers: this is a static-only host.
         (root / "openitg" / "probe.html").write_text("<!doctype html><title>Pages probe</title>")
-        with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=root)) as server:
+        # Server-side pack outage applies to Window, workers and SW alike.
+        # Keep state endpoints available; exercise actual native media reads.
+        delivery = {"blocked": False, "attempts": []}
+        class AdversePackHost(SimpleHTTPRequestHandler):
+            def do_GET(self):
+                if delivery["blocked"] and self.path.startswith("/openitg/packs/"):
+                    delivery["attempts"].append(self.path)
+                    self.send_error(503, "Test pack delivery outage")
+                    return
+                super().do_GET()
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(AdversePackHost, directory=root)) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             errors, records, result = [], [], {}
@@ -219,19 +229,92 @@ def run(site, output):
                     assert any("Browser cached banner ready:" in m["text"] and "clock-banner.png" in m["text"]
                                for m in records), "Native banner texture was not uploaded"
                     page.locator("#canvas").screenshot(path=str(output / "song-select.png"))
+                    # Constrain the link during confirmed selection and stage
+                    # preparation. Do not remove it before gameplay readiness.
+                    play_link = page.context.new_cdp_session(page)
+                    play_link.send("Network.enable")
+                    play_link.send("Network.emulateNetworkConditions", {
+                        "offline":False,"latency":180,"downloadThroughput":768*1024,
+                        "uploadThroughput":256*1024})
+                    select_start = time.monotonic()
                     for _ in range(4):
                         if page.evaluate("() => window.openitgDiagnostics.screen") != "ScreenSelectMusic":
                             break
                         key("Enter")
                         page.wait_for_timeout(2200)
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenGameplay' && window.openitgDiagnostics.music > 0.3", timeout=90000)
+                    result["gameplay_ready_wall_ms"] = round((time.monotonic()-select_start)*1000)
+                    result["song_preparation"] = page.evaluate("() => openitgPerformance.io.songPreparation")
+                    assert result["song_preparation"]["ready"], result["song_preparation"]
+                    assert result["song_preparation"]["coverage"] == "complete-directory", result["song_preparation"]
+                    assert 0 < result["song_preparation"]["reservedChunks"] <= 32
+                    result["pinned_before"] = page.evaluate("() => openitgPages.pinnedPack.snapshot()")
+                    assert result["pinned_before"]["capacityBytes"] == 32*1024*1024
+                    baseline = page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
+                    # Disconnect static pack delivery for active gameplay.
+                    # Restore briefly mid-chart to model intermittent service.
+                    delivery["blocked"] = True
                     page.wait_for_timeout(2000)
                     result["audio_main_thread_stall"] = audio_stall_probe(page)
                     result["audio"] = page.evaluate("() => ({state:openitgAudio.context.state, nonzero:openitgAudio.nonzeroFrames, backend:openitgAudio.backend})")
                     assert result["audio"]["state"] == "running" and result["audio"]["nonzero"] > 22050
                     page.locator("#canvas").screenshot(path=str(output / "gameplay.png"))
-                    result["engine"] = page.evaluate("() => window.openitgDiagnostics")
+                    assert page.evaluate("() => openitgDiagnostics.beat") < FIRST_BEAT-0.1, "Overran chart lead-in"
+                    page.evaluate("() => {window.fixtureKeys=[];window.fixturePresses=[];}")
+                    for beat in range(FIRST_BEAT, FIRST_BEAT+TAP_COUNT):
+                        if beat == FIRST_BEAT+TAP_COUNT//3:
+                            delivery["blocked"] = False
+                        if beat == FIRST_BEAT+2*TAP_COUNT//3:
+                            delivery["blocked"] = True
+                        page.wait_for_function("""beat=>{
+                            const d=openitgDiagnostics;
+                            if(d.screen!=="ScreenGameplay")return true;
+                            if(d.beat<beat-0.04)return false;
+                            const direction=beat%4,stamp=performance.now();
+                            const emit=(type,code)=>document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}));
+                            for(const code of window.fixtureKeys)emit("keyup",code);
+                            window.fixtureKeys=[["ArrowLeft","ArrowDown","ArrowUp","ArrowRight"][direction],
+                                ["Numpad4","Numpad2","Numpad8","Numpad6"][direction]];
+                            for(const code of window.fixtureKeys)emit("keydown",code);
+                            window.fixturePresses.push({beat,stamp,observedBeat:d.beat});
+                            return true;
+                        }""",arg=beat,timeout=20000)
+                        if page.evaluate("() => openitgDiagnostics.screen") != "ScreenGameplay":
+                            break
+                    page.wait_for_timeout(150)
+                    page.evaluate("""() => {for(const code of window.fixtureKeys)
+                        document.dispatchEvent(new KeyboardEvent("keyup",{code,bubbles:true}));}""")
+                    result["chart_presses"] = page.evaluate("() => window.fixturePresses")
+                    assert len(result["chart_presses"]) == TAP_COUNT
+                    result["active_delivery"] = page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),pinned:openitgPages.pinnedPack.snapshot(),heapBytes:Module.HEAPU8?.buffer.byteLength||null})")
+                    end = result["active_delivery"]
+                    delivery["blocked"] = False
+                    play_link.send("Network.emulateNetworkConditions", {
+                        "offline":False,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1})
+                    play_link.detach()
+                    result["blocked_pack_attempts"] = delivery["attempts"][:]
+                    assert not result["blocked_pack_attempts"], result["blocked_pack_attempts"]
+                    assert end["io"]["mainGameplayMisses"] == baseline["io"]["mainGameplayMisses"], (baseline,end)
+                    assert end["shared"]["workerNetworkMisses"] == baseline["shared"]["workerNetworkMisses"], (baseline,end)
+                    assert end["audio"]["missing"] == baseline["audio"]["missing"], (baseline,end)
+                    assert end["audio"]["sourceUnderruns"] == baseline["audio"]["sourceUnderruns"], (baseline,end)
+                    assert end["pinned"]["workerHits"] > 0, end
                     result["performance"] = page.evaluate("() => openitgPerformance")
+                    page.wait_for_function("() => openitgDiagnostics.screen.startsWith('ScreenEvaluation')",timeout=45000)
+                    page.wait_for_timeout(3500)
+                    result["engine"] = page.evaluate("() => window.openitgDiagnostics")
+                    assert result["engine"]["hits"] == [TAP_COUNT,TAP_COUNT], result["engine"]
+                    assert min(result["engine"]["scores"]) > 0
+                    result["chart_input_ages_ms"] = [e["age"] for e in result["engine"]["inputs"]
+                        if e["pressed"] and e["screen"]=="ScreenGameplay" and e["stamp"]>=result["chart_presses"][0]["stamp"]-1]
+                    assert len(result["chart_input_ages_ms"]) == TAP_COUNT*2
+                    result["dispatch_offsets_ms"] = [(e["observedBeat"]-e["beat"])*500 for e in result["chart_presses"]]
+                    page.locator("#canvas").screenshot(path=str(output / "evaluation.png"))
+                    print("Adverse gameplay measured:",json.dumps({
+                        "readiness_ms":result["gameplay_ready_wall_ms"],"song":result["song_preparation"],
+                        "baseline":baseline,"end":end,"hits":result["engine"]["hits"],
+                        "max_input_age_ms":max(result["chart_input_ages_ms"]),
+                        "blocked_requests":result["blocked_pack_attempts"]}),flush=True)
                     result["shared_pack_gameplay"] = page.evaluate("() => openitgPages.sharedPack.snapshot()")
                     print("Shared pack gameplay:", json.dumps(result["shared_pack_gameplay"]), flush=True)
                     print("Native gameplay performance:", json.dumps(result["performance"]["gameplay"]), flush=True)

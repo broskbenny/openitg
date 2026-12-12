@@ -141,6 +141,11 @@ protected:
 	PaneDisplay			m_PaneDisplay[NUM_PLAYERS];
 
 	bool				m_bMadeChoice;
+#ifdef __EMSCRIPTEN__
+    bool m_browserSongPending=false;
+    PlayerNumber m_browserSongPlayer=PLAYER_INVALID;
+    CString m_browserSongDir;
+#endif
 	bool				m_bGoToOptions;
 	Sprite				m_sprOptionsMessage;
 	CString				m_sSampleMusicToPlay;

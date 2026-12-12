@@ -19,6 +19,14 @@
 #include "BannerCache.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+EM_JS(int, BrowserPrepareConfirmedSong, (const char *dir, const char *music, const char *chart), {
+    const pages=globalThis.openitgPages;
+    if(!pages?.prepareSong)return 1;
+    return pages.prepareSong(UTF8ToString(dir),UTF8ToString(music),UTF8ToString(chart));
+});
+EM_JS(void, BrowserCancelConfirmedSong, (), {
+    globalThis.openitgPages?.cancelSong?.();
+});
 EM_JS(void, BrowserWheelSelection, (int isSection, const char *section), {
     if (new URLSearchParams(location.search).has("diagnostics"))
         globalThis.openitgWheelSelection = {section: isSection ? UTF8ToString(section) : ""};
@@ -795,6 +803,22 @@ void ScreenSelectMusic::Update( float fDeltaTime )
 	m_sprOptionsMessage.Update( fDeltaTime );
 
 	CheckBackgroundRequests();
+#ifdef __EMSCRIPTEN__
+    if(m_browserSongPending&&!m_bMadeChoice&&!IsTransitioning()) {
+        Song *song=m_MusicWheel.GetSelectedType()==TYPE_SONG?m_MusicWheel.GetSelectedSong():NULL;
+        if(!song||song->GetSongDir()!=m_browserSongDir) {
+            m_browserSongPending=false;
+            BrowserCancelConfirmedSong();
+            SCREENMAN->HideSystemMessage();
+        } else {
+            // Retry the same native confirmation only when its assets are
+            // ready. Wheel navigation and Back remain available meanwhile.
+            const int ready=BrowserPrepareConfirmedSong(song->GetSongDir().c_str(),
+                song->GetMusicPath().c_str(),song->GetCacheFilePath().c_str());
+            if(ready)MenuStart(m_browserSongPlayer);
+        }
+    }
+#endif
 }
 
 void ScreenSelectMusic::Input( const DeviceInput& DeviceI, InputEventType type, const GameInput &GameI, const MenuInput &MenuI, const StyleInput &StyleI )
@@ -1471,6 +1495,29 @@ void ScreenSelectMusic::MenuStart( PlayerNumber pn )
 	if( !bResult )
 		return;
 
+#ifdef __EMSCRIPTEN__
+    // Only a confirmed, concrete song triggers full media preparation.
+    // Portal/course selection keeps its original random/trail semantics.
+    if(m_MusicWheel.GetSelectedType()==TYPE_SONG) {
+        Song *song=m_MusicWheel.GetSelectedSong();
+        if(song&&!song->IsCustomSong()) {
+            const int ready=BrowserPrepareConfirmedSong(song->GetSongDir().c_str(),
+                song->GetMusicPath().c_str(),song->GetCacheFilePath().c_str());
+            if(!ready) {
+                if(!m_browserSongPending)
+                    SCREENMAN->SystemMessage("Preparing selected song media...");
+                m_browserSongPending=true;
+                m_browserSongPlayer=pn;
+                m_browserSongDir=song->GetSongDir();
+                return;
+            }
+            if(ready<0)SCREENMAN->SystemMessage("Selected song exceeds available protected cache; streaming.");
+            else if(m_browserSongPending)SCREENMAN->HideSystemMessage();
+            m_browserSongPending=false;
+        }
+    }
+#endif
+
 	// a song was selected
 	switch( m_MusicWheel.GetSelectedType() )
 	{
@@ -1660,6 +1707,13 @@ void ScreenSelectMusic::MenuStart( PlayerNumber pn )
 
 void ScreenSelectMusic::MenuBack( PlayerNumber pn )
 {
+#ifdef __EMSCRIPTEN__
+    if(m_browserSongPending) {
+        m_browserSongPending=false;
+        BrowserCancelConfirmedSong();
+        SCREENMAN->HideSystemMessage();
+    }
+#endif
 	m_BackgroundLoader.Abort();
 
 	Cancel( SM_GoToPrevScreen );

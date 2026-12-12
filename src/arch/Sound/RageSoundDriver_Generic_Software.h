@@ -114,6 +114,12 @@ private:
 		float volume;
 #endif
 		CircBuf<sound_block> buffer;
+#ifdef __EMSCRIPTEN__
+        // Source lookahead, not output writeahead. Decoder owns the target
+        // after PLAYING is published; capacity never grows while mixing.
+        bool streaming;
+        int decodeTarget, decodeCapacity;
+#endif
 
 		/* If true, this sound is in STOPPED and available for use. */
 #ifdef __EMSCRIPTEN__

@@ -39,6 +39,61 @@ alignas(4) int32_t sharedPackControl[SHARED_PACK_SLOTS*3 + SHARED_PACK_STATS];
 // free it while any JS realm can retain a view of its address.
 unsigned char *sharedPackBytes = NULL;
 
+// One selected-song reservation, separate from evictable caches. Allocate
+// lazily on the main thread, never move/free while a pthread can see it.
+// The only writer is Window, before gameplay; readers use a sequence check
+// so concurrent reads never contend with one another or return torn data.
+const int PIN_PACK_SLOTS = 32;
+alignas(4) int32_t pinnedPackControl[PIN_PACK_SLOTS*2+2];
+unsigned char *pinnedPackBytes = NULL;
+
+EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
+                                   int slots, int chunkSize, int packSize), {
+    if (!storage || globalThis.openitgPinnedPack) return;
+    if (!(HEAPU8.buffer instanceof SharedArrayBuffer)) return;
+    const words=new Int32Array(HEAPU8.buffer,control,slots*2+2);
+    const data=new Uint8Array(HEAPU8.buffer,storage,slots*chunkSize);
+    const main=typeof Window!=="undefined";
+    const length=index=>Number.isSafeInteger(index)&&index>=0?
+        Math.max(0,Math.min(chunkSize,packSize-index*chunkSize)):0;
+    function has(slot,index) {
+        return slot>=0&&slot<slots&&Atomics.load(words,slot*2+1)===index+1&&
+            !(Atomics.load(words,slot*2)&1);
+    }
+    function pin(slot,index,bytes) {
+        const size=length(index);
+        if(!main||!Number.isInteger(slot)||slot<0||slot>=slots||
+           !size||bytes.length!==size+1||bytes[0]!==1)return false;
+        if(has(slot,index))return true;
+        const h=slot*2;
+        Atomics.add(words,h,1);
+        Atomics.store(words,h+1,0);
+        data.set(bytes.subarray(1),slot*chunkSize);
+        Atomics.store(words,h+1,index+1);
+        Atomics.add(words,h,1);
+        return true;
+    }
+    function read(index,offset,count,dest) {
+        if(offset<0||count<=0||offset+count>length(index)||
+           dest<0||dest+count>HEAPU8.length)return false;
+        for(let slot=0;slot<slots;slot++){
+            const h=slot*2,seq=Atomics.load(words,h);
+            if((seq&1)||Atomics.load(words,h+1)!==index+1)continue;
+            HEAPU8.set(data.subarray(slot*chunkSize+offset,slot*chunkSize+offset+count),dest);
+            if(Atomics.load(words,h)!==seq)continue;
+            Atomics.add(words,slots*2+(main?0:1),1);
+            return true;
+        }
+        return false;
+    }
+    const pinned=globalThis.openitgPinnedPack={pin,has,read,snapshot(){
+        return {slots,capacityBytes:slots*chunkSize,
+            mainHits:Atomics.load(words,slots*2)>>>0,
+            workerHits:Atomics.load(words,slots*2+1)>>>0};
+    }};
+    if(main&&globalThis.openitgPages)globalThis.openitgPages.pinnedPack=pinned;
+});
+
 EM_JS(void, BrowserInitSharedPack, (int32_t *control, unsigned char *storage,
                                     int slots, int chunkSize, int packSize, const char *version), {
     if (!storage || globalThis.openitgSharedPack) return;
@@ -149,6 +204,7 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
         const main = typeof Window !== "undefined";
         const pages = main ? globalThis.openitgPages : null;
         const shared = globalThis.openitgSharedPack;
+        const pinned = globalThis.openitgPinnedPack;
         if(start<0||count<0||start+count>packSize)return -1;
         let done = 0;
         while (done < count) {
@@ -160,6 +216,10 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
             if(requested<=0)return -1;
             let bytes = sharedOnly ? null : cache.get(key);
             if(!sharedOnly)pages?.noteChunkRead?.(key,bytes);
+            if(!sharedOnly&&pinned?.read(index,relative,requested,dest+done)) {
+                done+=requested;
+                continue;
+            }
             if (bytes) cache.delete(key);
             else {
                 // A shared hit copies just the requested range, avoiding
@@ -218,6 +278,9 @@ int BrowserReadPagesRange(const char *version, int chunkSize, int packSize,
     if (sharedPackBytes)
         BrowserInitSharedPack(sharedPackControl, sharedPackBytes, SHARED_PACK_SLOTS,
                               chunkSize, packSize, version);
+    unsigned char *pinned = __atomic_load_n(&pinnedPackBytes, __ATOMIC_ACQUIRE);
+    if(pinned)
+        BrowserInitPinnedPack(pinnedPackControl,pinned,PIN_PACK_SLOTS,chunkSize,packSize);
     return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly);
 }
 
@@ -726,6 +789,19 @@ protected:
 	int FlushInternal() { return m_log ? 0 : Commit(); }
 };
 } // namespace
+
+extern "C" EMSCRIPTEN_KEEPALIVE int OpenITGPreparePinnedPack()
+{
+    if(!g_pages)return 0;
+    unsigned char *pinned=__atomic_load_n(&pinnedPackBytes,__ATOMIC_ACQUIRE);
+    if(!pinned) {
+        pinned=static_cast<unsigned char *>(malloc(size_t(PIN_PACK_SLOTS)*SHARED_PACK_CHUNK));
+        if(!pinned)return 0;
+        __atomic_store_n(&pinnedPackBytes,pinned,__ATOMIC_RELEASE);
+    }
+    BrowserInitPinnedPack(pinnedPackControl,pinned,PIN_PACK_SLOTS,g_pagesChunkSize,g_pagesPackSize);
+    return 1;
+}
 
 extern "C" EMSCRIPTEN_KEEPALIVE int OpenITGSharedPackProbe(int start, int count, uint32_t hash)
 {
