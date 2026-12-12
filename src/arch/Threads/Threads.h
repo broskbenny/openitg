@@ -18,6 +18,9 @@ public:
 	virtual uint64_t GetThreadId() const = 0;
 
 	virtual intptr_t Wait() = 0;
+#ifdef __EMSCRIPTEN__
+	virtual bool TryWait() = 0;
+#endif
 };
 
 class MutexImpl

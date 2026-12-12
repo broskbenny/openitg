@@ -24,6 +24,13 @@
 #include "FFMpeg_Helper.h"
 #endif
 
+#ifdef __EMSCRIPTEN__
+// Main-thread owned admission counter includes active and retiring workers.
+// Excess movies retain their first frame until a worker slot is free.
+static const unsigned BROWSER_MOVIE_WORKERS = 8;
+static unsigned g_browserMovieWorkers = 0;
+#endif
+
 void MovieTexture_FFMpeg::ConvertFrame()
 {
 	ASSERT_M( m_ImageWaiting == FRAME_DECODED, ssprintf("%i", m_ImageWaiting ) );
@@ -49,6 +56,7 @@ MovieTexture_FFMpeg::MovieTexture_FFMpeg( RageTextureID ID ):
     m_State = DECODER_QUIT; /* it's quit until we call StartThread */
 #ifdef __EMSCRIPTEN__
 	m_browserDecoderExited = true;
+	m_browserStartPending = false;
 #endif
 	m_img = NULL;
 	m_ImageWaiting = FRAME_NONE;
@@ -406,6 +414,12 @@ void MovieTexture_FFMpeg::DecoderThread()
 
 void MovieTexture_FFMpeg::Update(float fDeltaTime)
 {
+#ifdef __EMSCRIPTEN__
+    if(m_browserStartPending) {
+        BrowserTryStartThread();
+        if(m_browserStartPending) return;
+    }
+#endif
 	/* We might need to decode more than one frame per update.  However, there
 	 * have been bugs in ffmpeg that cause it to not handle EOF properly, which
 	 * could make this never return, so let's play it safe. */
@@ -480,13 +494,35 @@ void MovieTexture_FFMpeg::StartThread()
 	if( m_bThreaded )
 	{
 #ifdef __EMSCRIPTEN__
-		m_browserDecoderExited.store(false);
-#endif
+		m_browserStartPending = true;
+        BrowserTryStartThread();
+#else
 		m_DecoderThread.Create( DecoderThread_start, this );
+#endif
 	}
 }
 
 #ifdef __EMSCRIPTEN__
+void MovieTexture_FFMpeg::BrowserTryStartThread()
+{
+    if(!m_browserStartPending || g_browserMovieWorkers >= BROWSER_MOVIE_WORKERS) return;
+    m_browserStartPending = false;
+    m_browserDecoderExited.store(false);
+    ++g_browserMovieWorkers;
+    m_DecoderThread.Create(DecoderThread_start,this);
+}
+
+bool MovieTexture_FFMpeg::BrowserRetireReady()
+{
+    if(!m_browserDecoderExited.load()) return false;
+    // The worker function returning does not guarantee pthread cleanup
+    // completed. Reap only after the actual nonblocking join succeeds.
+    if(!m_DecoderThread.TryWait()) return false;
+    ASSERT(g_browserMovieWorkers > 0);
+    --g_browserMovieWorkers;
+    return true;
+}
+
 bool MovieTexture_FFMpeg::BrowserBeginRetire()
 {
 	if (!m_DecoderThread.IsCreated()) return false;
@@ -514,6 +550,10 @@ void MovieTexture_FFMpeg::StopThread()
 	}
 	//CHECKPOINT;
 	m_DecoderThread.Wait();
+#ifdef __EMSCRIPTEN__
+    ASSERT(g_browserMovieWorkers > 0);
+    --g_browserMovieWorkers;
+#endif
 	//CHECKPOINT;
 	
 	m_ImageWaiting = FRAME_NONE;

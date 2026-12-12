@@ -33,6 +33,9 @@ public:
 	static const char *GetThreadNameByID( uint64_t iID );
 	static bool EnumThreadIDs( int n, uint64_t &iID );
 	int Wait();
+#ifdef __EMSCRIPTEN__
+	bool TryWait();
+#endif
 	bool IsCreated() const { return m_pSlot != NULL; }
 
 	/* A system can define HAVE_TLS, indicating that it can compile thread_local

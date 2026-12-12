@@ -87,9 +87,9 @@ if test "$web_build" = "yes"; then
 	CFLAGS="$CFLAGS -pthread $web_ports"
 	# The original engine relies on C++14-era standard library APIs.
 	CXXFLAGS="$CXXFLAGS -pthread $web_ports -fexceptions -std=gnu++14"
-	# Thread creation in this engine waits synchronously for the child to
-	# report its ID. Preallocate workers before main() to avoid a deadlock
-	# waiting for a worker that needs the browser event loop to start.
+	# Preallocate common audio/movie workers to minimize startup latency.
+	# Browser thread creation publishes the pthread handle without waiting
+	# for a worker that may need the event loop to start.
 	LDFLAGS="$LDFLAGS -pthread -sPTHREAD_POOL_SIZE=8 -sSTACK_SIZE=2097152 -sDEFAULT_PTHREAD_STACK_SIZE=2097152 -sSTACK_OVERFLOW_CHECK=1 $web_ports -fexceptions -sALLOW_MEMORY_GROWTH=1"
 fi
 

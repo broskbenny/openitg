@@ -219,9 +219,9 @@ void RageTextureManager::DeleteTexture( RageTexture *t )
 		{
 			m_mapPathToTexture.erase( i );	// remove map entry
 #ifdef __EMSCRIPTEN__
-			// Never keep retired movies in the active texture map. Cap pending
-			// decoder ownership even if a transport request does not complete.
-			if (m_browserRetired.size() < 8 && t->BrowserBeginRetire())
+			// The movie worker admission limit bounds retired ownership. Never
+			// fall back to a blocking join when several movies retire together.
+			if (t->BrowserBeginRetire())
 			{
 				m_browserRetired.push_back(t);
 				return;

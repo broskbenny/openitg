@@ -24,7 +24,7 @@ public:
 #ifdef __EMSCRIPTEN__
 	// Retirement transfers ownership to the texture manager until worker exit.
 	virtual bool BrowserBeginRetire() { return false; }
-	virtual bool BrowserRetireReady() const { return true; }
+	virtual bool BrowserRetireReady() { return true; }
 #endif
 	void SetLooping(bool looping) { }
 

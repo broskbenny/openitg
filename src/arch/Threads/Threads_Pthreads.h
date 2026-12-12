@@ -28,6 +28,9 @@ public:
 	void Resume();
 	uint64_t GetThreadId() const;
 	intptr_t Wait();
+#ifdef __EMSCRIPTEN__
+	bool TryWait();
+#endif
 };
 
 class MutexImpl_Pthreads: public MutexImpl

@@ -306,6 +306,19 @@ int RageThread::Wait()
 	return ret;
 }
 
+#ifdef __EMSCRIPTEN__
+bool RageThread::TryWait()
+{
+    ASSERT(m_pSlot && m_pSlot->pImpl);
+    if(!m_pSlot->pImpl->TryWait()) return false;
+    LockMut(g_ThreadSlotsLock);
+    delete m_pSlot->pImpl;
+    m_pSlot->pImpl = NULL;
+    m_pSlot->Init();
+    m_pSlot = NULL;
+    return true;
+}
+#endif
 
 void RageThread::HaltAllThreads( bool Kill )
 {

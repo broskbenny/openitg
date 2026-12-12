@@ -65,6 +65,17 @@ intptr_t ThreadImpl_Pthreads::Wait()
 	return (intptr_t)val;
 }
 
+#ifdef __EMSCRIPTEN__
+bool ThreadImpl_Pthreads::TryWait()
+{
+    void *val = NULL;
+    const int ret = pthread_tryjoin_np(thread, &val);
+    if(ret == EBUSY) return false;
+    if(ret) RageException::Throw("pthread_tryjoin_np: %s", strerror(ret));
+    return true;
+}
+#endif
+
 ThreadImpl *MakeThisThread()
 {
 	ThreadImpl_Pthreads *thread = new ThreadImpl_Pthreads;
@@ -79,11 +90,19 @@ static void *StartThread( void *pData )
 {
 	ThreadImpl_Pthreads *pThis = (ThreadImpl_Pthreads *) pData;
 
+#ifdef __EMSCRIPTEN__
+    // Only the child waits. On the browser a new worker may need the main
+    // event loop to start; the pthread handle already gives its exact ID.
+    pThis->m_StartFinishedSem->Wait();
+    delete pThis->m_StartFinishedSem;
+    pThis->m_StartFinishedSem = NULL;
+#else
 	pThis->threadHandle = GetCurrentThreadId();
 	*pThis->m_piThreadID = pThis->threadHandle;
 	
 	/* Tell MakeThread that we've set m_piThreadID, so it's safe to return. */
 	pThis->m_StartFinishedSem->Post();
+#endif
 
 	return (void *) pThis->m_pFunc( pThis->m_pData );
 }
@@ -101,9 +120,15 @@ ThreadImpl *MakeThread( int (*pFunc)(void *pData), void *pData, uint64_t *piThre
 	if( ret )
 		FAIL_M( ssprintf( "MakeThread: pthread_create: %s", strerror(errno)) );
 
+#ifdef __EMSCRIPTEN__
+    thread->threadHandle = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(thread->thread));
+    *piThreadID = thread->threadHandle;
+    thread->m_StartFinishedSem->Post();
+#else
 	/* Don't return until StartThread sets m_piThreadID. */
 	thread->m_StartFinishedSem->Wait();
 	delete thread->m_StartFinishedSem;
+#endif
 	
 	return thread;
 }

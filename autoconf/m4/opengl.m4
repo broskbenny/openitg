@@ -4,7 +4,7 @@ AC_DEFUN([SM_X_WITH_OPENGL],
         no_x=yes
         XCFLAGS=
         # Prefer correct state updates over the SDK's unsafe draw-state reuse.
-        XLIBS="-sLEGACY_GL_EMULATION=1 -sGL_UNSAFE_OPTS=0"
+        XLIBS="-sLEGACY_GL_EMULATION=1 -sGL_FFP_ONLY=1 -sGL_UNSAFE_OPTS=0"
     else
     AC_PATH_X
     

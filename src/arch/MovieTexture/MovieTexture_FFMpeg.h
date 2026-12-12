@@ -39,7 +39,7 @@ public:
 	unsigned GetTexHandle() const { return m_uTexHandle; }
 #ifdef __EMSCRIPTEN__
 	bool BrowserBeginRetire() override;
-	bool BrowserRetireReady() const override { return m_browserDecoderExited.load(); }
+	bool BrowserRetireReady() override;
 #endif
 
 	static void RegisterProtocols();
@@ -73,6 +73,8 @@ private:
 #ifdef __EMSCRIPTEN__
 	std::atomic<State> m_State;
 	std::atomic<bool> m_browserDecoderExited;
+	bool m_browserStartPending;
+	void BrowserTryStartThread();
 #else
 	State m_State;
 #endif
