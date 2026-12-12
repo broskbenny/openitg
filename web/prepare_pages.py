@@ -339,7 +339,7 @@ def confirm_fixture_song(page):
         window.openitgSongChoice?.pending || window.openitgSongChoice?.chosen""", timeout=15000)
 
 
-def native_cache_boot(browser, url, content=None, trace_screens=False):
+def native_cache_boot(browser, url, content=None, trace_screens=False, expected_library=None):
     """Run the exact Pages engine in a fresh, isolated browser context.
 
     The first pass exports only generated cache files. The second pass
@@ -378,7 +378,8 @@ def native_cache_boot(browser, url, content=None, trace_screens=False):
                 .filter(row => row[0] === 'state')""")
         cache = [(name, size) for _, name, size, _ in rows if native_cache_path(name)]
         stats = page.evaluate("""() => ({startup:openitgPerformance.startup,
-            io:openitgPerformance.io, shared_pack:openitgPages.sharedPack?.snapshot()})""")
+            io:openitgPerformance.io, shared_pack:openitgPages.sharedPack?.snapshot(),
+            catalog_tasks:openitgPages.catalogTaskTimings})""")
         stats["title_wall_ms"] = title_wall_ms
         stats["title_io"] = title_io
         stats["library_wall_ms"] = round((time.monotonic() - started) * 1000)
@@ -388,6 +389,10 @@ def native_cache_boot(browser, url, content=None, trace_screens=False):
         stats["local_course_cache_files"] = sum(
             name.lower().startswith("cache/courses/") for _, name, _, _ in rows)
         if content is None:
+            if expected_library is not None and stats["library"] != expected_library:
+                raise RuntimeError("Published native catalog differs from uncached catalog: "
+                                   + json.dumps({"expected": expected_library, "actual": stats["library"]})
+                                   + "; native cache log: " + str(cache_log))
             regenerated = [name for name, _ in cache
                            if name.lower().startswith(("cache/songs/", "cache/banners/")) or
                            name.lower() in ("cache/index.cache", "cache/banners.cache")]
@@ -450,6 +455,7 @@ def native_cache_boot(browser, url, content=None, trace_screens=False):
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
         print(f"Native uncached boot: {json.dumps(stats)}; exported {len(cache)} cache files", flush=True)
+        return stats["library"]
     except Exception as error:
         raise RuntimeError("Native cache generation/verification failed: " + str(recent)) from error
     finally:
@@ -471,17 +477,17 @@ def publish_with_native_cache(build, content, output, trace_screens=False, scree
                     "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
                 try:
                     url = f"http://127.0.0.1:{server.server_port}/"
-                    native_cache_boot(browser, url, content)
+                    expected_library = native_cache_boot(browser, url, content)
                     repack_native_cache(content, output)
                     trace, library_tasks, measured_screens = native_cache_boot(
-                        browser, url, trace_screens=trace_screens)
+                        browser, url, trace_screens=trace_screens, expected_library=expected_library)
                     if measured_screens is not None:
                         screen_ranges = measured_screens
                     write_startup_plan(output, trace, library_tasks, screen_ranges)
                     # Verify the exact published trace in a third fresh
                     # context, after it actually exists in the manifest.
                     # The prior cached pass is the same-host no-plan baseline.
-                    planned_trace, _, _ = native_cache_boot(browser, url)
+                    planned_trace, _, _ = native_cache_boot(browser, url, expected_library=expected_library)
                     if not set(trace) & set(planned_trace):
                         raise RuntimeError("Published startup plan did not match native reads")
                 finally:

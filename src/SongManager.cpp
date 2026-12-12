@@ -98,8 +98,16 @@ void SongManager::BeginBrowserLibrary()
 // native frames. Async prerequisites are checked before entering a task.
 bool SongManager::AdvanceBrowserLibrary()
 {
-    if (m_browserLibraryNext >= m_browserLibraryTasks.size()) return true;
+    // A one-task-per-presented-frame limit made 1000 cached charts
+    // take more than 30 seconds even with all bytes resident. Batch only
+    // ready song loads within a small time slice; yield on any missing
+    // async prerequisite and keep coarse course/finalization tasks separate.
+    RageTimer budget;
+    unsigned completed=0;
+    while (m_browserLibraryNext < m_browserLibraryTasks.size()) {
     const BrowserLibraryTask task=m_browserLibraryTasks[m_browserLibraryNext];
+    if(completed && (task.kind!=BrowserLibraryTask::SongFile ||
+                     completed>=32 || budget.Ago()>=0.003f))return false;
     const CString key=ssprintf("%d:%s:%s",int(task.kind),task.group.c_str(),task.path.c_str());
     if (!BrowserCatalogTaskReady(key.c_str())) return false;
     BrowserCatalogTaskBegin(key.c_str());
@@ -167,6 +175,9 @@ bool SongManager::AdvanceBrowserLibrary()
     }
     BrowserCatalogTaskEnd();
     ++m_browserLibraryNext;
+    ++completed;
+    if(task.kind!=BrowserLibraryTask::SongFile)break;
+    }
     return m_browserLibraryNext>=m_browserLibraryTasks.size();
 }
 #endif

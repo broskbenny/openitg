@@ -121,7 +121,8 @@ function installPrefetch(pages) {
     let active=null,timer=null,running=false,startup=true;
     const startupReads=new Set();
     const libraryTraces=Object.create(null), libraryPlan=m.libraryTasks||{};
-    let taskKey=null,taskReads=null,taskRequest=null;
+    let taskKey=null,taskReads=null,taskRequest=null,taskStarted=0;
+    const taskTimings=pages.catalogTaskTimings={count:0,totalMs:0,maxMs:0,slowest:[]};
     const inFlight=new Map();
     const screenStack=[], screenRanges=Object.create(null), screenRangeSets=new Map();
     // Keep detailed file tracing publication-only. Normal users receive
@@ -151,9 +152,18 @@ function installPrefetch(pages) {
         if(row.chunks.length<32&&!row.chunks.includes(index))row.chunks.push(index);
     };
     pages.libraryTraces=libraryTraces;
-    pages.beginLibraryTask=key=>{taskKey=key;taskReads=new Set();};
+    pages.beginLibraryTask=key=>{taskKey=key;taskReads=new Set();taskStarted=performance.now();};
     pages.endLibraryTask=()=>{
-        if(taskKey!==null)libraryTraces[taskKey]=[...taskReads].map(key=>Number(key.slice(prefix.length,-4)));
+        if(taskKey!==null){
+            libraryTraces[taskKey]=[...taskReads].map(key=>Number(key.slice(prefix.length,-4)));
+            const ms=performance.now()-taskStarted;
+            taskTimings.count++;taskTimings.totalMs+=ms;taskTimings.maxMs=Math.max(taskTimings.maxMs,ms);
+            const slow=taskTimings.slowest;
+            if(slow.length<12 || ms>slow[slow.length-1].ms){
+                slow.push({key:taskKey,ms});slow.sort((a,b)=>b.ms-a.ms);
+                if(slow.length>12)slow.pop();
+            }
+        }
         taskKey=null;taskReads=null;taskRequest=null;
     };
     // Share outstanding requests across startup, catalog and selection.

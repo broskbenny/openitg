@@ -243,7 +243,9 @@ bool Song::LoadFromSongDir( const CString &sDir_ )
 		SMLoader ld;
 		ld.LoadFromSMFile( GetCacheFilePath(), *this, true );
 		ld.TidyUpData( *this, true );
-		if ( !IsAFile(m_sSongDir + "/" + m_sMusicFile) )
+		// Use the same native resolver as the uncached loader. Paths can
+		// be root-relative or ../ relative, not just leaf filenames.
+		if ( !IsAFile(GetMusicPath()) )
 		{
 			LOG->Warn( "%s has a useless cache entry", m_sSongDir.c_str() );
 			return false;

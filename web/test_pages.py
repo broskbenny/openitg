@@ -399,6 +399,7 @@ def check_judgments(engine, presses):
     ages = sorted(e["age"] for e in rows)
     assert ages[0] >= -1
     p95 = ages[(95*len(ages)+99)//100-1]
+    print("Native judgment latency:",json.dumps({"samples":len(ages),"p95_ms":p95,"max_ms":ages[-1]}),flush=True)
     assert p95 <= 20 and ages[-1] <= 50, (p95,ages[-1])
     return {"samples":len(ages),"p95_ms":p95,"max_ms":ages[-1],
             "scope":"synthetic input timestamp to native scoring handler completion"}
@@ -518,7 +519,8 @@ def run_deployed(site, output, url, expected_songs=None):
                     heapBytes:Module.HEAPU8.buffer.byteLength,
                     shared:openitgPages.sharedPack.snapshot(),
                     windowChunks:openitgStaticChunks.size,
-                    frames:window.openitgCatalogFrameProbe
+                    frames:window.openitgCatalogFrameProbe,
+                    tasks:openitgPages.catalogTaskTimings
                 })""")
                 gaps=sorted(catalog["frames"].pop("gaps"))
                 assert gaps, "No native catalog presentation samples"
