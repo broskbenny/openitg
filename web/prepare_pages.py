@@ -498,6 +498,13 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
         for directory in ("d4", "game-data", "patch-data"):
             shutil.copytree(assets / directory, tmp / "merged", dirs_exist_ok=True)
         fixture(tmp / "merged", tmp / "demo", "ogg")
+        # Exercise the native global movie lookup, not just files colocated
+        # with the chart. The generated clip and chart timing stay unchanged.
+        fixture_chart = tmp / "demo" / "Songs" / "Browser Verification" / "Clock Test" / "clock.sm"
+        external_movie = tmp / "demo" / "RandomMovies" / "BrowserVerificationClock.avi"
+        external_movie.parent.mkdir(parents=True, exist_ok=True)
+        (fixture_chart.parent / "clock.avi").rename(external_movie)
+        fixture_chart.write_text(fixture_chart.read_text().replace("clock.avi", external_movie.name))
         # Import the generated song via exactly the same repository-song
         # path as user uploads. Test it alone so arbitrary uploads cannot
         # make the automated gameplay test select a different track.

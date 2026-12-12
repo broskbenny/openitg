@@ -63,6 +63,8 @@ struct BackgroundChange
 namespace BackgroundUtil
 {
 	void SortBackgroundChangesArray( vector<BackgroundChange> &vBackgroundChanges );
+	// Use the same path lookup in playback and browser media preparation.
+	CString ResolveBackgroundAsset(const Song *song, const CString &name, bool randomFallback=true);
 	
 	void GetBackgroundEffects(		const CString &sName, vector<CString> &vsPathsOut, vector<CString> &vsNamesOut );
 	void GetBackgroundTransitions(	const CString &sName, vector<CString> &vsPathsOut, vector<CString> &vsNamesOut );

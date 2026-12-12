@@ -261,6 +261,10 @@ def run(site, output):
                     assert 0 < result["song_preparation"]["reservedChunks"] <= 32
                     assert result["song_preparation"]["routeChunks"] > 0
                     assert result["song_preparation"]["reservedRouteChunks"] == result["song_preparation"]["routeChunks"]
+                    assert "RandomMovies/BrowserVerificationClock.avi" in result["song_preparation"]["externalFiles"], result["song_preparation"]
+                    assert result["song_preparation"]["externalChunks"] > 0
+                    assert result["song_preparation"]["reservedExternalChunks"] == result["song_preparation"]["externalChunks"]
+                    assert any("Browser video decoder: mpeg4" in record["text"] for record in records), "External native movie decoder not exercised"
                     transition_after = page.evaluate("() => ({...openitgPerformance.io})")
                     result["transition_io"] = {"misses":transition_after["mainMisses"]-transition_before["mainMisses"],
                         "wait_ms":transition_after["mainWaitMs"]-transition_before["mainWaitMs"],

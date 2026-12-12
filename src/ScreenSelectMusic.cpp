@@ -19,11 +19,6 @@
 #include "BannerCache.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
-EM_JS(int, BrowserPrepareConfirmedSong, (const char *dir, const char *music, const char *chart), {
-    const pages=globalThis.openitgPages;
-    if(!pages?.prepareSong)return 1;
-    return pages.prepareSong(UTF8ToString(dir),UTF8ToString(music),UTF8ToString(chart));
-});
 EM_JS(void, BrowserCancelConfirmedSong, (), {
     globalThis.openitgPages?.cancelSong?.();
 });
@@ -820,8 +815,7 @@ void ScreenSelectMusic::Update( float fDeltaTime )
         } else {
             // Retry the same native confirmation only when its assets are
             // ready. Wheel navigation and Back remain available meanwhile.
-            const int ready=BrowserPrepareConfirmedSong(song->GetSongDir().c_str(),
-                song->GetMusicPath().c_str(),song->GetCacheFilePath().c_str());
+            const int ready=song->PrepareBrowserMedia();
             if(ready)MenuStart(m_browserSongPlayer);
         }
     }
@@ -1512,8 +1506,7 @@ void ScreenSelectMusic::MenuStart( PlayerNumber pn )
     if(m_MusicWheel.GetSelectedType()==TYPE_SONG) {
         Song *song=m_MusicWheel.GetSelectedSong();
         if(song&&!song->IsCustomSong()) {
-            const int ready=BrowserPrepareConfirmedSong(song->GetSongDir().c_str(),
-                song->GetMusicPath().c_str(),song->GetCacheFilePath().c_str());
+            const int ready=song->PrepareBrowserMedia();
             if(!ready) {
                 if(!m_browserSongPending)
                     SCREENMAN->SystemMessage("Preparing selected song media...");

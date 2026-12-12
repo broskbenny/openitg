@@ -139,6 +139,9 @@ public:
 	CString	m_sCDTitleFile;
 
 	CString GetMusicPath() const;
+#ifdef __EMSCRIPTEN__
+	int PrepareBrowserMedia() const;
+#endif
 	CString GetBannerPath() const;
 	CString	GetLyricsPath() const;
 	CString GetBackgroundPath() const;

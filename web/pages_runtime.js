@@ -322,40 +322,70 @@ function installPrefetch(pages) {
         return false;
     };
     // Normalize repeated slashes produced by native root mounts.
-    const normalize=path=>path.replace(/\\/g,"/").replace(/\/+/g,"/").replace(/^\/+|\/+$/g,"").toLowerCase();
+    const normalize=path=>{
+        const parts=[];
+        for(const part of path.replace(/\\/g,"/").split("/")){
+            if(!part||part===".")continue;
+            if(part===".."){if(!parts.length)return "";parts.pop();}
+            else parts.push(part.toLowerCase());
+        }
+        return parts.join("/");
+    };
+    let fileIndex=null;
+    const findFiles=path=>{
+        if(!fileIndex)fileIndex=new Map(Object.keys(m.files).map(p=>[normalize(p),p]));
+        const name=normalize(path);
+        if(!name)return [];
+        const exact=fileIndex.get(name);
+        if(exact)return [exact];
+        const files=[];
+        for(const [key,value] of fileIndex)if(key.startsWith(name+"/"))files.push(value);
+        return files;
+    };
+    pages.hasSongPlan=song=>pinRequest?.dir===normalize(song);
     pages.cancelSong=()=>{
         if(pinRequest&&!pinRequest.ready)pinRequest.controller.abort();
         pinRequest=null;
     };
-    pages.prepareSong=(song,music,chart)=>{
+    pages.prepareSong=(song,music,chart,refs=[])=>{
         const dir=normalize(song);
         if(!dir)return 1;
         if(pinRequest?.dir!==dir){
             pages.cancelSong();cancel();
-            const files=Object.keys(m.files);
-            const find=path=>files.find(p=>normalize(p)===normalize(path));
-            const songFiles=files.filter(p=>normalize(p).startsWith(dir+"/"));
-            const audio=find(music),cachedChart=find(chart);
+            const unique=keys=>[...new Set(keys)];
+            const songFiles=findFiles(song);
+            const audio=findFiles(music)[0],cachedChart=findFiles(chart)[0];
             if(!audio||!Module._OpenITGPreparePinnedPack?.()||!pages.pinnedPack)return -1;
+            const referenceFiles=unique(refs.flatMap(findFiles));
+            const externalFiles=referenceFiles.filter(p=>!normalize(p).startsWith(dir+"/"));
             const audioKeys=indices([audio],2049);
             const chartKeys=indices([cachedChart,...songFiles.filter(p=>/\.(sm|dwi|ssc|ksf|bms)$/i.test(p))].filter(Boolean),2049);
-            const allKeys=[...new Set([...audioKeys,...chartKeys,...indices(songFiles,2049)])];
-            const full=allKeys.length<=32;
-            // Confirmed regular-song path: preserve all selected media
-            // first, then reserve measured stage/gameplay theme ranges
-            // in the SAME bounded reservation. No extra heap allocation.
-            const routeKeys=[...new Set([...screenKeys("ScreenBranchStage"),
-                ...screenKeys("ScreenStage"),...screenKeys("ScreenGameplay")])];
-            const mediaKeys=full?allKeys:[...new Set([
-                ...audioKeys.slice(0,audioKeys.length<=24?audioKeys.length:8),
-                ...chartKeys,...allKeys.slice(0,32)])].slice(0,32);
-            const keys=[...new Set([...mediaKeys,...routeKeys])].slice(0,32);
+            const externalKeys=indices(externalFiles,2049);
+            const allKeys=unique([...audioKeys,...chartKeys,...indices(referenceFiles,2049),...indices(songFiles,2049)]);
+            const routeKeys=unique([...screenKeys("ScreenBranchStage"),
+                ...screenKeys("ScreenStage"),...screenKeys("ScreenGameplay")]);
+            const union=unique([...allKeys,...routeKeys]);
+            const headTail=(keys,n)=>keys.length<=n?keys:unique([...keys.slice(0,n-1),keys[keys.length-1]]);
+            const streamed=p=>/\.(ogg|mp3|wav|flac|avi|mpg|mpeg|mp4|webm|mov|mkv)$/i.test(p);
+            // Complete reservations protect every selected dependency when
+            // possible. Larger songs must not evict their own stage assets.
+            // Reserve route, chart, decoder headers/tails and non-streamed
+            // explicit references before filling remaining slots with media.
+            const keys=union.length<=32?union:unique([
+                ...routeKeys,...chartKeys,...headTail(audioKeys,8),
+                ...indices(referenceFiles.filter(p=>!streamed(p)),2049),
+                ...referenceFiles.filter(streamed).flatMap(p=>headTail(indices([p],2049),3)),
+                ...allKeys]).slice(0,32);
+            const reserved=new Set(keys);
+            const full=allKeys.every(key=>reserved.has(key));
             const request=pinRequest={dir,keys,full,ready:false,running:false,retry:0,
                 controller:new AbortController(),started:performance.now(),
                 fetched:0,reused:0,failures:0};
             io.songPreparation={dir,coverage:full?"complete-directory":"partial",requiredChunks:allKeys.length,
                 reservedChunks:keys.length,routeChunks:routeKeys.length,
-                reservedRouteChunks:routeKeys.filter(k=>keys.includes(k)).length,
+                reservedRouteChunks:routeKeys.filter(k=>reserved.has(k)).length,
+                externalFiles:externalFiles.slice(0,256),externalChunks:externalKeys.length,
+                reservedExternalChunks:externalKeys.filter(k=>reserved.has(k)).length,
                 ready:false,bytes:0,reusedChunks:0,failures:0};
         }
         const q=pinRequest;

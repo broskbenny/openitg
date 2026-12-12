@@ -17,6 +17,9 @@
 #include "Foreach.h"
 #include "UnlockManager.h"
 #include "BackgroundUtil.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include "NotesLoaderSM.h"
 #include "NotesLoaderDWI.h"
@@ -1409,6 +1412,67 @@ CString Song::GetBackgroundPath() const
 {
 	return GetSongAssetPath( m_sBackgroundFile, m_sSongDir );
 }
+
+#ifdef __EMSCRIPTEN__
+EM_JS(int, BrowserSongPlanExists, (const char *dir), {
+	const pages=globalThis.openitgPages;
+	if(!pages?.prepareSong)return -1;
+	return pages.hasSongPlan?.(UTF8ToString(dir))?1:0;
+});
+EM_JS(int, BrowserPrepareSongMedia, (const char *dir, const char *music, const char *chart, const char **paths, int count), {
+	const refs=[];
+	for(let i=0;i<count;i++)refs.push(UTF8ToString(HEAPU32[(paths>>>2)+i]));
+	return globalThis.openitgPages.prepareSong(UTF8ToString(dir),UTF8ToString(music),UTF8ToString(chart),refs);
+});
+int Song::PrepareBrowserMedia() const
+{
+	if(IsCustomSong()) return 1;
+	const int existing=BrowserSongPlanExists(GetSongDir().c_str());
+	if(existing<0) return 1;
+	const CString music=GetMusicPath(), chart=GetCacheFilePath();
+	if(existing) return BrowserPrepareSongMedia(GetSongDir().c_str(),music.c_str(),chart.c_str(),NULL,0);
+	vector<CString> assets;
+	assets.push_back(GetBannerPath());
+	assets.push_back(GetLyricsPath());
+	assets.push_back(GetBackgroundPath());
+	assets.push_back(GetCDTitlePath());
+	assets.push_back(m_sSongFileName);
+	for(unsigned i=0;i<m_vsKeysoundFile.size();i++)
+		assets.push_back(GetSongDir()+m_vsKeysoundFile[i]);
+	FOREACH_BackgroundLayer(layer)
+	{
+		const VBackgroundChange &changes=GetBackgroundChanges(layer);
+		for(unsigned i=0;i<changes.size();i++)
+		{
+			const BackgroundChange &change=changes[i];
+			const CString names[]={change.m_def.m_sFile1,change.m_def.m_sFile2};
+			for(unsigned j=0;j<2;j++)
+				if(!names[j].empty() && names[j]!=RANDOM_BACKGROUND_FILE)
+					assets.push_back(BackgroundUtil::ResolveBackgroundAsset(this,names[j],false));
+			vector<CString> paths, unused;
+			if(!change.m_def.m_sEffect.empty())
+			{
+				BackgroundUtil::GetBackgroundEffects(change.m_def.m_sEffect,paths,unused);
+				assets.insert(assets.end(),paths.begin(),paths.end());
+			}
+			if(!change.m_sTransition.empty())
+			{
+				BackgroundUtil::GetBackgroundTransitions(change.m_sTransition,paths,unused);
+				assets.insert(assets.end(),paths.begin(),paths.end());
+			}
+		}
+	}
+	const VBackgroundChange &foreground=GetForegroundChanges();
+	for(unsigned i=0;i<foreground.size();i++)
+		if(!foreground[i].m_def.m_sFile1.empty())
+			assets.push_back(GetSongDir()+foreground[i].m_def.m_sFile1);
+	vector<const char *> paths;
+	for(unsigned i=0;i<assets.size();i++)
+		if(!assets[i].empty()) paths.push_back(assets[i].c_str());
+	return BrowserPrepareSongMedia(GetSongDir().c_str(),music.c_str(),chart.c_str(),
+		paths.empty()?NULL:&paths[0],paths.size());
+}
+#endif
 
 CString Song::GetDisplayMainTitle() const
 {

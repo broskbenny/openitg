@@ -1,6 +1,7 @@
 #include "global.h"
 #include "BackgroundUtil.h"
 #include "song.h"
+#include "ThemeManager.h"
 #include "Foreach.h"
 #include "IniFile.h"
 #include "RageLog.h"
@@ -64,6 +65,24 @@ const CString SBE_StretchNormal         = "StretchNormal";
 const CString SBE_StretchNoLoop         = "StretchNoLoop";
 const CString SBE_StretchRewind         = "StretchRewind";
 const CString SBT_CrossFade             = "CrossFade";
+
+CString BackgroundUtil::ResolveBackgroundAsset(const Song *song, const CString &name, bool randomFallback)
+{
+	if(name.empty()) return "";
+	CStringArray paths, unused;
+	if(name == SONG_BACKGROUND_FILE)
+		paths.push_back(song->HasBackground() ? song->GetBackgroundPath() : THEME->GetPathG("Common","fallback background"));
+	if(paths.empty()) GetSongBGAnimations(song,name,paths,unused);
+	if(paths.empty()) GetSongMovies(song,name,paths,unused);
+	if(paths.empty()) GetSongBitmaps(song,name,paths,unused);
+	if(paths.empty()) GetGlobalBGAnimations(song,name,paths,unused);
+	if(paths.empty())
+	{
+		if(randomFallback) GetGlobalRandomMovies(song,name,paths,unused);
+		else GetDirListing(RANDOMMOVIES_DIR+name,paths,false,true);
+	}
+	return paths.empty()? CString("") : paths[0];
+}
 
 int CompareBackgroundChanges(const BackgroundChange &seg1, const BackgroundChange &seg2)
 {

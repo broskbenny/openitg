@@ -312,36 +312,14 @@ bool BackgroundImpl::Layer::CreateBackground( const Song *pSong, const Backgroun
 				continue;
 		}
 
-		// Look for vsFileToResolve[i] in:
-		//  - song's dir
-		//  - RandomMovies dir
-		//  - BGAnimations dir.
-		CStringArray vsPaths, vsThrowAway;
-
-		// Look for BGAnims in the song dir
-		if( sToResolve == SONG_BACKGROUND_FILE )
-			vsPaths.push_back( pSong->HasBackground() ? pSong->GetBackgroundPath() : THEME->GetPathG("Common","fallback background") );
-		if( vsPaths.empty() )	BackgroundUtil::GetSongBGAnimations(	pSong, sToResolve, vsPaths, vsThrowAway );
-		if( vsPaths.empty() )	BackgroundUtil::GetSongMovies(			pSong, sToResolve, vsPaths, vsThrowAway );
-		if( vsPaths.empty() )	BackgroundUtil::GetSongBitmaps(			pSong, sToResolve, vsPaths, vsThrowAway );
-		if( vsPaths.empty() )	BackgroundUtil::GetGlobalBGAnimations(	pSong, sToResolve, vsPaths, vsThrowAway );
-		if( vsPaths.empty() )	BackgroundUtil::GetGlobalRandomMovies(	pSong, sToResolve, vsPaths, vsThrowAway );
-
 		CString &sResolved = vsResolved[i];
+		sResolved = BackgroundUtil::ResolveBackgroundAsset(pSong,sToResolve);
+		if(sResolved.empty())
+		{
+			if(i == 0) return false;
+			sResolved = ThemeManager::GetBlankGraphicPath();
+		}
 
-		if( !vsPaths.empty() )
-		{
-			sResolved = vsPaths[0];
-		}
-		else
-		{
-			// If the main background file is missing.  We failed.
-			if( i == 0 )
-				return false;
-			else
-				sResolved = ThemeManager::GetBlankGraphicPath();
-		}
-		
 		ASSERT( !sResolved.empty() );
 
 		LUA->SetGlobal( ssprintf("File%d",i+1), sResolved );
