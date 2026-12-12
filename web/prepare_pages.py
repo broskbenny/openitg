@@ -15,7 +15,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 from playwright.sync_api import sync_playwright
 
-from gameplay_browser import fixture
+from gameplay_browser import fixture, FIRST_BEAT, TAP_COUNT
+import subprocess
 
 CHUNK_SIZE = 1024 * 1024
 MAX_FILE_SIZE = 2**31 - 1
@@ -562,8 +563,30 @@ def add_large_library_fixture(content, count=1000):
             chart.replace("#TITLE:Browser Clock Test;", f"#TITLE:{name};"), encoding="utf-8")
 
 
+OVERSIZED_TAPS = 184
+
+def add_oversized_fixture(content):
+    """Actual 96 kHz stereo PCM, not padding: every streamed range is decoded."""
+    song = content / "Songs" / "Browser Verification" / "Clock Test"
+    seconds = (FIRST_BEAT + OVERSIZED_TAPS) // 2 + 3
+    wav = song / "clock.wav"
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                    "-i", "sine=frequency=440:sample_rate=96000", "-t", str(seconds),
+                    "-ac", "2", "-c:a", "pcm_s16le", str(wav)], check=True)
+    assert wav.stat().st_size > 32*CHUNK_SIZE
+    (song / "clock.ogg").unlink()
+    chart = song / "clock.sm"
+    old = ",\n".join(["0000\n0000\n0000\n0000"] * (FIRST_BEAT // 4) +
+                     ["1000\n0100\n0010\n0001"] * (TAP_COUNT // 4))
+    new = ",\n".join(["0000\n0000\n0000\n0000"] * (FIRST_BEAT // 4) +
+                     ["1000\n0100\n0010\n0001"] * (OVERSIZED_TAPS // 4))
+    text = chart.read_text()
+    assert text.count(old) == 4
+    chart.write_text(text.replace(old,new).replace("#MUSIC:clock.ogg;","#MUSIC:clock.wav;"))
+
+
 def prepare(build, assets, output, songs, verification_output=None, native_cache=False,
-            stress_output=None):
+            stress_output=None, oversized_output=None):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for directory in ("d4", "game-data", "patch-data"):
@@ -599,6 +622,14 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
             add_large_library_fixture(stress)
             publish_with_native_cache(build, stress, stress_output, screen_ranges=screen_ranges,
                                       song_data_floor=STRESS_SONG_OFFSET)
+        if oversized_output is not None:
+            if not native_cache:
+                raise ValueError("Oversized playback verification requires native caches")
+            oversized = tmp / "oversized"
+            shutil.copytree(tmp / "demo", oversized, ignore=shutil.ignore_patterns("Cache"))
+            add_oversized_fixture(oversized)
+            publish_with_native_cache(build, oversized, oversized_output, screen_ranges=screen_ranges,
+                                      song_data_floor=STRESS_SONG_OFFSET)
         merge_songs(songs, tmp / "demo" / "Songs")
         if native_cache:
             publish_with_native_cache(build, tmp / "demo", output, screen_ranges=screen_ranges)
@@ -614,8 +645,9 @@ if __name__ == "__main__":
     parser.add_argument("--verification-output", type=Path)
     parser.add_argument("--stress-output", type=Path,
                         help="Build a separate 1,000-song native test pack; never publish it")
+    parser.add_argument("--oversized-output", type=Path, help="Build separate native streaming test pack")
     parser.add_argument("--native-cache", action="store_true",
                         help="Generate and validate native caches in Chromium (run under Xvfb)")
     args = parser.parse_args()
     prepare(args.build, args.assets, args.output, args.songs, args.verification_output,
-            native_cache=args.native_cache, stress_output=args.stress_output)
+            native_cache=args.native_cache, stress_output=args.stress_output, oversized_output=args.oversized_output)

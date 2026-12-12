@@ -1727,7 +1727,7 @@ EM_JS(void, BrowserDiagnosticsInput, (int device, int button, int pressed, int c
     const d = globalThis.openitgDiagnostics;
     if (!d) return;
     d.inputs.push({device, button, pressed: !!pressed, controller, stamp, age, screen: d.screen});
-    if (d.inputs.length > 512) d.inputs.shift();
+    if (d.inputs.length > 1024) d.inputs.shift();
 });
 EM_JS(void, BrowserPresentFrame, (const char *screen, const char *song), {
     if (Module.presentFrame)

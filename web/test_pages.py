@@ -12,10 +12,13 @@ from urllib.parse import urljoin
 
 from playwright.sync_api import sync_playwright
 from gameplay_browser import audio_stall_probe, FIRST_BEAT, TAP_COUNT
-from prepare_pages import confirm_fixture_song
+from prepare_pages import confirm_fixture_song, OVERSIZED_TAPS
 
 
-def run(site, output):
+def run(site, output, oversized=False):
+    import time
+    tap_count = OVERSIZED_TAPS if oversized else TAP_COUNT
+    audio_file = "clock.wav" if oversized else "clock.ogg"
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -24,10 +27,14 @@ def run(site, output):
         (root / "openitg" / "probe.html").write_text("<!doctype html><title>Pages probe</title>")
         # Server-side pack outage applies to Window, workers and SW alike.
         # Keep state endpoints available; exercise actual native media reads.
-        delivery = {"blocked": False, "attempts": []}
+        delivery = {"blocked": False, "attempts": [], "armed": False, "until": 0.0}
         class AdversePackHost(SimpleHTTPRequestHandler):
             def do_GET(self):
-                if delivery["blocked"] and self.path.startswith("/openitg/packs/"):
+                is_pack = self.path.startswith("/openitg/packs/")
+                if is_pack and delivery["armed"]:
+                    delivery["armed"] = False
+                    delivery["until"] = time.monotonic() + 2.0
+                if is_pack and (delivery["blocked"] or time.monotonic() < delivery["until"]):
                     delivery["attempts"].append(self.path)
                     self.send_error(503, "Test pack delivery outage")
                     return
@@ -75,9 +82,9 @@ def run(site, output):
                             contentLength:(await data.clone().arrayBuffer()).byteLength,
                             audioHeader:await data.text(), readOnly:forbidden.status,
                             write:write.status, encoded:await read.text(), move:move.status};
-                    }""")
+                    }""".replace("clock.ogg",audio_file))
                     f = result["filesystem"]
-                    assert f["contentStatus"] == 206 and f["contentLength"] == 4 and f["audioHeader"] == "OggS" and f["readOnly"] == 405, f
+                    assert f["contentStatus"] == 206 and f["contentLength"] == 4 and f["audioHeader"] == ("RIFF" if oversized else "OggS") and f["readOnly"] == 405, f
                     assert f["write"] == f["move"] == 204 and f["encoded"] == "77u/AID/", f
                     page.reload()
                     assert page.evaluate("""async () => {
@@ -212,7 +219,7 @@ def run(site, output):
                         if(Module._OpenITGSharedPackProbe(start,count,hash)!==-1)
                             throw Error("Could not start native shared-cache probe");
                         return {before,count};
-                    }""")
+                    }""".replace("clock.ogg",audio_file))
                     page.wait_for_function("() => Module._OpenITGSharedPackProbe(0,0,0)!==-1", timeout=15000)
                     assert page.evaluate("() => Module._OpenITGSharedPackProbe(0,0,0)") == 1, "Native worker shared-range bytes differ or cache missed"
                     result["shared_pack_probe"]["after"] = page.evaluate("() => openitgPages.sharedPack.snapshot()")
@@ -259,7 +266,11 @@ def run(site, output):
                     result["gameplay_ready_wall_ms"] = round((time.monotonic()-select_start)*1000)
                     result["song_preparation"] = page.evaluate("() => openitgPerformance.io.songPreparation")
                     assert result["song_preparation"]["ready"], result["song_preparation"]
-                    assert result["song_preparation"]["coverage"] == "complete-directory", result["song_preparation"]
+                    assert result["song_preparation"]["coverage"] == ("partial" if oversized else "complete-directory"), result["song_preparation"]
+                    if oversized:
+                        assert page.evaluate("() => openitgPages.manifest.files['Songs/Browser Verification/Clock Test/clock.wav'][0]") >= 2**31
+                        assert page.evaluate("() => openitgPerformance.io.streamPreparation.ready")
+                        assert page.evaluate("() => openitgPages.streamPack.snapshot().capacityBytes") == 16*1024*1024
                     assert 0 < result["song_preparation"]["reservedChunks"] <= 32
                     assert result["song_preparation"]["routeChunks"] > 0
                     assert result["song_preparation"]["reservedRouteChunks"] == result["song_preparation"]["routeChunks"]
@@ -279,7 +290,12 @@ def run(site, output):
                     baseline = page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
                     # Disconnect static pack delivery for active gameplay.
                     # Restore briefly mid-chart to model intermittent service.
-                    delivery["blocked"] = True
+                    if oversized:
+                        # Trigger a two-second 503 outage on the next real
+                        # pack fetch, not on an arbitrary idle interval.
+                        delivery["armed"] = True
+                    else:
+                        delivery["blocked"] = True
                     page.wait_for_timeout(2000)
                     result["audio_main_thread_stall"] = audio_stall_probe(page)
                     result["audio"] = page.evaluate("() => ({state:openitgAudio.context.state, nonzero:openitgAudio.nonzeroFrames, backend:openitgAudio.backend})")
@@ -287,11 +303,12 @@ def run(site, output):
                     page.locator("#canvas").screenshot(path=str(output / "gameplay.png"))
                     assert page.evaluate("() => openitgDiagnostics.beat") < FIRST_BEAT-0.1, "Overran chart lead-in"
                     page.evaluate("() => {window.fixtureKeys=[];window.fixturePresses=[];}")
-                    for beat in range(FIRST_BEAT, FIRST_BEAT+TAP_COUNT):
-                        if beat == FIRST_BEAT+TAP_COUNT//3:
-                            delivery["blocked"] = False
-                        if beat == FIRST_BEAT+2*TAP_COUNT//3:
-                            delivery["blocked"] = True
+                    for beat in range(FIRST_BEAT, FIRST_BEAT+tap_count):
+                        if not oversized:
+                            if beat == FIRST_BEAT+tap_count//3:
+                                delivery["blocked"] = False
+                            if beat == FIRST_BEAT+2*tap_count//3:
+                                delivery["blocked"] = True
                         page.wait_for_function("""beat=>{
                             const d=openitgDiagnostics;
                             if(d.screen!=="ScreenGameplay")return true;
@@ -311,15 +328,22 @@ def run(site, output):
                     page.evaluate("""() => {for(const code of window.fixtureKeys)
                         document.dispatchEvent(new KeyboardEvent("keyup",{code,bubbles:true}));}""")
                     result["chart_presses"] = page.evaluate("() => window.fixturePresses")
-                    assert len(result["chart_presses"]) == TAP_COUNT
-                    result["active_delivery"] = page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),pinned:openitgPages.pinnedPack.snapshot(),heapBytes:Module.HEAPU8?.buffer.byteLength||null})")
+                    assert len(result["chart_presses"]) == tap_count
+                    result["active_delivery"] = page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),pinned:openitgPages.pinnedPack.snapshot(),stream:openitgPages.streamPack?.snapshot(),heapBytes:Module.HEAPU8?.buffer.byteLength||null})")
                     end = result["active_delivery"]
                     delivery["blocked"] = False
                     play_link.send("Network.emulateNetworkConditions", {
                         "offline":False,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1})
                     play_link.detach()
                     result["blocked_pack_attempts"] = delivery["attempts"][:]
-                    assert not result["blocked_pack_attempts"], result["blocked_pack_attempts"]
+                    if oversized:
+                        assert result["blocked_pack_attempts"], "No real pack outage was exercised"
+                        assert end["stream"]["workerHits"] > 0, end
+                        assert end["io"]["streamPreparation"]["gameplayChunks"] > 0, end
+                        assert end["io"]["streamPreparation"]["failures"] > 0, end
+                        assert end["heapBytes"] <= 256*1024*1024, end
+                    else:
+                        assert not result["blocked_pack_attempts"], result["blocked_pack_attempts"]
                     assert end["io"]["mainGameplayMisses"] == baseline["io"]["mainGameplayMisses"], (baseline,end)
                     assert end["shared"]["workerNetworkMisses"] == baseline["shared"]["workerNetworkMisses"], (baseline,end)
                     assert end["audio"]["missing"] == baseline["audio"]["missing"], (baseline,end)
@@ -329,13 +353,13 @@ def run(site, output):
                     page.wait_for_function("() => openitgDiagnostics.screen.startsWith('ScreenEvaluation')",timeout=45000)
                     page.wait_for_timeout(3500)
                     result["engine"] = page.evaluate("() => window.openitgDiagnostics")
-                    assert result["engine"]["hits"] == [TAP_COUNT,TAP_COUNT], result["engine"]
+                    assert result["engine"]["hits"] == [tap_count,tap_count], result["engine"]
                     assert min(result["engine"]["scores"]) > 0
                     result["chart_input_ages_ms"] = [e["age"] for e in result["engine"]["inputs"]
                         if e["pressed"] and e["screen"]=="ScreenGameplay" and e["stamp"]>=result["chart_presses"][0]["stamp"]-1]
-                    assert len(result["chart_input_ages_ms"]) == TAP_COUNT*2
+                    assert len(result["chart_input_ages_ms"]) == tap_count*2
                     result["dispatch_offsets_ms"] = [(e["observedBeat"]-e["beat"])*500 for e in result["chart_presses"]]
-                    result["judgment_latency"] = check_judgments(result["engine"],result["chart_presses"])
+                    result["judgment_latency"] = check_judgments(result["engine"],result["chart_presses"],tap_count)
                     page.locator("#canvas").screenshot(path=str(output / "evaluation.png"))
                     print("Adverse gameplay measured:",json.dumps({
                         "readiness_ms":result["gameplay_ready_wall_ms"],"song":result["song_preparation"],
@@ -399,10 +423,10 @@ def run(site, output):
                 (output / "console.json").write_text(json.dumps(records, indent=2))
 
 
-def check_judgments(engine, presses):
+def check_judgments(engine, presses, tap_count=TAP_COUNT):
     rows = [e for e in engine.get("judgments",[]) if e["stamp"] >= presses[0]["stamp"]-1]
-    assert len(rows) == TAP_COUNT*2, "Missing event-to-native-score measurements: " + str(rows)
-    assert [sum(e["hits"] for e in rows if e["player"]==p) for p in (0,1)] == [TAP_COUNT,TAP_COUNT]
+    assert len(rows) == tap_count*2, "Missing event-to-native-score measurements: " + str(rows)
+    assert [sum(e["hits"] for e in rows if e["player"]==p) for p in (0,1)] == [tap_count,tap_count]
     ages = sorted(e["age"] for e in rows)
     assert ages[0] >= -1
     p95 = ages[(95*len(ages)+99)//100-1]
@@ -533,7 +557,7 @@ def run_deployed(site, output, url, expected_songs=None):
             result["library_ready_ms"]=page.evaluate("() => openitgPerformance.startup.libraryReadyMs")
             if expected_songs is not None:
                 catalog=page.evaluate("""() => ({
-                    songs:openitgPerformance.library.songs,io:{...openitgPerformance.io},
+                    songs:openitgPerformance.library.songs,courses:openitgPerformance.library.courses,io:{...openitgPerformance.io},
                     heapBytes:Module.HEAPU8.buffer.byteLength,
                     shared:openitgPages.sharedPack.snapshot(),
                     windowChunks:openitgStaticChunks.size,
@@ -545,7 +569,7 @@ def run_deployed(site, output, url, expected_songs=None):
                 catalog["frames"]["p95Ms"]=gaps[(95*len(gaps)+99)//100-1]
                 result["large_catalog"]=catalog
                 print("Large native catalog:",json.dumps(catalog),flush=True)
-                assert catalog["songs"]==expected_songs,catalog
+                assert catalog["songs"]==expected_songs and catalog["courses"]==108,catalog
                 assert catalog["io"]["mainMisses"]==0,catalog
                 assert catalog["windowChunks"]<=24,catalog
                 assert catalog["shared"]["capacityBytes"]==16*1024*1024,catalog
@@ -623,7 +647,7 @@ def run_deployed(site, output, url, expected_songs=None):
             result["warm_library_ms"]=round((time.monotonic()-start)*1000)
             result["warm_transfers"]=transfer_summary(offset)
             if expected_songs is not None:
-                assert page.evaluate("() => openitgPerformance.library.songs")==expected_songs
+                assert page.evaluate("() => [openitgPerformance.library.songs,openitgPerformance.library.courses]")==[expected_songs,108]
                 result["warm_heap_bytes"]=page.evaluate("() => Module.HEAPU8.buffer.byteLength")
                 assert result["warm_heap_bytes"]<=256*1024*1024
             assert page.evaluate("() => openitgPages.manifest.version")==expected["demo-manifest.json"]["version"]
@@ -668,10 +692,11 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--deployed-url",help="Verify the exact deployed HTTPS release instead of a static test host")
     parser.add_argument("--large-library",action="store_true",help="Exercise the separate 1,000-song native stress pack")
+    parser.add_argument("--oversized",action="store_true",help="Verify oversized native PCM playback through real outage")
     args = parser.parse_args()
     if args.large_library:
         run_large_library(args.site,args.output)
     elif args.deployed_url:
         run_deployed(args.site,args.output,args.deployed_url)
     else:
-        run(args.site, args.output)
+        run(args.site, args.output, oversized=args.oversized)
