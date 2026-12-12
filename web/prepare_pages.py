@@ -492,7 +492,30 @@ def publish_with_native_cache(build, content, output, trace_screens=False, scree
     return screen_ranges
 
 
-def prepare(build, assets, output, songs, verification_output=None, native_cache=False):
+def add_large_library_fixture(content, count=1000):
+    """Populate only the test pack with real distinct native song folders.
+
+    Reuse one existing generated recording and banner by native root-relative
+    references. Avoid copying gigabytes of audio just to stress catalog size.
+    """
+    base = content / "Songs" / "Browser Verification" / "Clock Test"
+    chart = (base / "clock.sm").read_text(encoding="utf-8")
+    if "#MUSIC:clock.ogg;" not in chart or "#BANNER:clock-banner.png;" not in chart:
+        raise ValueError("Unexpected generated stress chart")
+    chart = chart.replace("#MUSIC:clock.ogg;",
+                          "#MUSIC:Songs/Browser Verification/Clock Test/clock.ogg;")
+    chart = chart.replace("#BANNER:clock-banner.png;",
+                          "#BANNER:Songs/Browser Verification/Clock Test/clock-banner.png;")
+    for number in range(1, count):
+        name = f"Stress Track {number:04d}"
+        folder = content / "Songs" / f"Stress Group {(number-1)//50+1:02d}" / name
+        folder.mkdir(parents=True)
+        (folder / "track.sm").write_text(
+            chart.replace("#TITLE:Browser Clock Test;", f"#TITLE:{name};"), encoding="utf-8")
+
+
+def prepare(build, assets, output, songs, verification_output=None, native_cache=False,
+            stress_output=None):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for directory in ("d4", "game-data", "patch-data"):
@@ -520,6 +543,13 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
             # Rebuild against the exact merged public library in its own
             # fresh state. Do not mix verification and public cache indexes.
             shutil.rmtree(tmp / "demo" / "Cache", ignore_errors=True)
+        if stress_output is not None:
+            if not native_cache:
+                raise ValueError("Large-library verification requires native caches")
+            stress = tmp / "stress"
+            shutil.copytree(tmp / "demo", stress, ignore=shutil.ignore_patterns("Cache"))
+            add_large_library_fixture(stress)
+            publish_with_native_cache(build, stress, stress_output, screen_ranges=screen_ranges)
         merge_songs(songs, tmp / "demo" / "Songs")
         if native_cache:
             publish_with_native_cache(build, tmp / "demo", output, screen_ranges=screen_ranges)
@@ -533,8 +563,10 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--songs", type=Path, default=Path("Songs"))
     parser.add_argument("--verification-output", type=Path)
+    parser.add_argument("--stress-output", type=Path,
+                        help="Build a separate 1,000-song native test pack; never publish it")
     parser.add_argument("--native-cache", action="store_true",
                         help="Generate and validate native caches in Chromium (run under Xvfb)")
     args = parser.parse_args()
     prepare(args.build, args.assets, args.output, args.songs, args.verification_output,
-            native_cache=args.native_cache)
+            native_cache=args.native_cache, stress_output=args.stress_output)

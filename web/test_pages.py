@@ -404,7 +404,7 @@ def check_judgments(engine, presses):
             "scope":"synthetic input timestamp to native scoring handler completion"}
 
 
-def run_deployed(site, output, url):
+def run_deployed(site, output, url, expected_songs=None):
     """Test the exact HTTPS Pages release, not a local imitation of it.
 
     A fresh browser context keeps profile and service-worker state isolated
@@ -476,6 +476,22 @@ def run_deployed(site, output, url):
             assert page.evaluate("() => crossOriginIsolated && openitgEngineDownload.verified")
             assert page.evaluate("() => openitgPages.manifest.version")==expected["demo-manifest.json"]["version"]
             result["cold_title_ms"]=round((time.monotonic()-start)*1000)
+            if expected_songs is not None:
+                # Observe native presentations, not an unrelated animation loop.
+                page.evaluate("""() => {
+                    const old=Module.presentFrame;
+                    let previous=performance.now();
+                    const stats=window.openitgCatalogFrameProbe={gaps:[],maxMs:0,frames:0};
+                    Module.presentFrame=function(...args){
+                        const now=performance.now(),gap=now-previous;
+                        if(Module.libraryReady===false){
+                            stats.frames++;stats.maxMs=Math.max(stats.maxMs,gap);
+                            if(stats.gaps.length<20000)stats.gaps.push(gap);
+                        }
+                        previous=now;
+                        return old.apply(this,args);
+                    };
+                }""")
             page.wait_for_function("""() => window.openitgMenuState?.screen==='ScreenTitleMenu' &&
                 openitgMenuState.ready""",timeout=60000)
             # Demonstrate actual native acceptance before catalog readiness;
@@ -496,6 +512,28 @@ def run_deployed(site, output, url):
             page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
             assert page.evaluate("() => Module.libraryReady === true && openitgDiagnostics.players.every(Boolean)")
             result["library_ready_ms"]=page.evaluate("() => openitgPerformance.startup.libraryReadyMs")
+            if expected_songs is not None:
+                catalog=page.evaluate("""() => ({
+                    songs:openitgPerformance.library.songs,io:{...openitgPerformance.io},
+                    heapBytes:Module.HEAPU8.buffer.byteLength,
+                    shared:openitgPages.sharedPack.snapshot(),
+                    windowChunks:openitgStaticChunks.size,
+                    frames:window.openitgCatalogFrameProbe
+                })""")
+                gaps=sorted(catalog["frames"].pop("gaps"))
+                assert gaps, "No native catalog presentation samples"
+                catalog["frames"]["p95Ms"]=gaps[(95*len(gaps)+99)//100-1]
+                result["large_catalog"]=catalog
+                print("Large native catalog:",json.dumps(catalog),flush=True)
+                assert catalog["songs"]==expected_songs,catalog
+                assert catalog["io"]["mainMisses"]==0,catalog
+                assert catalog["windowChunks"]<=24,catalog
+                assert catalog["shared"]["capacityBytes"]==16*1024*1024,catalog
+                # Explicit test budget for 1,000 small charts, not a claim
+                # about every user library or arbitrary full-size media.
+                assert catalog["heapBytes"]<=256*1024*1024,catalog
+                assert catalog["frames"]["p95Ms"]<=50,catalog
+                assert catalog["frames"]["maxMs"]<=250,catalog
             # The public pack includes user songs. Use the actual music wheel,
             # never a debug setter, to find the deterministic fixture.
             target="songs/browser verification/clock test"
@@ -564,6 +602,10 @@ def run_deployed(site, output, url):
             page.wait_for_function("() => Module.libraryReady===true",timeout=180000)
             result["warm_library_ms"]=round((time.monotonic()-start)*1000)
             result["warm_transfers"]=transfer_summary(offset)
+            if expected_songs is not None:
+                assert page.evaluate("() => openitgPerformance.library.songs")==expected_songs
+                result["warm_heap_bytes"]=page.evaluate("() => Module.HEAPU8.buffer.byteLength")
+                assert result["warm_heap_bytes"]<=256*1024*1024
             assert page.evaluate("() => openitgPages.manifest.version")==expected["demo-manifest.json"]["version"]
             page.locator("#canvas").screenshot(path=str(output/"native-warm-title.png"))
             assert not errors, errors
@@ -584,13 +626,32 @@ def run_deployed(site, output, url):
             browser.close()
 
 
+def run_large_library(site, output):
+    # Same native static release format, no range API or injected isolation.
+    # The stress library is separate from the published user library.
+    with ThreadingHTTPServer(("127.0.0.1",0),
+                             partial(SimpleHTTPRequestHandler,directory=site.resolve().parent)) as server:
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            run_deployed(site,output,
+                         f"http://127.0.0.1:{server.server_port}/{site.name}/",
+                         expected_songs=1000)
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--deployed-url",help="Verify the exact deployed HTTPS release instead of a static test host")
+    parser.add_argument("--large-library",action="store_true",help="Exercise the separate 1,000-song native stress pack")
     args = parser.parse_args()
-    if args.deployed_url:
+    if args.large_library:
+        run_large_library(args.site,args.output)
+    elif args.deployed_url:
         run_deployed(args.site,args.output,args.deployed_url)
     else:
         run(args.site, args.output)
