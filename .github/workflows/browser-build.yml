@@ -283,11 +283,13 @@ jobs:
       - name: Test repository song import and cache invalidation
         run: cd web && python -m unittest -v test_prepare_pages
       - name: Generate and verify native caches; package public song library
-        run: xvfb-run -a python web/prepare_pages.py --build packaged-build/src --assets assets --songs Songs --output pages-site --verification-output pages-verification --stress-output pages-stress --oversized-output pages-oversized --native-cache
+        run: xvfb-run -a python web/prepare_pages.py --build packaged-build/src --assets assets --songs Songs --output pages-site --verification-output pages-verification --stress-output pages-stress --oversized-output pages-oversized --course-output pages-course --native-cache
       - name: Verify imported song in native engine under repository subpath
         run: xvfb-run -a python web/test_pages.py --site pages-verification --output pages-evidence
       - name: Verify oversized native media read-ahead and outage recovery
         run: xvfb-run -a python web/test_pages.py --site pages-oversized --output pages-evidence/oversized --oversized
+      - name: Verify complete native two-song course and inter-song delivery retry
+        run: xvfb-run -a python web/test_pages.py --site pages-course --output pages-evidence/course --course
       - name: Verify native 1000-song catalog, input, gameplay and warm restart
         run: xvfb-run -a python web/test_pages.py --site pages-stress --output pages-evidence/large-library --large-library
       - uses: actions/configure-pages@v5

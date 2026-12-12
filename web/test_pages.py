@@ -670,6 +670,133 @@ def run_deployed(site, output, url, expected_songs=None):
             browser.close()
 
 
+def run_course(site, output):
+    """Use actual native menus, course wheel, transition and score handlers."""
+    output.mkdir(parents=True,exist_ok=True)
+    delivery={"armed":False,"until":0.0,"attempts":[]}
+    class CourseHost(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if "/packs/" in self.path:
+                if delivery["armed"]:
+                    delivery["armed"]=False
+                    delivery["until"]=time.monotonic()+2
+                if time.monotonic()<delivery["until"]:
+                    delivery["attempts"].append(self.path)
+                    self.send_error(503,"Course preparation outage")
+                    return
+            super().do_GET()
+    result,errors,records={},[],[]
+    with ThreadingHTTPServer(("127.0.0.1",0),
+                             partial(CourseHost,directory=site.resolve().parent)) as server:
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            with sync_playwright() as pw:
+                browser=pw.chromium.launch(headless=False,args=["--no-sandbox","--disable-dev-shm-usage",
+                    "--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+                page=browser.new_page(viewport={"width":1280,"height":960})
+                page.on("pageerror",lambda e: errors.append(str(e)))
+                page.on("console",lambda m: records.append({"type":m.type,"text":m.text}))
+                link=page.context.new_cdp_session(page)
+                link.send("Network.enable")
+                url=f"http://127.0.0.1:{server.server_port}/{site.name}/?diagnostics=1"
+                try:
+                    page.goto(url,wait_until="commit")
+                    page.wait_for_function("() => Module?.libraryReady===true && openitgMenuState?.screen==='ScreenTitleMenu' && openitgMenuState.ready",timeout=180000)
+                    # Home menu choice 03 is Nonstop. Select through actual
+                    # arrow events and observe native menu indices.
+                    for _ in range(10):
+                        choice=page.evaluate("() => openitgMenuState.choice")
+                        if choice==2:break
+                        page.keyboard.press("ArrowDown",delay=80)
+                        page.wait_for_function("old => openitgMenuState.choice!==old",arg=choice,timeout=5000)
+                    else:raise RuntimeError("Nonstop menu choice not reachable")
+                    page.keyboard.press("Enter",delay=80)
+                    page.wait_for_function("() => openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.ready",timeout=60000)
+                    page.keyboard.press("ArrowRight",delay=80)
+                    page.wait_for_function("() => openitgMenuState.choice===1",timeout=10000)
+                    page.keyboard.press("Enter",delay=80)
+                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusicCourse' && openitgSongChoice && !openitgSongChoice.transitioning",timeout=90000)
+                    for _ in range(256):
+                        wheel=page.evaluate("() => openitgWheelSelection")
+                        if wheel.get("course","").lower().endswith("/clock pair.crs"):break
+                        page.keyboard.press("Enter" if wheel["section"].casefold()=="browser verification" else "ArrowRight",delay=80)
+                        page.wait_for_timeout(350)
+                    else:raise RuntimeError("Fixed course not reachable through native wheel")
+                    page.locator("#canvas").screenshot(path=str(output/"native-course-selection.png"))
+                    link.send("Network.emulateNetworkConditions",{"offline":False,"latency":180,
+                        "downloadThroughput":768*1024,"uploadThroughput":256*1024})
+                    page.keyboard.press("Enter",delay=80)
+                    all_presses=[]
+                    result["songs"]=[]
+                    def snapshot():
+                        return page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),pinned:openitgPages.pinnedPack.snapshot(),heap:Module.HEAPU8.buffer.byteLength})")
+                    course_before=None
+                    for number,name in enumerate(("clock test","clock second")):
+                        target="songs/browser verification/"+name
+                        page.wait_for_function("""target=>Module.gameScreen==='ScreenGameplay' &&
+                            openitgDiagnostics.songDir.toLowerCase().split('/').filter(Boolean).join('/')===target &&
+                            openitgDiagnostics.music>0.3""",arg=target,timeout=180000)
+                        assert page.evaluate("() => openitgDiagnostics.players.every(Boolean)")
+                        assert page.evaluate("() => openitgDiagnostics.beat")<FIRST_BEAT-0.1
+                        baseline=snapshot()
+                        if course_before is None:course_before=baseline
+                        assert baseline["io"]["songPreparation"]["ready"],baseline
+                        page.locator("#canvas").screenshot(path=str(output/f"native-course-song-{number+1}.png"))
+                        page.evaluate("() => {window.fixtureKeys=[];window.fixturePresses=[];}")
+                        for beat in range(FIRST_BEAT,FIRST_BEAT+TAP_COUNT):
+                            page.wait_for_function("""beat=>{
+                                const d=openitgDiagnostics;
+                                if(d.screen!=='ScreenGameplay'||d.beat<beat-0.04)return false;
+                                const direction=beat%4,stamp=performance.now();
+                                const emit=(type,code)=>document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}));
+                                for(const code of fixtureKeys)emit("keyup",code);
+                                window.fixtureKeys=[["ArrowLeft","ArrowDown","ArrowUp","ArrowRight"][direction],
+                                    ["Numpad4","Numpad2","Numpad8","Numpad6"][direction]];
+                                for(const code of fixtureKeys)emit("keydown",code);
+                                fixturePresses.push({beat,stamp,observedBeat:d.beat});
+                                return true;
+                            }""",arg=beat,timeout=20000)
+                        page.wait_for_timeout(150)
+                        page.evaluate("() => {for(const code of fixtureKeys)document.dispatchEvent(new KeyboardEvent('keyup',{code,bubbles:true}));}")
+                        presses=page.evaluate("() => fixturePresses")
+                        assert len(presses)==TAP_COUNT
+                        all_presses.extend(presses)
+                        end=snapshot()
+                        d=page.evaluate("() => openitgDiagnostics")
+                        assert d["hits"]==[TAP_COUNT*(number+1)]*2,d
+                        assert end["audio"]["missing"]==baseline["audio"]["missing"],(baseline,end)
+                        assert end["audio"]["sourceUnderruns"]==baseline["audio"]["sourceUnderruns"],(baseline,end)
+                        assert end["io"]["mainGameplayMisses"]==course_before["io"]["mainGameplayMisses"],end
+                        assert end["shared"]["workerNetworkMisses"]==course_before["shared"]["workerNetworkMisses"],end
+                        assert end["heap"]<=256*1024*1024,end
+                        result["songs"].append({"dir":target,"hits":d["hits"],"before":baseline,"after":end})
+                        if number==0:
+                            # Fail the first new pack request during actual
+                            # second-song preparation and allow retry.
+                            delivery["armed"]=True
+                    page.wait_for_function("() => openitgDiagnostics.screen.startsWith('ScreenEvaluation')",timeout=60000)
+                    engine=page.evaluate("() => openitgDiagnostics")
+                    assert engine["hits"]==[2*TAP_COUNT]*2 and min(engine["scores"])>0,engine
+                    result["judgment_latency"]=check_judgments(engine,all_presses,2*TAP_COUNT)
+                    result["failed_delivery_attempts"]=delivery["attempts"][:]
+                    assert delivery["attempts"],"No inter-song pack outage was exercised"
+                    page.locator("#canvas").screenshot(path=str(output/"native-course-evaluation.png"))
+                    assert not errors,errors
+                    result["passed"]=True
+                    print("Native course acceptance:",json.dumps(result),flush=True)
+                finally:
+                    if not result.get("passed"):
+                        try:page.screenshot(path=str(output/"failure.png"))
+                        except Exception:pass
+                    browser.close()
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            (output/"result.json").write_text(json.dumps({**result,"errors":errors},indent=2))
+            (output/"console.json").write_text(json.dumps(records,indent=2))
+
+
 def run_large_library(site, output):
     # Same native static release format, no range API or injected isolation.
     # The stress library is separate from the published user library.
@@ -693,8 +820,11 @@ if __name__ == "__main__":
     parser.add_argument("--deployed-url",help="Verify the exact deployed HTTPS release instead of a static test host")
     parser.add_argument("--large-library",action="store_true",help="Exercise the separate 1,000-song native stress pack")
     parser.add_argument("--oversized",action="store_true",help="Verify oversized native PCM playback through real outage")
+    parser.add_argument("--course",action="store_true",help="Verify actual two-song native course and delivery retry")
     args = parser.parse_args()
-    if args.large_library:
+    if args.course:
+        run_course(args.site,args.output)
+    elif args.large_library:
         run_large_library(args.site,args.output)
     elif args.deployed_url:
         run_deployed(args.site,args.output,args.deployed_url)

@@ -22,11 +22,11 @@
 EM_JS(void, BrowserCancelConfirmedSong, (), {
     globalThis.openitgPages?.cancelSong?.();
 });
-EM_JS(void, BrowserWheelSelection, (int isSection, int isSong, const char *section, const char *song), {
+EM_JS(void, BrowserWheelSelection, (int isSection, int isSong, const char *section, const char *song, const char *course), {
     const params=new URLSearchParams(location.search);
     if(params.has("diagnostics")||params.has("assettrace"))
         globalThis.openitgWheelSelection = {section:isSection?UTF8ToString(section):"",
-            song:isSong?UTF8ToString(song):""};
+            song:isSong?UTF8ToString(song):"",course:course?UTF8ToString(course):""};
 });
 EM_JS(void, BrowserSongChoiceState, (int pending, int chosen, int transitioning), {
     const params=new URLSearchParams(location.search);
@@ -1906,17 +1906,17 @@ void ScreenSelectMusic::AfterMusicChange()
 
 	Song* pSong = m_MusicWheel.GetSelectedSong();
 	GAMESTATE->m_pCurSong.Set( pSong );
+	Course* pCourse = m_MusicWheel.GetSelectedCourse();
 #ifdef __EMSCRIPTEN__
     BrowserWheelSelection(m_MusicWheel.GetSelectedType() == TYPE_SECTION,
         m_MusicWheel.GetSelectedType() == TYPE_SONG,
-        m_MusicWheel.GetSelectedSection().c_str(),pSong?pSong->GetSongDir().c_str():"");
+        m_MusicWheel.GetSelectedSection().c_str(),pSong?pSong->GetSongDir().c_str():"",pCourse?pCourse->m_sPath.c_str():NULL);
 #endif
 	if( pSong )
 		GAMESTATE->m_pPreferredSong = pSong;
 
 	m_GrooveGraph.SetFromSong( pSong );
 
-	Course* pCourse = m_MusicWheel.GetSelectedCourse();
 	GAMESTATE->m_pCurCourse.Set( pCourse );
 	if( pCourse )
 		GAMESTATE->m_pPreferredCourse = pCourse;
