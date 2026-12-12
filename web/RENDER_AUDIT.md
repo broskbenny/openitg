@@ -279,3 +279,5 @@ Measured exact deployed 83b487a artifact: 14 engine chunks, 14,220,219 stripped 
 ### Incremental catalog XML export
 
 The 1,000-song cache round trip on 4ca08e6 retained 1,000 songs/108 courses with zero main network misses, but finish:4 took 264.635 ms. Replace monolithic DOM generation and serialization with the same native catalog builder advanced in 3 ms/512-operation slices. Browser serialization uses the existing XML attribute/leaf escaping, sorted child order, and formatting; completed XML is published only after serialization. Desktop uses the same builder synchronously with the existing serializer. Finalize dependency traces union across slices. Native compilation and browser frame-budget verification remain CI gates.
+
+170272d idle-input run: small-library FPS 35.23, over-50ms 0.079%, 96 judgments p95 2.17 ms; stress retained 1,000 songs with zero main misses, p95 49.21 ms, max 443.715 ms (fails unchanged 250 ms gate). Added top slow catalog frames with native update/input/draw/library/persistence timing. Native cache boots now parse the completed persisted Catalog.xml and verify all 1,000 stress song identities. No frame samples excluded.

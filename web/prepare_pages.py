@@ -406,6 +406,25 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
         stats["title_io"] = title_io
         stats["library_wall_ms"] = round((time.monotonic() - started) * 1000)
         stats["library"] = page.evaluate("() => openitgPerformance.library || null")
+        # A complete persisted native catalog, not just a ready flag, is
+        # required after the incremental export. Parse using browser XML.
+        stats["catalog_xml"] = page.evaluate("""async () => {
+            const response=await fetch('./state/Data/Catalog.xml');
+            if(!response.ok)throw Error('Missing native Catalog.xml: '+response.status);
+            const xml=await response.text();
+            const doc=new DOMParser().parseFromString(xml,'application/xml');
+            if(doc.querySelector('parsererror') || doc.documentElement.tagName!=='Catalog')
+                throw Error('Invalid persisted native Catalog.xml');
+            for(const section of ['Totals','Songs','Courses','Types'])
+                if(!doc.querySelector('Catalog > '+section))throw Error('Missing catalog section '+section);
+            const dirs=Array.from(doc.querySelectorAll('Catalog > Songs > Song'),s=>s.getAttribute('Dir'));
+            if(dirs.some(d=>!d)||new Set(dirs).size!==dirs.length)throw Error('Missing or duplicate native song ID');
+            return {songs:dirs.length,stressSongs:dirs.filter(d=>d.toLowerCase().includes('stress group ')).length,
+                courses:doc.querySelectorAll('Catalog > Courses > Course').length,bytes:new TextEncoder().encode(xml).length};
+        }""")
+        if stats["library"]["songs"] == 1000:
+            if stats["catalog_xml"]["songs"] != 1000 or stats["catalog_xml"]["stressSongs"] != 999:
+                raise RuntimeError("Incomplete native stress catalog XML: "+json.dumps(stats["catalog_xml"]))
         # Course radar caches depend on the user's actual song library.
         # Deliberately keep them local; report their regeneration separately.
         stats["local_course_cache_files"] = sum(

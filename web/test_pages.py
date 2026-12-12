@@ -492,12 +492,18 @@ def run_deployed(site, output, url, expected_songs=None):
                 page.evaluate("""() => {
                     const old=Module.presentFrame;
                     let previous=performance.now();
-                    const stats=window.openitgCatalogFrameProbe={gaps:[],maxMs:0,frames:0};
+                    const stats=window.openitgCatalogFrameProbe={gaps:[],maxMs:0,frames:0,slowest:[]};
                     Module.presentFrame=function(...args){
                         const now=performance.now(),gap=now-previous;
                         if(Module.libraryReady===false){
                             stats.frames++;stats.maxMs=Math.max(stats.maxMs,gap);
                             if(stats.gaps.length<20000)stats.gaps.push(gap);
+                            if(gap>50 && (stats.slowest.length<12 || gap>stats.slowest.at(-1).gapMs)){
+                                stats.slowest.push({gapMs:gap,atMs:now,screen:Module.gameScreen,
+                                    costs:{...window.openitgCatalogFrameCost}});
+                                stats.slowest.sort((a,b)=>b.gapMs-a.gapMs);
+                                if(stats.slowest.length>12)stats.slowest.pop();
+                            }
                         }
                         previous=now;
                         return old.apply(this,args);

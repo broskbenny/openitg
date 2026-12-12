@@ -1735,7 +1735,15 @@ EM_JS(void, BrowserPresentFrame, (const char *screen, const char *song), {
                             song ? UTF8ToString(song) : "");
 });
 static bool g_bBrowserDiagnostics = false;
+EM_JS(void, BrowserCatalogFrameCosts, (double library, double persistence), {
+    if(Module.libraryReady===false && globalThis.openitgCatalogFrameCost){
+        globalThis.openitgCatalogFrameCost.libraryMs=library;
+        globalThis.openitgCatalogFrameCost.persistenceMs=persistence;
+    }
+});
 EM_JS(void, BrowserFrameCosts, (double update, double input, double draw), {
+    if(Module.libraryReady===false)
+        globalThis.openitgCatalogFrameCost={updateMs:update,inputMs:input,drawMs:draw};
     if(Module.gameScreen!=="ScreenGameplay")return;
     const g=globalThis.openitgPerformance.gameplay;
     const c=g.cpuCosts||(g.cpuCosts={samples:0,updateMs:0,inputMs:0,drawMs:0,maxUpdateMs:0,maxInputMs:0,maxDrawMs:0});
@@ -2024,12 +2032,16 @@ static void BrowserGameFrame( void *pTimer )
             initialized = true;
         }
         GameFrame( *static_cast<RageTimer *>(pTimer) );
+        RageTimer libraryCost;
         g_browserInputPumpReady=true;
         // First real native frame precedes catalog work.
         static bool corePresented=false;
         if(corePresented && !g_bQuitting)BrowserAdvanceLibrary();
         corePresented=true;
+        const double libraryMs=libraryCost.GetDeltaTime()*1000.0;
         FlushBrowserPagesState();
+        if(g_bBrowserDiagnostics)
+            BrowserCatalogFrameCosts(libraryMs,libraryCost.GetDeltaTime()*1000.0);
         if (!g_bQuitting) {
             static CString previousScreen, previousSong;
             Screen *screen = SCREENMAN->GetTopScreen();
