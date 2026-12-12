@@ -95,6 +95,10 @@ protected:
 	bool m_bChosen[NUM_PLAYERS];
 
 	float m_fLockInputSecs;
+#ifdef __EMSCRIPTEN__
+    int m_browserDeferredPlayer = -1;
+    int m_browserDeferredChoice = -1;
+#endif
 };
 
 

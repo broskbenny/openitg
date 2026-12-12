@@ -188,6 +188,13 @@ void GameState::ApplyCmdline()
 	}
 }
 
+#ifdef __EMSCRIPTEN__
+void GameState::BrowserResolveDefaultSong()
+{
+    if(!m_pCurSong)m_pCurSong.Set(GetDefaultSong());
+}
+#endif
+
 void GameState::Reset()
 {
 	EndGame();

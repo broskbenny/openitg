@@ -1,4 +1,7 @@
 #include "global.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include "SongManager.h"
 #include "RageLog.h"
 #include "MsdFile.h"
@@ -41,6 +44,10 @@ CString COURSE_GROUP_COLOR_NAME( size_t i ) { return ssprintf("CourseGroupColor%
 
 SongManager::SongManager()
 {
+#ifdef __EMSCRIPTEN__
+    m_browserLibraryPending=false;
+    m_browserLibraryNext=m_browserGroupStart=0;
+#endif
 	LoadGroupColors();
 }
 
@@ -66,6 +73,103 @@ void SongManager::InitAll( LoadingWindow *ld )
 	InitCoursesFromDisk( ld );
 	InitAutogenCourses();
 }
+
+#ifdef __EMSCRIPTEN__
+EM_JS(int, BrowserCatalogTaskReady, (const char *key), {
+    return globalThis.openitgPages?.prepareLibraryTask?.(UTF8ToString(key)) === false ? 0 : 1;
+});
+EM_JS(void, BrowserCatalogTaskBegin, (const char *key), {
+    globalThis.openitgPages?.beginLibraryTask?.(UTF8ToString(key));
+});
+EM_JS(void, BrowserCatalogTaskEnd, (), {
+    globalThis.openitgPages?.endLibraryTask?.();
+});
+
+void SongManager::BeginBrowserLibrary()
+{
+    ASSERT(m_pSongs.empty() && m_pCourses.empty());
+    m_browserLibraryTasks.clear();
+    m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::Discover));
+    m_browserLibraryNext=m_browserGroupStart=0;
+    m_browserLibraryPending=true;
+}
+
+// Main-thread catalog mutations are confined to individual tasks between
+// native frames. Async prerequisites are checked before entering a task.
+bool SongManager::AdvanceBrowserLibrary()
+{
+    if (m_browserLibraryNext >= m_browserLibraryTasks.size()) return true;
+    const BrowserLibraryTask task=m_browserLibraryTasks[m_browserLibraryNext];
+    const CString key=ssprintf("%d:%s:%s",int(task.kind),task.group.c_str(),task.path.c_str());
+    if (!BrowserCatalogTaskReady(key.c_str())) return false;
+    BrowserCatalogTaskBegin(key.c_str());
+    switch(task.kind) {
+    case BrowserLibraryTask::Discover: {
+        CString root=SONGS_DIR;
+        if(root.Right(1)!="/")root+="/";
+        CStringArray groups;
+        GetDirListing(root+"*",groups,true);
+        SortCStringArray(groups);
+        for(unsigned i=0;i<groups.size();++i) {
+            SanityCheckGroupDir(root+groups[i]);
+            CStringArray songs;
+            GetDirListing(root+groups[i]+"/*",songs,true,true);
+            SortCStringArray(songs);
+            for(unsigned j=0;j<songs.size();++j)
+                m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::SongFile,songs[j],groups[i]));
+            m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::GroupEnd,root,groups[i]));
+        }
+        m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::DiscoverCourses));
+        break;
+    }
+    case BrowserLibraryTask::SongFile: {
+        Song *song=new Song;
+        if(song->LoadFromSongDir(task.path))m_pSongs.push_back(song);
+        else delete song;
+        break;
+    }
+    case BrowserLibraryTask::GroupEnd:
+        if(m_pSongs.size()>m_browserGroupStart) {
+            AddGroup(task.path,task.group);
+            BANNERCACHE->CacheBanner(GetGroupBannerPath(task.group));
+            LoadGroupSymLinks(task.path,task.group);
+        }
+        m_browserGroupStart=m_pSongs.size();
+        break;
+    case BrowserLibraryTask::DiscoverCourses: {
+        m_sCourseGroupNames.clear();
+        CStringArray courses;
+        GetDirListing(COURSES_DIR+"*.crs",courses,false,true);
+        for(unsigned i=0;i<courses.size();++i)
+            m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::CourseFile,courses[i]));
+        if(!courses.empty())m_sCourseGroupNames.push_back("");
+        GetDirListing(COURSES_DIR+"*",m_sCourseGroupNames,true);
+        SortCStringArray(m_sCourseGroupNames);
+        FOREACH_CONST(CString,m_sCourseGroupNames,group) {
+            CStringArray paths;
+            GetDirListing(COURSES_DIR+*group+"/*.crs",paths,false,true);
+            SortCStringArray(paths);
+            for(unsigned i=0;i<paths.size();++i)
+                m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::CourseFile,paths[i],*group));
+        }
+        m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::Autogen));
+        break;
+    }
+    case BrowserLibraryTask::CourseFile: {
+        Course *course=new Course;
+        course->LoadFromCRSFile(task.path);
+        m_pCourses.push_back(course);
+        break;
+    }
+    case BrowserLibraryTask::Autogen:
+        InitAutogenCourses();
+        break;
+    }
+    BrowserCatalogTaskEnd();
+    ++m_browserLibraryNext;
+    return m_browserLibraryNext>=m_browserLibraryTasks.size();
+}
+#endif
 
 void SongManager::Reload( LoadingWindow *ld )
 {

@@ -111,19 +111,77 @@ function installPrefetch(pages) {
     const m=pages.manifest,prefix="packs/"+m.version+"/";
     const cache=globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks=new Map());
     const io=globalThis.openitgPerformance.io;
-    const planKey="openitg-startup:"+m.version;
+    const planKey="openitg-progressive-startup:"+m.version;
     const packSize=m.packSize;
     // Match the existing per-realm LRU bound. Only actual native startup
     // reads are eligible for the published plan; never scan song payloads.
     const startupLimit=24;
-    const startupGraceMs=600;
+    // No fixed pre-start delay: wait only for measured core dependencies.
     const prefetched=new WeakSet();
     let active=null,timer=null,running=false,startup=true;
     const startupReads=new Set();
+    const libraryTraces=Object.create(null), libraryPlan=m.libraryTasks||{};
+    let taskKey=null,taskReads=null,taskRequest=null;
+    const inFlight=new Map();
+    pages.libraryTraces=libraryTraces;
+    pages.beginLibraryTask=key=>{taskKey=key;taskReads=new Set();};
+    pages.endLibraryTask=()=>{
+        if(taskKey!==null)libraryTraces[taskKey]=[...taskReads].map(key=>Number(key.slice(prefix.length,-4)));
+        taskKey=null;taskReads=null;taskRequest=null;
+    };
+    // Share outstanding requests across startup, catalog and selection.
+    // Failed or aborted requests are never treated as completed assets.
+    function loadChunk(key,signal,priority){
+        if(cache.has(key))return Promise.resolve(true);
+        if(inFlight.has(key))return inFlight.get(key);
+        const request=(async()=>{
+            const timeout=new AbortController();
+            const abort=()=>timeout.abort();
+            signal?.addEventListener("abort",abort,{once:true});
+            const timer=setTimeout(abort,45000);
+            try{
+                if(signal?.aborted)return false;
+                const r=await fetch(key,{signal:timeout.signal,priority});
+                if(!r.ok)return false;
+                const bytes=new Uint8Array(await r.arrayBuffer());
+                if(timeout.signal.aborted)return false;
+                const index=Number(key.slice(prefix.length,-4));
+                const expected=Math.min(m.chunkSize,packSize-index*m.chunkSize);
+                if(!Number.isSafeInteger(index)||index<0||expected<=0||bytes[0]!==1||bytes.length!==expected+1)return false;
+                if(!cache.has(key)){
+                    cache.set(key,bytes);prefetched.add(bytes);
+                    while(cache.size>24)cache.delete(cache.keys().next().value);
+                    io.prefetchedChunks++;io.prefetchedBytes+=bytes.length;
+                }
+                pages.sharedPack?.publish(index,cache.get(key),2);
+                return true;
+            }catch(_){return false;}
+            finally{clearTimeout(timer);signal?.removeEventListener("abort",abort);}
+        })();
+        inFlight.set(key,request);
+        request.finally(()=>{if(inFlight.get(key)===request)inFlight.delete(key);});
+        return request;
+    }
+    pages.prepareLibraryTask=key=>{
+        const plan=Object.hasOwn(libraryPlan,key)?libraryPlan[key]:null;
+        if(!Array.isArray(plan)||!plan.length)return true;
+        const keys=plan.filter(i=>Number.isSafeInteger(i)&&i>=0&&i*m.chunkSize<packSize)
+            .slice(0,24).map(i=>prefix+i+".bin");
+        if(keys.every(k=>cache.has(k)))return true;
+        if(taskRequest?.key===key&&(taskRequest.running||performance.now()<taskRequest.retry))return false;
+        const request=taskRequest={key,running:true,retry:0};
+        let next=0;
+        const run=async()=>{while(next<keys.length)await loadChunk(keys[next++],undefined,"high");};
+        Promise.all(Array.from({length:Math.min(3,keys.length)},run)).finally(()=>{
+            request.running=false;request.retry=performance.now()+500;
+        });
+        return false;
+    };
     // Record actual native reads (including cache hits), not merely misses.
     // Weak references avoid retaining an evicted chunk just for telemetry.
     pages.noteChunkRead=(key,bytes)=>{
         if(startup&&startupReads.size<startupLimit)startupReads.add(key);
+        if(taskReads&&taskReads.size<24)taskReads.add(key);
         if(bytes&&prefetched.has(bytes)){
             prefetched.delete(bytes);io.prefetchHits++;
             if(startup)io.startupPrefetchHits++;
@@ -156,22 +214,7 @@ function installPrefetch(pages) {
                     pages.sharedPack?.publish(Number(key.slice(prefix.length,-4)),cache.get(key),2);
                     continue;
                 }
-                try{
-                    const r=await fetch(key,{signal:controller.signal,priority:startup?"auto":"low"});
-                    if(!r.ok)continue;
-                    const bytes=new Uint8Array(await r.arrayBuffer());
-                    if(controller.signal.aborted||Module.gameScreen==="ScreenGameplay")break;
-                    const index=Number(key.slice(prefix.length,-4));
-                    const expected=Math.min(m.chunkSize,packSize-index*m.chunkSize);
-                    if(!Number.isSafeInteger(index)||index<0||expected<=0||bytes[0]!==1||bytes.length!==expected+1)continue;
-                    if(!cache.has(key)){
-                        cache.set(key,bytes);
-                        prefetched.add(bytes);
-                        while(cache.size>24)cache.delete(cache.keys().next().value);
-                        io.prefetchedChunks++;io.prefetchedBytes+=bytes.length;
-                    }
-                    pages.sharedPack?.publish(index,cache.get(key),2);
-                }catch(e){if(controller.signal.aborted)break;}
+                await loadChunk(key,controller.signal,startup?"auto":"low");
             }
         }
         try{await Promise.all(Array.from({length:Math.min(parallel,keys.length)},fetchNext));}
@@ -187,7 +230,8 @@ function installPrefetch(pages) {
     const validIndex=i=>Number.isSafeInteger(i)&&i>=0&&i*m.chunkSize<packSize;
     const published=Array.isArray(m.startupChunks)?m.startupChunks.filter(validIndex)
         .slice(0,startupLimit).map(i=>prefix+i+".bin"):[];
-    const bootKeys=[...new Set([...learned,...published,...indices(nativeIndexes,2),...indices(critical,4)])].slice(0,startupLimit);
+    const bootKeys=[...new Set(published.length?published:
+        [...learned,...indices(nativeIndexes,2),...indices(critical,4)])].slice(0,startupLimit);
     pages.startupPlan=bootKeys.map(key=>Number(key.slice(prefix.length,-4)));
     // Begin warmup as soon as the content index is available, concurrently
     // with saved-state loading and the verified engine download.
@@ -195,21 +239,15 @@ function installPrefetch(pages) {
     const bootWarm=warm(bootKeys,active,3);
     pages.beforeNativeStartup=async()=>{
         const began=performance.now();
-        // Native startup is synchronous and may block fetch completion
-        // callbacks. Give already requested, measured startup chunks a
-        // short bounded opportunity to finish; never wait on a stalled
-        // server or require a complete pack before boot.
-        if(published.length&&bootKeys.some(key=>!cache.has(key))){
-            let deadline;
-            try {
-                await Promise.race([bootWarm,new Promise(resolve=>{
-                    deadline=setTimeout(resolve,startupGraceMs);
-                })]);
-            } finally {clearTimeout(deadline);}
+        if(published.length){
+            await bootWarm;
+            // A failed request is retried once before the legacy demand
+            // fallback. No arbitrary grace timer can force a sync miss.
+            const missing=bootKeys.filter(key=>!cache.has(key));
+            if(missing.length)await warm(missing,active,3);
         }
         const metrics=globalThis.openitgPerformance.startup;
-        metrics.assetGraceMs=performance.now()-began;
-        metrics.assetGraceLimitMs=startupGraceMs;
+        metrics.coreDependencyWaitMs=performance.now()-began;
         metrics.plannedChunks=bootKeys.length;
         metrics.readyChunks=bootKeys.filter(key=>cache.has(key)).length;
         metrics.readyPublishedChunks=published.filter(key=>cache.has(key)).length;

@@ -71,6 +71,26 @@ void FlushBrowserPagesState();
 #include "ScreenDimensions.h"
 #include "RageSurfaceUtils.h"
 #include <cmath>
+EM_JS(int, BrowserProgressivePages, (), {
+    return !!globalThis.openitgPages;
+});
+EM_JS(void, BrowserLibraryState, (int ready, int songs, int courses), {
+    Module.libraryReady=!!ready;
+    const p=globalThis.openitgPerformance;
+    p.library={ready:!!ready,songs,courses};
+    if(ready)p.startup.libraryReadyMs=performance.now();
+});
+EM_JS(int, BrowserFinalizeTaskReady, (int phase), {
+    return globalThis.openitgPages?.prepareLibraryTask?.("finish:"+phase)===false ? 0 : 1;
+});
+EM_JS(void, BrowserFinalizeTaskBegin, (int phase), {
+    globalThis.openitgPages?.beginLibraryTask?.("finish:"+phase);
+});
+EM_JS(void, BrowserFinalizeTaskEnd, (), {
+    globalThis.openitgPages?.endLibraryTask?.();
+});
+static bool g_browserDeferredLibrary=false;
+static int g_browserLibraryFinishPhase=0;
 EM_JS(int, BrowserModelChecksRequested, (), {
     return typeof location !== "undefined" && new URLSearchParams(location.search).has("diagnostics") ? 1 : 0;
 });
@@ -1290,12 +1310,28 @@ int main(int argc, char* argv[])
 	/* depends on SONGINDEX: */
 	SONGMAN		= new SongManager();
 
+#ifdef __EMSCRIPTEN__
+    g_browserDeferredLibrary=BrowserProgressivePages() &&
+        THEME->GetCurThemeName()=="home" && CString(INITIAL_SCREEN)=="ScreenTitleMenu" &&
+        GAMESTATE->GetCoinMode()!=COIN_MODE_PAY &&
+        !GetCommandlineArgument("player") && !GetCommandlineArgument("mode") &&
+        !GetCommandlineArgument("netip");
+    if(g_browserDeferredLibrary) {
+        SONGMAN->BeginBrowserLibrary();
+        BrowserLibraryState(0,0,0);
+    } else
+#endif
 	SONGMAN->InitAll( loading_window );		// this takes a long time
 
 	CRYPTMAN	= new CryptManager;	// need to do this before ProfileMan
 	MEMCARDMAN	= new MemoryCardManager;
 	PROFILEMAN	= new ProfileManager;
+#ifdef __EMSCRIPTEN__
+    // Read persistent stats now; resolve machine edits after the catalog.
+    PROFILEMAN->Init(!g_browserDeferredLibrary);
+#else
 	PROFILEMAN->Init();				// must load after SONGMAN
+#endif
 	UNLOCKMAN	= new UnlockManager;
 
 
@@ -1311,6 +1347,9 @@ int main(int argc, char* argv[])
 
 	/* This shouldn't need to be here; if it's taking long enough that this is
 	 * even visible, we should be fixing it, not showing a progress display. */
+#ifdef __EMSCRIPTEN__
+    if(!g_browserDeferredLibrary)
+#endif
 	SaveCatalogXml( loading_window );
 	
 	NSMAN 		= new NetworkSyncManager( loading_window ); 
@@ -1323,6 +1362,9 @@ int main(int argc, char* argv[])
 
 	StoreActualGraphicOptions( true );
 
+#ifdef __EMSCRIPTEN__
+    if(!g_browserDeferredLibrary)
+#endif
 	SONGMAN->PreloadSongImages();
 
 	/* This initializes objects that change the SDL event mask, and has other
@@ -1404,6 +1446,9 @@ int main(int argc, char* argv[])
 	CodeDetector::RefreshCacheItems();
 
 	/* Initialize which courses are ranking courses here. */
+#ifdef __EMSCRIPTEN__
+    if(!g_browserDeferredLibrary)
+#endif
 	SONGMAN->UpdateRankingCourses();
 
 	if( GetCommandlineArgument("netip") )
@@ -1848,6 +1893,42 @@ static void GameFrame( RageTimer &timer )
 
 #ifdef __EMSCRIPTEN__
 /* Let the browser dispatch input, audio and rendering events between frames. */
+static void BrowserAdvanceLibrary()
+{
+    if(!g_browserDeferredLibrary)return;
+    if(g_browserLibraryFinishPhase==0) {
+        if(SONGMAN->AdvanceBrowserLibrary())++g_browserLibraryFinishPhase;
+    } else {
+        const int phase=g_browserLibraryFinishPhase;
+        if(!BrowserFinalizeTaskReady(phase))return;
+        BrowserFinalizeTaskBegin(phase);
+        switch(phase) {
+        case 1:
+            PROFILEMAN->LoadMachineEdits();
+            UNLOCKMAN->UpdateCachedPointers();
+            break;
+        case 2:
+            GAMESTATE->BrowserResolveDefaultSong();
+            SONGMAN->UpdateBest();
+            SONGMAN->UpdateShuffled();
+            SONGMAN->RegenerateNonFixedCourses();
+            SONGMAN->UpdateRankingCourses();
+            break;
+        case 3:
+            SONGMAN->PreloadSongImages();
+            break;
+        case 4:
+            SaveCatalogXml(NULL);
+            SONGMAN->CompleteBrowserLibrary();
+            g_browserDeferredLibrary=false;
+            break;
+        }
+        BrowserFinalizeTaskEnd();
+        ++g_browserLibraryFinishPhase;
+    }
+    BrowserLibraryState(!g_browserDeferredLibrary,SONGMAN->GetNumSongs(),SONGMAN->GetNumCourses());
+}
+
 static void BrowserGameFrame( void *pTimer )
 {
     // Browser disposal releases Wasm memory, workers and audio. Native
@@ -1862,6 +1943,10 @@ static void BrowserGameFrame( void *pTimer )
             initialized = true;
         }
         GameFrame( *static_cast<RageTimer *>(pTimer) );
+        // First real native frame precedes catalog work.
+        static bool corePresented=false;
+        if(corePresented && !g_bQuitting)BrowserAdvanceLibrary();
+        corePresented=true;
         FlushBrowserPagesState();
         if (!g_bQuitting) {
             static CString previousScreen, previousSong;

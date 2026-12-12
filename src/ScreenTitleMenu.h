@@ -16,6 +16,11 @@ class ScreenTitleMenu : public ScreenSelectMaster
 public:
 	ScreenTitleMenu( CString sName );
 	virtual void Init();
+#ifdef __EMSCRIPTEN__
+    virtual void Update(float delta);
+    bool m_browserLibraryWasPending;
+    CString m_browserSongCountText;
+#endif
 	virtual ~ScreenTitleMenu();
 
 	virtual void Input( const DeviceInput& DeviceI, const InputEventType type, const GameInput &GameI, const MenuInput &MenuI, const StyleInput &StyleI );

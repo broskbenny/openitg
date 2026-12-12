@@ -257,7 +257,7 @@ def repack_native_cache(content, output):
         shutil.rmtree(output / "packs" / previous["version"])
 
 
-def write_startup_plan(output, chunks):
+def write_startup_plan(output, chunks, library_tasks=None):
     """Attach the exact measured native cold-boot chunk order to this pack."""
     path = output / "demo-manifest.json"
     manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -267,6 +267,15 @@ def write_startup_plan(output, chunks):
             len(set(chunks)) != len(chunks)):
         raise ValueError("Invalid native startup chunk trace")
     manifest["startupChunks"] = chunks
+    if library_tasks is not None:
+        if not isinstance(library_tasks, dict):
+            raise ValueError("Invalid native library task trace")
+        for key, values in library_tasks.items():
+            if (not isinstance(key, str) or not key or not isinstance(values, list) or
+                    len(values) > 24 or any(type(i) is not int or not 0 <= i < count for i in values) or
+                    len(set(values)) != len(values)):
+                raise ValueError("Invalid native library task trace")
+        manifest["libraryTasks"] = library_tasks
     path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")),
                     encoding="utf-8")
     print(f"Native startup prefetch plan: {chunks}", flush=True)
@@ -308,6 +317,9 @@ def native_cache_boot(browser, url, content=None):
             """() => window.Module?.gameScreen === 'ScreenTitleMenu' ||
                       window.openitgPagesError || window.openitgPages?.error""",
             timeout=600000)
+        title_wall_ms = round((time.monotonic() - started) * 1000)
+        title_io = page.evaluate("() => ({...openitgPerformance.io})")
+        page.wait_for_function("() => window.Module?.libraryReady !== false", timeout=600000)
         page.wait_for_function("() => window.openitgPages?.pending === 0", timeout=120000)
         if errors or page.evaluate("() => window.openitgPagesError || openitgPages.error"):
             raise RuntimeError("Native cache boot failed: " + str(errors + recent))
@@ -317,7 +329,10 @@ def native_cache_boot(browser, url, content=None):
         cache = [(name, size) for _, name, size, _ in rows if native_cache_path(name)]
         stats = page.evaluate("""() => ({startup:openitgPerformance.startup,
             io:openitgPerformance.io, shared_pack:openitgPages.sharedPack?.snapshot()})""")
-        stats["title_wall_ms"] = round((time.monotonic() - started) * 1000)
+        stats["title_wall_ms"] = title_wall_ms
+        stats["title_io"] = title_io
+        stats["library_wall_ms"] = round((time.monotonic() - started) * 1000)
+        stats["library"] = page.evaluate("() => openitgPerformance.library || null")
         # Course radar caches depend on the user's actual song library.
         # Deliberately keep them local; report their regeneration separately.
         stats["local_course_cache_files"] = sum(
@@ -333,7 +348,7 @@ def native_cache_boot(browser, url, content=None):
             stats["startup_chunks"] = page.evaluate("() => openitgPages.startupChunks")
             stats["published_plan"] = page.evaluate("() => openitgPages.manifest.startupChunks")
             print("Native cached boot:", json.dumps(stats), flush=True)
-            return stats["startup_chunks"]
+            return stats["startup_chunks"], page.evaluate("() => openitgPages.libraryTraces")
         names = {name.lower() for name, _ in cache}
         if ("cache/index.cache" not in names or
                 "cache/banners.cache" not in names or
@@ -381,12 +396,12 @@ def publish_with_native_cache(build, content, output):
                     url = f"http://127.0.0.1:{server.server_port}/"
                     native_cache_boot(browser, url, content)
                     repack_native_cache(content, output)
-                    trace = native_cache_boot(browser, url)
-                    write_startup_plan(output, trace)
+                    trace, library_tasks = native_cache_boot(browser, url)
+                    write_startup_plan(output, trace, library_tasks)
                     # Verify the exact published trace in a third fresh
                     # context, after it actually exists in the manifest.
                     # The prior cached pass is the same-host no-plan baseline.
-                    planned_trace = native_cache_boot(browser, url)
+                    planned_trace, _ = native_cache_boot(browser, url)
                     if not set(trace) & set(planned_trace):
                         raise RuntimeError("Published startup plan did not match native reads")
                 finally:

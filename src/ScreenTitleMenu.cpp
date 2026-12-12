@@ -71,6 +71,9 @@ void ScreenTitleMenu::Init()
 	if( PREFSMAN->m_bUseUnlockSystem )
 		text += ssprintf(", %d unlocks", UNLOCKMAN->GetNumUnlocks() );
 	m_textSongs.SetText( text );
+#ifdef __EMSCRIPTEN__
+    m_browserLibraryWasPending=SONGMAN->BrowserLibraryPending();
+#endif
 	this->AddChild( &m_textSongs );
 	SET_XY_AND_ON_COMMAND( m_textSongs );
 
@@ -97,6 +100,23 @@ void ScreenTitleMenu::Init()
 
 	SOUND->PlayOnceFromAnnouncer( "title menu game name" );
 }
+
+#ifdef __EMSCRIPTEN__
+void ScreenTitleMenu::Update(float delta)
+{
+    if(m_browserLibraryWasPending) {
+        const bool pending=SONGMAN->BrowserLibraryPending();
+        CString text=ssprintf("%d songs in %d groups, %d courses%s",
+            SONGMAN->GetNumSongs(),SONGMAN->GetNumGroups(),SONGMAN->GetNumCourses(),
+            pending?" (loading)":"");
+        if(PREFSMAN->m_bUseUnlockSystem)text+=ssprintf(", %d unlocks",UNLOCKMAN->GetNumUnlocks());
+        if(text!=m_browserSongCountText) {m_textSongs.SetText(text);m_browserSongCountText=text;}
+        if(!pending)UpdateSelectableChoices();
+        m_browserLibraryWasPending=pending;
+    }
+    ScreenSelectMaster::Update(delta);
+}
+#endif
 
 ScreenTitleMenu::~ScreenTitleMenu()
 {

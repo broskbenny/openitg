@@ -187,6 +187,11 @@ void ScreenManager::Update( float fDeltaTime )
 
 	if(m_sDelayedScreen.size() != 0)
 	{
+#ifdef __EMSCRIPTEN__
+        if(SONGMAN->BrowserLibraryPending() &&
+            m_sDelayedScreen!="ScreenTitleMenu" && m_sDelayedScreen!="ScreenSelectStyle2" &&
+            m_sDelayedScreen!="ScreenExit")return;
+#endif
 		/* We have a screen to display.  Delete the current screens and load it. */
 		ClearScreenStack();
 		EmptyDeleteQueue();
@@ -374,7 +379,14 @@ void ScreenManager::SetNewScreen( const CString &sScreenName )
 	 * it on the next iteration.  Only delay if we already have a screen
 	 * loaded; otherwise, there's no reason to delay. */
 	if(!PREFSMAN->m_bDelayedScreenLoad) // || m_ScreenStack.empty() )
+    {
+#ifdef __EMSCRIPTEN__
+        if(SONGMAN->BrowserLibraryPending() && !m_ScreenStack.empty() &&
+            sScreenName!="ScreenTitleMenu" && sScreenName!="ScreenSelectStyle2" &&
+            sScreenName!="ScreenExit")return;
+#endif
 		LoadDelayedScreen();
+    }
 }
 
 void ScreenManager::LoadDelayedScreen()

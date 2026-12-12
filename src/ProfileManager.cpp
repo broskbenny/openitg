@@ -52,7 +52,7 @@ ProfileManager::~ProfileManager()
 	#endif
 }
 
-void ProfileManager::Init()
+void ProfileManager::Init(bool loadEdits)
 {
 	FOREACH_PlayerNumber( p )
 	{
@@ -62,7 +62,7 @@ void ProfileManager::Init()
 		m_bNewProfile[p] = false;
 	}
 
-	LoadMachineProfile();
+	LoadMachineProfile(loadEdits);
 }
 
 void ProfileManager::GetLocalProfileIDs( vector<CString> &asProfileIDsOut ) const
@@ -423,7 +423,7 @@ void ProfileManager::SaveMachineProfile() const
 	m_MachineProfile.SaveAllToDir( MACHINE_PROFILE_DIR, false ); /* don't sign machine profiles */
 }
 
-void ProfileManager::LoadMachineProfile()
+void ProfileManager::LoadMachineProfile(bool loadEdits)
 {
 	Profile::LoadResult lr = m_MachineProfile.LoadAllFromDir(MACHINE_PROFILE_DIR, false);
 	if( lr == Profile::failed_no_profile )
@@ -445,6 +445,11 @@ void ProfileManager::LoadMachineProfile()
 	// If the machine name has changed, make sure we use the new name
 	m_MachineProfile.m_sDisplayName = PREFSMAN->m_sMachineName;
 
+    if(loadEdits)LoadMachineEdits();
+}
+
+void ProfileManager::LoadMachineEdits()
+{
 	SONGMAN->FreeAllLoadedFromProfile( PROFILE_SLOT_MACHINE );
 	SONGMAN->LoadAllFromProfileDir( MACHINE_PROFILE_DIR, PROFILE_SLOT_MACHINE );
 }

@@ -1,4 +1,7 @@
 #include "global.h"
+#ifdef __EMSCRIPTEN__
+#include "SongManager.h"
+#endif
 #include "ScreenSelectMaster.h"
 #include "GameSoundManager.h"
 #include "GameState.h"
@@ -261,6 +264,14 @@ void ScreenSelectMaster::Update( float fDelta )
 {
 	ScreenSelect::Update( fDelta );
 	m_fLockInputSecs = max( 0, m_fLockInputSecs-fDelta );
+#ifdef __EMSCRIPTEN__
+    if(m_browserDeferredPlayer>=0 && !SONGMAN->BrowserLibraryPending()) {
+        const PlayerNumber pn=PlayerNumber(m_browserDeferredPlayer);
+        const int choice=m_browserDeferredChoice;
+        m_browserDeferredPlayer=-1;
+        if(m_iChoice[pn]==choice && !IsTransitioning())MenuStart(pn);
+    }
+#endif
 }
 
 void ScreenSelectMaster::HandleScreenMessage( const ScreenMessage SM )
@@ -680,6 +691,19 @@ float ScreenSelectMaster::DoMenuStart( PlayerNumber pn )
 
 void ScreenSelectMaster::MenuStart( PlayerNumber pn )
 {
+#ifdef __EMSCRIPTEN__
+    if(SONGMAN->BrowserLibraryPending()) {
+        const CString target=m_aGameCommands[m_iChoice[pn]].m_sScreen;
+        if(target!="ScreenSelectStyle2" && target!="ScreenExit") {
+            if(m_fLockInputSecs<=0 && !m_bChosen[pn]) {
+                m_browserDeferredPlayer=pn;
+                m_browserDeferredChoice=m_iChoice[pn];
+                SCREENMAN->SystemMessage("Loading song library...");
+            }
+            return;
+        }
+    }
+#endif
 	// If the player isn't already joined, try to join them.
 	// Allow a player to join even if input is locked or someone has already already chosen.
 	MenuInput MenuI;

@@ -52,6 +52,12 @@ public:
 	void FreeCourses();
 
 	void InitAll( LoadingWindow *ld );	// songs, courses, groups - everything.
+#ifdef __EMSCRIPTEN__
+    void BeginBrowserLibrary();
+    bool AdvanceBrowserLibrary();
+    bool BrowserLibraryPending() const { return m_browserLibraryPending; }
+    void CompleteBrowserLibrary() { m_browserLibraryPending = false; m_browserLibraryTasks.clear(); }
+#endif
 	void Reload( LoadingWindow *ld=NULL );	// songs, courses, groups - everything.
 	void PreloadSongImages();
 
@@ -108,6 +114,18 @@ public:
 	void PushSelf( lua_State *L );
 
 protected:
+#ifdef __EMSCRIPTEN__
+    struct BrowserLibraryTask {
+        enum Kind { Discover, SongFile, GroupEnd, DiscoverCourses, CourseFile, Autogen };
+        Kind kind;
+        CString path, group;
+        BrowserLibraryTask(Kind k, const CString &p="", const CString &g=""):
+            kind(k), path(p), group(g) {}
+    };
+    vector<BrowserLibraryTask> m_browserLibraryTasks;
+    unsigned m_browserLibraryNext, m_browserGroupStart;
+    bool m_browserLibraryPending;
+#endif
 	void LoadStepManiaSongDir( CString sDir, LoadingWindow *ld );
 	void LoadDWISongDir( CString sDir );
 	bool GetExtraStageInfoFromCourse( bool bExtra2, CString sPreferredGroup,

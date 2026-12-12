@@ -21,7 +21,7 @@ public:
 	ProfileManager();
 	~ProfileManager();
 
-	void Init();
+	void Init(bool loadEdits = true);
 
 	bool CreateLocalProfile( CString sName );
 	bool RenameLocalProfile( CString sProfileID, CString sNewName );
@@ -50,7 +50,8 @@ public:
 	//
 	// High scores
 	//
-	void LoadMachineProfile();
+	void LoadMachineProfile(bool loadEdits = true);
+    void LoadMachineEdits();
 	void SaveMachineProfile() const;
 
 	bool IsPersistentProfile( PlayerNumber pn ) const { return !m_sProfileDir[pn].empty(); }

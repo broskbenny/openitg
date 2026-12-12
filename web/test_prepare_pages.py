@@ -137,8 +137,12 @@ class TestPagesSongs(unittest.TestCase):
                 else:
                     self.assertLessEqual(offset+size, boundary)
             self.assertNotIn(b"\x7f", raw[:boundary])
-            write_startup_plan(site, [0])
-            self.assertEqual(json.loads(path.read_text())["startupChunks"], [0])
+            write_startup_plan(site, [0], {"1:group:song":[1],"4:course":[]})
+            manifest = json.loads(path.read_text())
+            self.assertEqual(manifest["startupChunks"], [0])
+            self.assertEqual(manifest["libraryTasks"], {"1:group:song":[1],"4:course":[]})
+            with self.assertRaises(ValueError):
+                write_startup_plan(site, [0], {"bad":[999]})
             # A plan can exceed the old 12-chunk cap while remaining
             # within the existing 24-chunk LRU. Test independently of the
             # small synthetic pack's actual chunk count.

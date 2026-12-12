@@ -96,6 +96,16 @@ def run(site, output):
                     assert page.evaluate("() => document.querySelector('#boot').hidden && !document.querySelector('header')")
                     assert page.evaluate("() => document.querySelector('#stage').getBoundingClientRect().height === innerHeight")
                     result["cold_title_wall_ms"] = round((time.monotonic()-cold_start)*1000)
+                    assert page.evaluate("() => Module.libraryReady === false"), "Native title did not precede catalog readiness"
+                    page.locator("#canvas").screenshot(path=str(output / "progressive-title.png"))
+                    title_io = page.evaluate("() => ({...openitgPerformance.io})")
+                    page.wait_for_function("() => Module.libraryReady === true", timeout=180000)
+                    result["library_ready_wall_ms"] = round((time.monotonic()-cold_start)*1000)
+                    result["library"] = page.evaluate("() => ({...openitgPerformance.library, tasks:Object.keys(openitgPages.libraryTraces).length})")
+                    assert result["library"]["songs"] >= 1 and result["library"]["tasks"] >= 3, result["library"]
+                    print("Native progressive readiness:", json.dumps({
+                        "title_ms":result["cold_title_wall_ms"],"library_ms":result["library_ready_wall_ms"],
+                        "title_io":title_io,"library":result["library"]}), flush=True)
                     result["cold_link"] = link
                     result["startup_prefetch"] = page.evaluate("""() => ({
                         published:openitgPages.manifest.startupChunks,planned:openitgPages.startupPlan,
@@ -108,7 +118,8 @@ def run(site, output):
                     startup = page.evaluate("() => ({...openitgPerformance.startup})")
                     assert 0 <= startup["readyPublishedChunks"] <= len(plan["published"])
                     assert 0 <= startup["readyChunks"] <= startup["plannedChunks"] <= 24
-                    assert startup["assetGraceLimitMs"] == 600
+                    assert startup["coreDependencyWaitMs"] >= 0
+                    assert startup["readyPublishedChunks"] == len(plan["published"]), startup
                     print("Cold startup measured:", json.dumps({
                         "wall_ms":result["cold_title_wall_ms"],"link":link,
                         "startup":startup,"prefetch":plan}), flush=True)
