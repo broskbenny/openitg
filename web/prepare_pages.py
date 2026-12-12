@@ -323,6 +323,22 @@ class CacheHost(SimpleHTTPRequestHandler):
             super().log_message(fmt, *args)
 
 
+def confirm_fixture_song(page):
+    """Confirm exactly one concrete native selection, not a timed Start loop.
+
+    Start is also the native options shortcut once the choice is made.
+    Media preparation can take many frames, so repeated presses are not
+    a valid way to wait for readiness.
+    """
+    page.wait_for_function("""() => Module.gameScreen === 'ScreenSelectMusic' &&
+        window.openitgWheelSelection?.song &&
+        window.openitgSongChoice && !openitgSongChoice.transitioning &&
+        !openitgSongChoice.pending && !openitgSongChoice.chosen""", timeout=60000)
+    page.keyboard.press("Enter", delay=80)
+    page.wait_for_function("""() => Module.gameScreen !== 'ScreenSelectMusic' ||
+        window.openitgSongChoice?.pending || window.openitgSongChoice?.chosen""", timeout=15000)
+
+
 def native_cache_boot(browser, url, content=None, trace_screens=False):
     """Run the exact Pages engine in a fresh, isolated browser context.
 
@@ -397,11 +413,7 @@ def native_cache_boot(browser, url, content=None, trace_screens=False):
                 key("Enter")
                 page.wait_for_function("() => Module.gameScreen === 'ScreenSelectMusic'", timeout=60000)
                 page.wait_for_timeout(1200)
-                for _ in range(4):
-                    if page.evaluate("() => Module.gameScreen") != "ScreenSelectMusic":
-                        break
-                    key("Enter")
-                    page.wait_for_timeout(2200)
+                confirm_fixture_song(page)
                 page.wait_for_function("() => Module.gameScreen === 'ScreenGameplay'", timeout=90000)
                 # Record initial native gameplay asset reads, including
                 # first updates/draws after the prepared screen is installed.

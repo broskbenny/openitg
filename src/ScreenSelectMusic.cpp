@@ -27,9 +27,16 @@ EM_JS(int, BrowserPrepareConfirmedSong, (const char *dir, const char *music, con
 EM_JS(void, BrowserCancelConfirmedSong, (), {
     globalThis.openitgPages?.cancelSong?.();
 });
-EM_JS(void, BrowserWheelSelection, (int isSection, const char *section), {
-    if (new URLSearchParams(location.search).has("diagnostics"))
-        globalThis.openitgWheelSelection = {section: isSection ? UTF8ToString(section) : ""};
+EM_JS(void, BrowserWheelSelection, (int isSection, int isSong, const char *section, const char *song), {
+    const params=new URLSearchParams(location.search);
+    if(params.has("diagnostics")||params.has("assettrace"))
+        globalThis.openitgWheelSelection = {section:isSection?UTF8ToString(section):"",
+            song:isSong?UTF8ToString(song):""};
+});
+EM_JS(void, BrowserSongChoiceState, (int pending, int chosen, int transitioning), {
+    const params=new URLSearchParams(location.search);
+    if(params.has("diagnostics")||params.has("assettrace"))
+        globalThis.openitgSongChoice={pending:!!pending,chosen:!!chosen,transitioning:!!transitioning};
 });
 #endif
 #include "MemoryCardManager.h" 
@@ -818,6 +825,7 @@ void ScreenSelectMusic::Update( float fDeltaTime )
             if(ready)MenuStart(m_browserSongPlayer);
         }
     }
+    BrowserSongChoiceState(m_browserSongPending,m_bMadeChoice,IsTransitioning());
 #endif
 }
 
@@ -1496,6 +1504,9 @@ void ScreenSelectMusic::MenuStart( PlayerNumber pn )
 		return;
 
 #ifdef __EMSCRIPTEN__
+    // A native timer/repeated Start can revisit a pending confirmation.
+    // Do not create a second choice after the first has completed.
+    if(m_bMadeChoice)return;
     // Only a confirmed, concrete song triggers full media preparation.
     // Portal/course selection keeps its original random/trail semantics.
     if(m_MusicWheel.GetSelectedType()==TYPE_SONG) {
@@ -1904,7 +1915,8 @@ void ScreenSelectMusic::AfterMusicChange()
 	GAMESTATE->m_pCurSong.Set( pSong );
 #ifdef __EMSCRIPTEN__
     BrowserWheelSelection(m_MusicWheel.GetSelectedType() == TYPE_SECTION,
-        m_MusicWheel.GetSelectedSection().c_str());
+        m_MusicWheel.GetSelectedType() == TYPE_SONG,
+        m_MusicWheel.GetSelectedSection().c_str(),pSong?pSong->GetSongDir().c_str():"");
 #endif
 	if( pSong )
 		GAMESTATE->m_pPreferredSong = pSong;

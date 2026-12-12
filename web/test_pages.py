@@ -10,6 +10,7 @@ import threading
 
 from playwright.sync_api import sync_playwright
 from gameplay_browser import audio_stall_probe, FIRST_BEAT, TAP_COUNT
+from prepare_pages import confirm_fixture_song
 
 
 def run(site, output):
@@ -239,12 +240,18 @@ def run(site, output):
                     transition_before = page.evaluate("() => ({...openitgPerformance.io})")
                     assert page.evaluate("() => openitgPages.manifest.screenChunks.ScreenGameplay.length > 0")
                     select_start = time.monotonic()
-                    for _ in range(4):
-                        if page.evaluate("() => window.openitgDiagnostics.screen") != "ScreenSelectMusic":
-                            break
-                        key("Enter")
-                        page.wait_for_timeout(2200)
-                    page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenGameplay' && window.openitgDiagnostics.music > 0.3", timeout=90000)
+                    confirm_fixture_song(page)
+                    try:
+                        page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenGameplay' && window.openitgDiagnostics.music > 0.3", timeout=90000)
+                    except Exception:
+                        result["transition_failure"] = page.evaluate("""() => ({
+                            screen:Module.gameScreen, choice:window.openitgSongChoice,
+                            wheel:window.openitgWheelSelection, io:openitgPerformance.io,
+                            shared:openitgPages.sharedPack.snapshot(),
+                            pinned:openitgPages.pinnedPack?.snapshot()})""")
+                        print("Stage transition failure:",json.dumps(result["transition_failure"]),flush=True)
+                        page.locator("#canvas").screenshot(path=str(output / "transition-failure.png"))
+                        raise
                     result["gameplay_ready_wall_ms"] = round((time.monotonic()-select_start)*1000)
                     result["song_preparation"] = page.evaluate("() => openitgPerformance.io.songPreparation")
                     assert result["song_preparation"]["ready"], result["song_preparation"]
