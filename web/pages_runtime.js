@@ -113,13 +113,17 @@ function installPrefetch(pages) {
     const io=globalThis.openitgPerformance.io;
     const planKey="openitg-startup:"+m.version;
     const packSize=m.packSize;
+    // Match the existing per-realm LRU bound. Only actual native startup
+    // reads are eligible for the published plan; never scan song payloads.
+    const startupLimit=24;
+    const startupGraceMs=600;
     const prefetched=new WeakSet();
     let active=null,timer=null,running=false,startup=true;
     const startupReads=new Set();
     // Record actual native reads (including cache hits), not merely misses.
     // Weak references avoid retaining an evicted chunk just for telemetry.
     pages.noteChunkRead=(key,bytes)=>{
-        if(startup&&startupReads.size<12)startupReads.add(key);
+        if(startup&&startupReads.size<startupLimit)startupReads.add(key);
         if(bytes&&prefetched.has(bytes)){
             prefetched.delete(bytes);io.prefetchHits++;
             if(startup)io.startupPrefetchHits++;
@@ -153,7 +157,7 @@ function installPrefetch(pages) {
                     continue;
                 }
                 try{
-                    const r=await fetch(key,{signal:controller.signal,priority:"low"});
+                    const r=await fetch(key,{signal:controller.signal,priority:startup?"auto":"low"});
                     if(!r.ok)continue;
                     const bytes=new Uint8Array(await r.arrayBuffer());
                     if(controller.signal.aborted||Module.gameScreen==="ScreenGameplay")break;
@@ -176,21 +180,44 @@ function installPrefetch(pages) {
     let learned=[];
     try{learned=JSON.parse(localStorage.getItem(planKey)||"[]");}catch(_){}
     learned=Array.isArray(learned)?learned.filter(k=>typeof k==="string"&&k.startsWith(prefix)&&
-        /^\d+\.bin$/.test(k.slice(prefix.length))).slice(0,12):[];
+        /^\d+\.bin$/.test(k.slice(prefix.length))&&
+        Number(k.slice(prefix.length,-4))*m.chunkSize<packSize).slice(0,startupLimit):[];
     const critical=Object.keys(m.files).filter(p=>/^(Data\/[^/]+\.ini|Themes\/(home|default)\/metrics\.ini)$/i.test(p));
     const nativeIndexes=["Cache/index.cache","Cache/banners.cache"].filter(p=>Object.hasOwn(m.files,p));
     const validIndex=i=>Number.isSafeInteger(i)&&i>=0&&i*m.chunkSize<packSize;
     const published=Array.isArray(m.startupChunks)?m.startupChunks.filter(validIndex)
-        .slice(0,12).map(i=>prefix+i+".bin"):[];
-    const bootKeys=[...new Set([...learned,...published,...indices(nativeIndexes,2),...indices(critical,4)])].slice(0,12);
+        .slice(0,startupLimit).map(i=>prefix+i+".bin"):[];
+    const bootKeys=[...new Set([...learned,...published,...indices(nativeIndexes,2),...indices(critical,4)])].slice(0,startupLimit);
     pages.startupPlan=bootKeys.map(key=>Number(key.slice(prefix.length,-4)));
-    // Two startup fetches can overlap engine transfer; song-selection
-    // speculation remains single-flight and is canceled during gameplay.
-    active=new AbortController();warm(bootKeys,active,2);
+    // Begin warmup as soon as the content index is available, concurrently
+    // with saved-state loading and the verified engine download.
+    active=new AbortController();
+    const bootWarm=warm(bootKeys,active,3);
+    pages.beforeNativeStartup=async()=>{
+        const began=performance.now();
+        // Native startup is synchronous and may block fetch completion
+        // callbacks. Give already requested, measured startup chunks a
+        // short bounded opportunity to finish; never wait on a stalled
+        // server or require a complete pack before boot.
+        if(published.length&&bootKeys.some(key=>!cache.has(key))){
+            let deadline;
+            try {
+                await Promise.race([bootWarm,new Promise(resolve=>{
+                    deadline=setTimeout(resolve,startupGraceMs);
+                })]);
+            } finally {clearTimeout(deadline);}
+        }
+        const metrics=globalThis.openitgPerformance.startup;
+        metrics.assetGraceMs=performance.now()-began;
+        metrics.assetGraceLimitMs=startupGraceMs;
+        metrics.plannedChunks=bootKeys.length;
+        metrics.readyChunks=bootKeys.filter(key=>cache.has(key)).length;
+        metrics.readyPublishedChunks=published.filter(key=>cache.has(key)).length;
+    };
     pages.finishStartup=()=>{
         startup=false;cancel();
         pages.startupChunks=[...startupReads].map(key=>Number(key.slice(prefix.length,-4)));
-        try{localStorage.setItem(planKey,JSON.stringify([...new Set([...startupReads,...learned])].slice(0,12)));}catch(_){}
+        try{localStorage.setItem(planKey,JSON.stringify([...new Set([...startupReads,...learned])].slice(0,startupLimit)));}catch(_){}
     };
     pages.prioritize=(screen,song)=>{
         cancel();
@@ -227,6 +254,8 @@ function installPrefetch(pages) {
            (manifest.packSize!==undefined&&manifest.packSize!==actualSize))
             throw Error("Invalid static pack size");
         manifest.packSize=actualSize;
+        const pages = globalThis.openitgPages = {manifest, pending:0, error:null};
+        installPrefetch(pages);
         const scope = new URL("./", location.href).pathname;
         const db = await new Promise((resolve, reject) => {
             const open = indexedDB.open("openitg-pages:" + scope, 1);
@@ -261,8 +290,8 @@ function installPrefetch(pages) {
             stateRows.push(["state", f.path, bytes.length, f.modified]);
         }
         let chain = Promise.resolve();
-        const pages = globalThis.openitgPages = {
-            manifest, stateFiles, stateRows, pending:0, error:null,
+        Object.assign(pages,{
+            stateFiles, stateRows,
             enqueue(type, path, target, bytes) {
                 pages.pending++;
                 chain = chain.then(async () => {
@@ -283,10 +312,10 @@ function installPrefetch(pages) {
                     Module.setStatus("Save failed; see Diagnostics.");
                 }).finally(() => { pages.pending--; });
             }
-        };
-        installPrefetch(pages);
+        });
         globalThis.openitgPerformance.startup.contentReadyMs=performance.now();
         const engineVersion = await engineReady;
+        await pages.beforeNativeStartup();
         Module.setStatus("Compiling game engine…");
         const engine = document.createElement("script");
         engine.src = "./openitg.js?v=" + engineVersion;

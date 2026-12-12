@@ -139,7 +139,15 @@ class TestPagesSongs(unittest.TestCase):
             self.assertNotIn(b"\x7f", raw[:boundary])
             write_startup_plan(site, [0])
             self.assertEqual(json.loads(path.read_text())["startupChunks"], [0])
-            for bad in ([], [0, 0], [-1], [99], [True], ["0"], list(range(13))):
+            # A plan can exceed the old 12-chunk cap while remaining
+            # within the existing 24-chunk LRU. Test independently of the
+            # small synthetic pack's actual chunk count.
+            large = json.loads(path.read_text())
+            large["packSize"] = 25 * CHUNK_SIZE
+            path.write_text(json.dumps(large))
+            write_startup_plan(site, list(range(24)))
+            self.assertEqual(json.loads(path.read_text())["startupChunks"], list(range(24)))
+            for bad in ([], [0, 0], [-1], [99], [True], ["0"], list(range(25))):
                 with self.assertRaises(ValueError):
                     write_startup_plan(site, bad)
 

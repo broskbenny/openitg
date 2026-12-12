@@ -102,9 +102,16 @@ def run(site, output):
                         read:openitgPages.startupChunks,io:{...openitgPerformance.io}
                     })""")
                     plan = result["startup_prefetch"]
-                    assert 0 < len(plan["published"]) <= 12
+                    assert 0 < len(plan["published"]) <= 24
                     assert plan["planned"][:len(plan["published"])] == plan["published"]
                     assert set(plan["published"]) & set(plan["read"]), "Published startup trace did not match native reads"
+                    startup = page.evaluate("() => ({...openitgPerformance.startup})")
+                    assert 0 <= startup["readyPublishedChunks"] <= len(plan["published"])
+                    assert 0 <= startup["readyChunks"] <= startup["plannedChunks"] <= 24
+                    assert startup["assetGraceLimitMs"] == 600
+                    print("Cold startup measured:", json.dumps({
+                        "wall_ms":result["cold_title_wall_ms"],"link":link,
+                        "startup":startup,"prefetch":plan}), flush=True)
                     cdp.send("Network.emulateNetworkConditions",
                              {"offline":False,"latency":0,"downloadThroughput":-1,"uploadThroughput":-1})
                     cdp.detach()
@@ -215,6 +222,8 @@ def run(site, output):
                     result["engine"] = page.evaluate("() => window.openitgDiagnostics")
                     result["performance"] = page.evaluate("() => openitgPerformance")
                     result["shared_pack_gameplay"] = page.evaluate("() => openitgPages.sharedPack.snapshot()")
+                    print("Shared pack gameplay:", json.dumps(result["shared_pack_gameplay"]), flush=True)
+                    print("Native gameplay performance:", json.dumps(result["performance"]["gameplay"]), flush=True)
                     assert result["performance"]["gameplay"]["frames"] > 0
                     assert not errors, errors
                     page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)

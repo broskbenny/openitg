@@ -262,7 +262,7 @@ def write_startup_plan(output, chunks):
     path = output / "demo-manifest.json"
     manifest = json.loads(path.read_text(encoding="utf-8"))
     count = (manifest["packSize"] + CHUNK_SIZE - 1) // CHUNK_SIZE
-    if (not isinstance(chunks, list) or not 1 <= len(chunks) <= 12 or
+    if (not isinstance(chunks, list) or not 1 <= len(chunks) <= 24 or
             any(type(i) is not int or not 0 <= i < count for i in chunks) or
             len(set(chunks)) != len(chunks)):
         raise ValueError("Invalid native startup chunk trace")
@@ -331,6 +331,7 @@ def native_cache_boot(browser, url, content=None):
                                    "; boot metrics: " + json.dumps(stats) +
                                    "; native cache log: " + str(cache_log))
             stats["startup_chunks"] = page.evaluate("() => openitgPages.startupChunks")
+            stats["published_plan"] = page.evaluate("() => openitgPages.manifest.startupChunks")
             print("Native cached boot:", json.dumps(stats), flush=True)
             return stats["startup_chunks"]
         names = {name.lower() for name, _ in cache}
@@ -382,6 +383,12 @@ def publish_with_native_cache(build, content, output):
                     repack_native_cache(content, output)
                     trace = native_cache_boot(browser, url)
                     write_startup_plan(output, trace)
+                    # Verify the exact published trace in a third fresh
+                    # context, after it actually exists in the manifest.
+                    # The prior cached pass is the same-host no-plan baseline.
+                    planned_trace = native_cache_boot(browser, url)
+                    if not set(trace) & set(planned_trace):
+                        raise RuntimeError("Published startup plan did not match native reads")
                 finally:
                     browser.close()
         finally:
