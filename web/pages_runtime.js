@@ -174,7 +174,8 @@ function installPrefetch(pages) {
     pages.beginLibraryTask=key=>{taskKey=key;taskReads=new Set();taskStarted=performance.now();};
     pages.endLibraryTask=()=>{
         if(taskKey!==null){
-            libraryTraces[taskKey]=[...taskReads].map(key=>Number(key.slice(prefix.length,-4)));
+            libraryTraces[taskKey]=[...new Set([...(libraryTraces[taskKey]||[]),
+                ...[...taskReads].map(key=>Number(key.slice(prefix.length,-4)))])];
             const ms=performance.now()-taskStarted;
             taskTimings.count++;taskTimings.totalMs+=ms;taskTimings.maxMs=Math.max(taskTimings.maxMs,ms);
             const slow=taskTimings.slowest;

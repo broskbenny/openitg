@@ -10,6 +10,10 @@ extern const CString CATALOG_XSL;
 extern const CString CATALOG_XML_FILE;
 
 void SaveCatalogXml( LoadingWindow *ld );
+#ifdef __EMSCRIPTEN__
+bool AdvanceBrowserCatalogXml();
+void CancelBrowserCatalogXml();
+#endif
 
 #endif
 

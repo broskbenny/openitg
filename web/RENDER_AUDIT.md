@@ -275,3 +275,7 @@ Remove the aggregate 2 GiB signed-int pack ceiling while retaining the legacy pe
 ## Lossless engine transport
 
 Measured exact deployed 83b487a artifact: 14 engine chunks, 14,220,219 stripped Wasm bytes, 4,015,470 bytes using deterministic per-chunk gzip (71.76% payload reduction). Apply that wire format using separate .gz.bin URLs and per-part wire length/hash, native DecompressionStream, decoded hashes and the original complete Wasm hash. Incompressible parts remain raw. Keep the existing three-request concurrency and desktop executable; report both sizes, progress on actual wire bytes, and gate a >=50% payload reduction on actual compiled engine. No code-splitting or faster measured native startup claim until exact browser CI.
+
+### Incremental catalog XML export
+
+The 1,000-song cache round trip on 4ca08e6 retained 1,000 songs/108 courses with zero main network misses, but finish:4 took 264.635 ms. Replace monolithic DOM generation and serialization with the same native catalog builder advanced in 3 ms/512-operation slices. Browser serialization uses the existing XML attribute/leaf escaping, sorted child order, and formatting; completed XML is published only after serialization. Desktop uses the same builder synchronously with the existing serializer. Finalize dependency traces union across slices. Native compilation and browser frame-budget verification remain CI gates.

@@ -1116,6 +1116,9 @@ bool GetCommandlineArgument( const CString &option, CString *argument, int iInde
 
 static void FinishGame()
 {
+#ifdef __EMSCRIPTEN__
+    CancelBrowserCatalogXml();
+#endif
 	PREFSMAN->SaveGlobalPrefsToDisk();
 	SaveGamePrefsToDisk();
 	ShutdownGame();
@@ -1993,7 +1996,10 @@ static void BrowserAdvanceLibrary()
             SONGMAN->PreloadSongImages();
             break;
         case 4:
-            SaveCatalogXml(NULL);
+            if(!AdvanceBrowserCatalogXml()) {
+                BrowserFinalizeTaskEnd();
+                return;
+            }
             SONGMAN->CompleteBrowserLibrary();
             g_browserDeferredLibrary=false;
             break;

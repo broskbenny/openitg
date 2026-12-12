@@ -5,6 +5,9 @@
 #include "song.h"
 #include "Steps.h"
 #include "XmlFile.h"
+#include "RageTimer.h"
+#include "RageFile.h"
+#include "RageFileDriverMemory.h"
 #include "SongUtil.h"
 #include "StepsUtil.h"
 #include "CourseUtil.h"
@@ -31,127 +34,50 @@ const CString CATALOG_XML       = "Catalog.xml";
 const CString CATALOG_XSL       = "Catalog.xsl";
 const CString CATALOG_XML_FILE  = DATA_DIR + "Catalog.xml";
 
-void SaveCatalogXml( LoadingWindow *loading_window )
+
+namespace {
+class CatalogXmlBuild
 {
-	ASSERT( SONGMAN );
-	ASSERT( UNLOCKMAN );
+public:
+    XNode xml;
+    const vector<StepsType> vStepsTypesToShow;
+    const vector<Difficulty> difficulties;
+    vector<CString> groups;
+    vector<Song*> songs, groupSongs;
+    vector<Course*> courses;
+    XNode *totals, *songGroups, *stepGroups, *groupCount, *groupSteps, *stepCount;
+    XNode *songList, *courseList;
+    unsigned groupIndex, typeIndex, songIndex, courseIndex;
+    int totalSongs, totalSteps, totalCourses, groupSongCount;
+    int difficultyCounts[NUM_DIFFICULTIES];
+    enum Phase { GROUP_START, GROUP_TYPE, GROUP_SONG, GROUP_TYPE_END,
+                 GROUP_END, COUNT_COURSES, TOTALS_END, SONGS, COURSES, TYPES, DONE } phase;
 
-	if( loading_window )
-		loading_window->SetText( "Saving Catalog.xml ..." );
+    CatalogXmlBuild():
+        vStepsTypesToShow(STEPS_TYPES_TO_SHOW.GetValue()),
+        difficulties(DIFFICULTIES_TO_SHOW.GetValue()),
+        groupIndex(0), typeIndex(0), songIndex(0), courseIndex(0),
+        totalSongs(0), totalSteps(0), totalCourses(0), groupSongCount(0),
+        phase(GROUP_START)
+    {
+        ASSERT(SONGMAN);
+        ASSERT(UNLOCKMAN);
+        xml.m_sName="Catalog";
+        totals=xml.AppendChild("Totals");
+        songGroups=totals->AppendChild("NumSongsByGroup");
+        stepGroups=totals->AppendChild("NumStepsByGroup");
+        SONGMAN->GetGroupNames(groups);
+        songs=SONGMAN->GetAllSongs();
+        SONGMAN->GetAllCourses(courses,false);
+    }
 
-	CString fn = CATALOG_XML_FILE;
-
-	LOG->Trace( "Writing %s ...", fn.c_str() );
-
-	XNode xml;
-	xml.m_sName = "Catalog";
-
-	const vector<StepsType> &vStepsTypesToShow = STEPS_TYPES_TO_SHOW.GetValue();
-	
-	{
-		XNode* pNode = xml.AppendChild( "Totals" );
-		XNode* pNumSongsByGroup = pNode->AppendChild( "NumSongsByGroup" );
-		XNode* pNumStepsByGroup = pNode->AppendChild( "NumStepsByGroup" );
-
-		int iTotalSongs = 0;
-		int iTotalSteps = 0;
-		vector<CString> vsGroups;
-		SONGMAN->GetGroupNames( vsGroups );
-		FOREACH_CONST( CString, vsGroups, sGroup )
-		{
-			XNode* p1 = pNumSongsByGroup->AppendChild( "Group" );
-			p1->AppendAttr( "Name", *sGroup );
-			XNode* p2 = pNumStepsByGroup->AppendChild( "Group" );
-			p2->AppendAttr( "Name", *sGroup );
-
-			int iNumSongsInGroup = 0;
-			vector<Song*> vpSongsInGroup;
-			SONGMAN->GetSongs( vpSongsInGroup, *sGroup );
-			FOREACH_CONST( StepsType, vStepsTypesToShow, st )
-			{
-				XNode* p3 = p2->AppendChild( "StepsType" );
-				p3->AppendAttr( "StepsType", GAMEMAN->StepsTypeToString(*st) );
-
-				int iNumStepsInGroupAndStepsType[NUM_DIFFICULTIES];
-				ZERO( iNumStepsInGroupAndStepsType );
-				FOREACH_CONST( Song*, vpSongsInGroup, i )
-				{
-					Song *pSong = *i;
-					if( pSong->IsTutorial() )
-						continue;	// skip
-					if( UNLOCKMAN->SongIsLocked(pSong) )
-						continue;	// skip
-					iTotalSongs++;
-					iNumSongsInGroup++;
-
-					FOREACH_CONST( Difficulty, DIFFICULTIES_TO_SHOW.GetValue(), dc )
-					{
-						Steps* pSteps = pSong->GetStepsByDifficulty( *st, *dc, false );	// no autogen
-						if( pSteps == NULL )
-							continue;	// skip
-						if( UNLOCKMAN->StepsIsLocked(pSong,pSteps) )
-							continue;	// skip
-						iTotalSteps++;
-						iNumStepsInGroupAndStepsType[pSteps->GetDifficulty()]++;
-					}
-				}
-				FOREACH_Difficulty( dc )
-					p3->AppendChild( DifficultyToString(dc), iNumStepsInGroupAndStepsType[dc] );
-			}
-
-			p1->AppendAttr( "Num", iNumSongsInGroup );
-		}
-
-		int iTotalCourses = 0;
-		vector<Course*> vpCourses;
-		SONGMAN->GetAllCourses( vpCourses, false );
-		for( unsigned i=0; i<vpCourses.size(); i++ )
-		{
-			Course* pCourse = vpCourses[i];
-			// skip non-fixed courses.  We don't have any stable data for them other than 
-			// the title.
-			if( !pCourse->IsFixed() )
-				continue;
-			if( UNLOCKMAN->CourseIsLocked(pCourse) )
-				continue;
-			iTotalCourses++;
-		}
-
-		int iNumUnlockedSongs = 0;
-		int iNumUnlockedSteps = 0;
-		int iNumUnlockedCourses = 0;
-		FOREACH_CONST( UnlockEntry, UNLOCKMAN->m_UnlockEntries, e )
-		{
-			if( e->IsLocked() )
-				continue;
-			switch( e->m_Type )
-			{
-			case UnlockEntry::TYPE_SONG:	iNumUnlockedSongs++;	break;
-			case UnlockEntry::TYPE_STEPS:	iNumUnlockedSteps++;	break;
-			case UnlockEntry::TYPE_COURSE:	iNumUnlockedCourses++;	break;
-			}
-		}
-
-		pNode->AppendChild( "TotalSongs",			iTotalSongs );
-		pNode->AppendChild( "TotalSteps",			iTotalSteps );
-		pNode->AppendChild( "TotalCourses",			iTotalCourses );
-		pNode->AppendChild( "NumUnlockedSongs",		iNumUnlockedSongs );
-		pNode->AppendChild( "NumUnlockedSteps",		iNumUnlockedSteps );
-		pNode->AppendChild( "NumUnlockedCourses",	iNumUnlockedCourses );
-	}
-
-	{
-		XNode* pNode = xml.AppendChild( "Songs" );
-
-		vector<Song*> vpSongs = SONGMAN->GetAllSongs();
-		for( unsigned i=0; i<vpSongs.size(); i++ )
-		{
-			Song* pSong = vpSongs[i];
+    void AddSong(XNode *pNode, Song *pSong)
+    {
 			
 			if( pSong->IsTutorial() )
-				continue;	// skip
+				return;	// skip
 			if( UNLOCKMAN->SongIsLocked(pSong) )
-				continue;	// skip
+				return;	// skip
 
 			SongID songID;
 			songID.FromSong( pSong );
@@ -183,25 +109,17 @@ void SaveCatalogXml( LoadingWindow *loading_window )
 					pStepsIDNode->AppendChild( pSteps->GetRadarValues().CreateNode() );
 				}
 			}
-		}
-	}
+    }
 
-
-	{
-		XNode* pNode = xml.AppendChild( "Courses" );
-
-		vector<Course*> vpCourses;
-		SONGMAN->GetAllCourses( vpCourses, false );
-		for( unsigned i=0; i<vpCourses.size(); i++ )
-		{
-			Course* pCourse = vpCourses[i];
+    void AddCourse(XNode *pNode, Course *pCourse)
+    {
 
 			// skip non-fixed courses.  We don't have any stable data for them other than 
 			// the title.
 			if( !pCourse->IsFixed() )
-				continue;
+				return;
 			if( UNLOCKMAN->CourseIsLocked(pCourse) )
-				continue;
+				return;
 
 			CourseID courseID;
 			courseID.FromCourse( pCourse );
@@ -236,9 +154,10 @@ void SaveCatalogXml( LoadingWindow *loading_window )
 					pTrailIDNode->AppendChild( pTrail->GetRadarValues().CreateNode() );
 				}
 			}
-		}
-	}
+    }
 
+    void AddTypes()
+    {
 	{
 		XNode* pNode = xml.AppendChild( "Types" );
 
@@ -366,13 +285,220 @@ void SaveCatalogXml( LoadingWindow *loading_window )
 	xml.AppendChild( "FooterText", FOOTER_TEXT );
 	xml.AppendChild( "FooterLink", FOOTER_LINK );
 
-	DISP_OPT opts;
-	opts.stylesheet = CATALOG_XSL;
-	opts.write_tabs = false;
-	xml.SaveToFile(fn, &opts);
+    }
 
-	LOG->Trace( "Done." );
+    // One bounded unit; all accesses to native song, unlock and theme
+    // state stay on the game thread. Native desktop uses the same builder.
+    void Step()
+    {
+        switch(phase) {
+        case GROUP_START:
+            if(groupIndex==groups.size()) { phase=COUNT_COURSES; break; }
+            groupCount=songGroups->AppendChild("Group");
+            groupCount->AppendAttr("Name",groups[groupIndex]);
+            groupSteps=stepGroups->AppendChild("Group");
+            groupSteps->AppendAttr("Name",groups[groupIndex]);
+            groupSongs.clear();
+            SONGMAN->GetSongs(groupSongs,groups[groupIndex]);
+            groupSongCount=0; typeIndex=0;
+            phase=GROUP_TYPE;
+            break;
+        case GROUP_TYPE:
+            if(typeIndex==vStepsTypesToShow.size()) { phase=GROUP_END; break; }
+            stepCount=groupSteps->AppendChild("StepsType");
+            stepCount->AppendAttr("StepsType",GAMEMAN->StepsTypeToString(vStepsTypesToShow[typeIndex]));
+            ZERO(difficultyCounts);
+            songIndex=0; phase=GROUP_SONG;
+            break;
+        case GROUP_SONG: {
+            if(songIndex==groupSongs.size()) { phase=GROUP_TYPE_END; break; }
+            Song *pSong=groupSongs[songIndex++];
+            if(pSong->IsTutorial() || UNLOCKMAN->SongIsLocked(pSong))break;
+            // Keep the original per-steps-type totals semantics.
+            ++totalSongs; ++groupSongCount;
+            FOREACH_CONST(Difficulty,difficulties,dc) {
+                Steps *pSteps=pSong->GetStepsByDifficulty(vStepsTypesToShow[typeIndex],*dc,false);
+                if(!pSteps || UNLOCKMAN->StepsIsLocked(pSong,pSteps))continue;
+                ++totalSteps;
+                ++difficultyCounts[pSteps->GetDifficulty()];
+            }
+            break;
+        }
+        case GROUP_TYPE_END:
+            FOREACH_Difficulty(dc)
+                stepCount->AppendChild(DifficultyToString(dc),difficultyCounts[dc]);
+            ++typeIndex; phase=GROUP_TYPE;
+            break;
+        case GROUP_END:
+            groupCount->AppendAttr("Num",groupSongCount);
+            ++groupIndex; phase=GROUP_START;
+            break;
+        case COUNT_COURSES:
+            if(courseIndex==courses.size()) { phase=TOTALS_END; break; }
+            if(courses[courseIndex]->IsFixed() && !UNLOCKMAN->CourseIsLocked(courses[courseIndex]))
+                ++totalCourses;
+            ++courseIndex;
+            break;
+        case TOTALS_END: {
+            int unlockedSongs=0,unlockedSteps=0,unlockedCourses=0;
+            FOREACH_CONST(UnlockEntry,UNLOCKMAN->m_UnlockEntries,e) {
+                if(e->IsLocked())continue;
+                switch(e->m_Type) {
+                case UnlockEntry::TYPE_SONG: ++unlockedSongs; break;
+                case UnlockEntry::TYPE_STEPS: ++unlockedSteps; break;
+                case UnlockEntry::TYPE_COURSE: ++unlockedCourses; break;
+                }
+            }
+            totals->AppendChild("TotalSongs",totalSongs);
+            totals->AppendChild("TotalSteps",totalSteps);
+            totals->AppendChild("TotalCourses",totalCourses);
+            totals->AppendChild("NumUnlockedSongs",unlockedSongs);
+            totals->AppendChild("NumUnlockedSteps",unlockedSteps);
+            totals->AppendChild("NumUnlockedCourses",unlockedCourses);
+            songList=xml.AppendChild("Songs");
+            songIndex=0; phase=SONGS;
+            break;
+        }
+        case SONGS:
+            if(songIndex< songs.size())AddSong(songList,songs[songIndex++]);
+            else { courseList=xml.AppendChild("Courses");courseIndex=0;phase=COURSES; }
+            break;
+        case COURSES:
+            if(courseIndex<courses.size())AddCourse(courseList,courses[courseIndex++]);
+            else phase=TYPES;
+            break;
+        case TYPES: AddTypes(); phase=DONE; break;
+        case DONE: break;
+        }
+    }
+};
+
+#ifdef __EMSCRIPTEN__
+// Walk the same sorted DOM used by XNode::GetXML, without serializing
+// or destroying thousands of nodes in one frame. Preserve the existing
+// escaping, stylesheet, CRLF formatting and empty-node representation.
+class BrowserCatalogXml
+{
+    struct Visit {
+        XNode *node;
+        bool opened;
+        Visit(XNode *n):node(n),opened(false){}
+    };
+    CatalogXmlBuild build;
+    RageFileObjMem output;
+    DISP_OPT options;
+    vector<Visit> stack;
+    bool started, failed;
+
+    void Pop()
+    {
+        XNode *node=stack.back().node;
+        stack.pop_back();
+        if(!stack.empty()) {
+            XNode *parent=stack.back().node;
+            ASSERT(parent->m_childs.begin()->second==node);
+            parent->m_childs.erase(parent->m_childs.begin());
+            delete node;
+        }
+    }
+
+    bool Write(const CString &s) { return output.Write(s)!=-1; }
+    void SerializeStep()
+    {
+        Visit &v=stack.back();
+        XNode *node=v.node;
+        if(!v.opened) {
+            if(node->m_childs.empty()) {
+                failed=!node->GetXML(output,&options);
+                Pop();
+                return;
+            }
+            failed=!Write("\r\n<"+node->m_sName);
+            if(!node->m_attrs.empty())failed=failed||!Write(" ");
+            FOREACH_CONST_Attr(node,a)
+                failed=failed||!a->GetXML(output,&options);
+            failed=failed||!Write(">");
+            v.opened=true;
+        } else if(!node->m_childs.empty()) {
+            stack.push_back(Visit(node->m_childs.begin()->second));
+        } else {
+            if(!node->m_sValue.empty())
+                failed=!Write("\r\n"+options.entitys->Entity2Ref(node->m_sValue));
+            failed=failed||!Write("\r\n</"+node->m_sName+">");
+            Pop();
+        }
+    }
+
+public:
+    BrowserCatalogXml():started(false),failed(false)
+    {
+        options.stylesheet=CATALOG_XSL;
+        options.write_tabs=false;
+    }
+
+    bool Advance()
+    {
+        RageTimer budget;
+        // Limit both elapsed native CPU time and operation count.
+        for(unsigned n=0;n<512 && (n==0 || budget.Ago()<0.003f);++n) {
+            if(build.phase!=CatalogXmlBuild::DONE) { build.Step();continue; }
+            if(!started) {
+                started=true;
+                failed=output.PutLine("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>")==-1 ||
+                    output.PutLine("<?xml-stylesheet type=\"text/xsl\" href=\""+CATALOG_XSL+"\"?>")==-1;
+                stack.push_back(Visit(&build.xml));
+            }
+            if(!failed && !stack.empty()) { SerializeStep();continue; }
+            // Publish only the completed document, never a partial file
+            // while a frame yields or the user exits.
+            if(!failed && output.Flush()!=-1) {
+                RageFile file;
+                const CString &data=output.GetString();
+                if(file.Open(CATALOG_XML_FILE,RageFile::WRITE) &&
+                    file.Write(data)!=-1 && file.Flush()!=-1) {
+                    LOG->Trace("Done.");
+                    return true;
+                }
+            }
+            LOG->Warn("Could not save catalog XML");
+            return true;
+        }
+        return false;
+    }
+};
+static BrowserCatalogXml *browserCatalogXml=NULL;
+#endif
+} // namespace
+
+void SaveCatalogXml( LoadingWindow *loading_window )
+{
+    if(loading_window)loading_window->SetText("Saving Catalog.xml ...");
+    LOG->Trace("Writing %s ...",CATALOG_XML_FILE.c_str());
+    CatalogXmlBuild build;
+    while(build.phase!=CatalogXmlBuild::DONE)build.Step();
+    DISP_OPT opts;
+    opts.stylesheet=CATALOG_XSL;
+    opts.write_tabs=false;
+    build.xml.SaveToFile(CATALOG_XML_FILE,&opts);
+    LOG->Trace("Done.");
 }
+
+#ifdef __EMSCRIPTEN__
+bool AdvanceBrowserCatalogXml()
+{
+    if(!browserCatalogXml) {
+        LOG->Trace("Writing %s ...",CATALOG_XML_FILE.c_str());
+        browserCatalogXml=new BrowserCatalogXml;
+    }
+    if(!browserCatalogXml->Advance())return false;
+    delete browserCatalogXml;browserCatalogXml=NULL;
+    return true;
+}
+void CancelBrowserCatalogXml()
+{
+    delete browserCatalogXml;browserCatalogXml=NULL;
+}
+#endif
 
 /*
  * (c) 2004 Chris Danford
