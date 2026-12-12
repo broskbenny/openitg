@@ -15,6 +15,10 @@
 
 class FFMpeg_Helper;
 
+#ifdef __EMSCRIPTEN__
+#include <atomic>
+#endif
+
 class MovieTexture_FFMpeg: public RageMovieTexture
 {
 public:
@@ -33,6 +37,10 @@ public:
 	virtual void SetPlaybackRate( float fRate ) { m_Rate=fRate; }
 	void SetLooping(bool looping=true) { m_bLoop = looping; }
 	unsigned GetTexHandle() const { return m_uTexHandle; }
+#ifdef __EMSCRIPTEN__
+	bool BrowserBeginRetire() override;
+	bool BrowserRetireReady() const override { return m_browserDecoderExited.load(); }
+#endif
 
 	static void RegisterProtocols();
 
@@ -61,7 +69,13 @@ private:
 	 *
 	 * PLAYING: The decoder thread is running.
 	 */
-	enum State { DECODER_QUIT, DECODER_RUNNING } m_State;
+	enum State { DECODER_QUIT, DECODER_RUNNING };
+#ifdef __EMSCRIPTEN__
+	std::atomic<State> m_State;
+	std::atomic<bool> m_browserDecoderExited;
+#else
+	State m_State;
+#endif
 
 	unsigned m_uTexHandle;
 

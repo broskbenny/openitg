@@ -49,6 +49,11 @@ RageTextureManager::RageTextureManager()
 
 RageTextureManager::~RageTextureManager()
 {
+#ifdef __EMSCRIPTEN__
+	// Final engine shutdown may join outstanding workers.
+	for (auto *texture : m_browserRetired) delete texture;
+	m_browserRetired.clear();
+#endif
 	FOREACHM( RageTextureID, RageTexture*, m_mapPathToTexture, i )
 	{
 		RageTexture* pTexture = i->second;
@@ -60,6 +65,14 @@ RageTextureManager::~RageTextureManager()
 
 void RageTextureManager::Update( float fDeltaTime )
 {
+#ifdef __EMSCRIPTEN__
+	for (auto it = m_browserRetired.begin(); it != m_browserRetired.end(); )
+	{
+		if (!(*it)->BrowserRetireReady()) { ++it; continue; }
+		delete *it;
+		it = m_browserRetired.erase(it);
+	}
+#endif
 	FOREACHM( RageTextureID, RageTexture*, m_mapPathToTexture, i )
 	{
 		RageTexture* pTexture = i->second;
@@ -205,6 +218,15 @@ void RageTextureManager::DeleteTexture( RageTexture *t )
 		if( i->second == t )
 		{
 			m_mapPathToTexture.erase( i );	// remove map entry
+#ifdef __EMSCRIPTEN__
+			// Never keep retired movies in the active texture map. Cap pending
+			// decoder ownership even if a transport request does not complete.
+			if (m_browserRetired.size() < 8 && t->BrowserBeginRetire())
+			{
+				m_browserRetired.push_back(t);
+				return;
+			}
+#endif
 			SAFE_DELETE( t );	// free the texture
 			return;
 		}

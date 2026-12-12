@@ -21,6 +21,11 @@ public:
 	virtual void DecodeSeconds( float fSeconds ) {} // decode
 	virtual void SetPlaybackRate( float fRate ) {}
 	virtual bool IsAMovie() const { return false; }
+#ifdef __EMSCRIPTEN__
+	// Retirement transfers ownership to the texture manager until worker exit.
+	virtual bool BrowserBeginRetire() { return false; }
+	virtual bool BrowserRetireReady() const { return true; }
+#endif
 	void SetLooping(bool looping) { }
 
 	int GetSourceWidth() const	{return m_iSourceWidth;}

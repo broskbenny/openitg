@@ -47,6 +47,9 @@ MovieTexture_FFMpeg::MovieTexture_FFMpeg( RageTextureID ID ):
 	m_uTexHandle = 0;
 	m_bLoop = true;
     m_State = DECODER_QUIT; /* it's quit until we call StartThread */
+#ifdef __EMSCRIPTEN__
+	m_browserDecoderExited = true;
+#endif
 	m_img = NULL;
 	m_ImageWaiting = FRAME_NONE;
 	m_Rate = 1;
@@ -230,6 +233,10 @@ bool MovieTexture_FFMpeg::DecodeFrame()
 
 	/* Read a frame. */
 	int ret = decoder->GetFrame();
+#ifdef __EMSCRIPTEN__
+	// A retired decoder must not reopen an ended stream after a read returns.
+	if (m_State == DECODER_QUIT) return false;
+#endif
 	if( ret == -1 )
 		return false;
 
@@ -377,7 +384,7 @@ void MovieTexture_FFMpeg::DecoderThread()
 				/* The only reason m_BufferFinished might be non-zero right now (before
 				 * ConvertFrame()) is if we're quitting. */
 				int n = m_BufferFinished.GetValue();
-				ASSERT_M( n == 0 || m_State == DECODER_QUIT, ssprintf("%i, %i", n, m_State) );
+				ASSERT_M( n == 0 || m_State == DECODER_QUIT, ssprintf("%i, %i", n, int(m_State)) );
 			}
 			ConvertFrame();
 
@@ -388,10 +395,13 @@ void MovieTexture_FFMpeg::DecoderThread()
 			m_BufferFinished.Wait( false );
 
 			/* If the frame wasn't used, then we must be shutting down. */
-			ASSERT_M( m_ImageWaiting == FRAME_NONE || m_State == DECODER_QUIT, ssprintf("%i, %i", m_ImageWaiting, m_State) );
+			ASSERT_M( m_ImageWaiting == FRAME_NONE || m_State == DECODER_QUIT, ssprintf("%i, %i", m_ImageWaiting, int(m_State)) );
 		}
 	}
 	//CHECKPOINT;
+#ifdef __EMSCRIPTEN__
+	m_browserDecoderExited.store(true);
+#endif
 }
 
 void MovieTexture_FFMpeg::Update(float fDeltaTime)
@@ -468,8 +478,26 @@ void MovieTexture_FFMpeg::StartThread()
 	m_DecoderThread.SetName( ssprintf("MovieTexture_FFMpeg(%s)", GetID().filename.c_str()) );
 	
 	if( m_bThreaded )
+	{
+#ifdef __EMSCRIPTEN__
+		m_browserDecoderExited.store(false);
+#endif
 		m_DecoderThread.Create( DecoderThread_start, this );
+	}
 }
+
+#ifdef __EMSCRIPTEN__
+bool MovieTexture_FFMpeg::BrowserBeginRetire()
+{
+	if (!m_DecoderThread.IsCreated()) return false;
+	m_State.store(DECODER_QUIT);
+	m_BufferFinished.Post();
+	// The worker owns CPU frame data, never the GL texture handle.
+	if (m_uTexHandle) { DISPLAY->DeleteTexture(m_uTexHandle); m_uTexHandle = 0; }
+	LOG->Trace("Browser movie retirement queued: %s", GetID().filename.c_str());
+	return true;
+}
+#endif
 
 void MovieTexture_FFMpeg::StopThread()
 {
@@ -478,10 +506,12 @@ void MovieTexture_FFMpeg::StopThread()
 
 	LOG->Trace("Shutting down decoder thread ...");
 
-	m_State = DECODER_QUIT;
-
-	/* Make sure we don't deadlock waiting for m_BufferFinished. */
-	m_BufferFinished.Post();
+	if (m_State != DECODER_QUIT)
+	{
+		m_State = DECODER_QUIT;
+		/* Make sure we don't deadlock waiting for m_BufferFinished. */
+		m_BufferFinished.Post();
+	}
 	//CHECKPOINT;
 	m_DecoderThread.Wait();
 	//CHECKPOINT;

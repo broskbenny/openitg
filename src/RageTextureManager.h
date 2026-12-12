@@ -86,6 +86,9 @@ public:
 	bool GetOddDimensionWarning() const { return m_iNoWarnAboutOddDimensions == 0; }
 
 private:
+#ifdef __EMSCRIPTEN__
+	std::vector<RageTexture*> m_browserRetired;
+#endif
 	void DeleteTexture( RageTexture *t );
 	enum GCType { screen_changed, delayed_delete };
 	void GarbageCollect( GCType type );
