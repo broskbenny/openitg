@@ -1825,6 +1825,24 @@ static void HandleInputEvents(float fDeltaTime)
 	}
 }
 
+#ifdef __EMSCRIPTEN__
+// Browser callbacks execute on the same thread, between native frame
+// callbacks. Input dispatch need not wait for compositor/vsync cadence.
+static bool g_browserInputPumpReady=false;
+extern "C" EMSCRIPTEN_KEEPALIVE void OpenITGInputPump()
+{
+    if(!g_browserInputPumpReady || g_bQuitting || BrowserPageDismissing() ||
+       !SCREENMAN || !INPUTFILTER || !GAMESTATE) return;
+    Screen *screen=SCREENMAN->GetTopScreen();
+    if(!screen || screen->IsFirstUpdate() || screen->GetName()!="ScreenGameplay")return;
+    // Keep hold/repeat time advancement in GameFrame. The zero-delta
+    // poll drains the normal input queue and timestamps, not a new
+    // scoring path. Player::HandleStep interpolates the native music
+    // position at the original event timestamp.
+    HandleInputEvents(0);
+}
+#endif
+
 void FocusChanged( bool bHasFocus )
 {
 	if( g_bHasFocus == bHasFocus )
@@ -2000,6 +2018,7 @@ static void BrowserGameFrame( void *pTimer )
             initialized = true;
         }
         GameFrame( *static_cast<RageTimer *>(pTimer) );
+        g_browserInputPumpReady=true;
         // First real native frame precedes catalog work.
         static bool corePresented=false;
         if(corePresented && !g_bQuitting)BrowserAdvanceLibrary();
@@ -2042,6 +2061,7 @@ static void BrowserGameFrame( void *pTimer )
 
 	if( g_bQuitting )
 	{
+        g_browserInputPumpReady=false;
 		emscripten_cancel_main_loop();
 		GAMESTATE->EndGame();
         FlushBrowserPagesState();

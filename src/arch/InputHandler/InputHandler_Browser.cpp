@@ -14,7 +14,17 @@
 #include <cstring>
 
 EM_JS(void, BrowserInputOpen, (), {
-    const state = {keys: [], held: new Set(), pads: []};
+    const state = {keys: [], held: new Set(), pads: [], scheduled:false};
+    const pump=()=>{
+        if(globalThis.openitgInput!==state || document.hidden ||
+            globalThis.openitgPageDismissing || Module.gameScreen!=="ScreenGameplay")return;
+        Module._OpenITGInputPump?.();
+    };
+    const schedule=()=>{
+        if(state.scheduled)return;
+        state.scheduled=true;
+        queueMicrotask(()=>{state.scheduled=false;pump();});
+    };
     const timestamp = e => {
         let t = e.timeStamp;
         const now = performance.now();
@@ -32,21 +42,27 @@ EM_JS(void, BrowserInputOpen, (), {
         if (down === state.held.has(e.code)) return;
         if (down) state.held.add(e.code); else state.held.delete(e.code);
         state.keys.push({code: e.code, down, time: timestamp(e)});
+        schedule();
     };
     state.blur = () => {
         const time = performance.now();
         for (const code of state.held) state.keys.push({code, down: false, time});
         state.held.clear();
+        schedule();
     };
     document.addEventListener("keydown", state.key, true);
     document.addEventListener("keyup", state.key, true);
     window.addEventListener("blur", state.blur);
     globalThis.openitgInput = state;
+    // Gamepad APIs are polled, unlike keyboard events. Keep the existing
+    // native mapping/debounce queue but poll independent of presentation.
+    state.poll=setInterval(pump,4);
 });
 
 EM_JS(void, BrowserInputClose, (), {
     const state = globalThis.openitgInput;
     if (!state) return;
+    clearInterval(state.poll);
     document.removeEventListener("keydown", state.key, true);
     document.removeEventListener("keyup", state.key, true);
     window.removeEventListener("blur", state.blur);

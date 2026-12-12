@@ -892,7 +892,15 @@ void Player::HandleStep( int col, const RageTimer &tm, bool bHeld )
 
 
 	float fPositionSeconds = GAMESTATE->m_fMusicSeconds;
+#ifdef __EMSCRIPTEN__
+	// An event may arrive between presented frames. Use the same
+	// audio-anchored timestamp/rate interpolation as the score offset
+	// below when finding the candidate note. No scoring-window changes.
+	const float fRate=GAMESTATE->m_SongOptions.m_fMusicRate;
+	fPositionSeconds += (GAMESTATE->m_LastBeatUpdate.Ago()-tm.Ago())*fRate;
+#else
 	fPositionSeconds -= tm.Ago();
+#endif
 	const float fSongBeat = GAMESTATE->m_pCurSong ? GAMESTATE->m_pCurSong->GetBeatFromElapsedTime( fPositionSeconds ) : GAMESTATE->m_fSongBeat;
 
 
