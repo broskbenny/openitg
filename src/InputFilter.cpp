@@ -7,7 +7,11 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 EM_JS(void, BrowserDebouncePending, (int pending), {
-    if(globalThis.openitgInput)globalThis.openitgInput.pendingDebounce=!!pending;
+    const state=globalThis.openitgInput;
+    if(state){
+        state.pendingDebounce=!!pending;
+        state.syncPoll();
+    }
 });
 #endif
 

@@ -359,7 +359,9 @@ def run(site, output):
                         "state_skip_fraction": gl_state["skipped"]/(gl_state["skipped"]+gl_state["submitted"])}
                     print("Gameplay frame acceptance:",json.dumps(result["frame_acceptance"]),flush=True)
                     input_pump=gameplay["inputPump"]
-                    assert input_pump["events"]>0 and input_pump["idlePolls"]>0,input_pump
+                    # Keyboard-only idle gameplay should not schedule a 4 ms timer.
+                    assert input_pump["events"]>0 and input_pump["idleChecks"]>0,input_pump
+                    assert input_pump["idlePolls"]==0,input_pump
                     print("Native input pump:",json.dumps(input_pump),flush=True)
                     # Software-renderer regression floor, not the hardware
                     # production target. Includes the existing stall probe.

@@ -15,16 +15,21 @@
 
 EM_JS(void, BrowserInputOpen, (), {
     const state = {keys: [], held: new Set(), pads: [], scheduled:false,
-        hasPads:false,pendingDebounce:false,padChanged:false};
+        hasPads:false,pendingDebounce:false,padChanged:false,poll:null};
     const diagnostics=new URLSearchParams(location.search).has("diagnostics");
     const canPump=()=>globalThis.openitgInput===state&&!document.hidden&&
         !globalThis.openitgPageDismissing&&Module.gameScreen==="ScreenGameplay";
-    const pump=(source)=>{
-        if(!canPump())return;
+    const statsForGameplay=()=>{
         const metrics=diagnostics?globalThis.openitgPerformance?.gameplay:null;
-        const stats=metrics&&(metrics.inputPump||(metrics.inputPump={events:0,polls:0,idlePolls:0,totalMs:0,maxMs:0}));
-        if(source==="poll"&&!state.hasPads&&!state.pendingDebounce&&!state.padChanged&&!state.keys.length){
+        return metrics&&(metrics.inputPump||(metrics.inputPump={events:0,polls:0,idlePolls:0,idleChecks:0,totalMs:0,maxMs:0}));
+    };
+    const needsPoll=()=>state.hasPads||state.pendingDebounce;
+    const pump=(source)=>{
+        if(!canPump()){state.syncPoll();return;}
+        const stats=statsForGameplay();
+        if(source==="poll"&&!needsPoll()&&!state.padChanged&&!state.keys.length){
             if(stats)stats.idlePolls++;
+            state.syncPoll();
             return;
         }
         state.padChanged=false;
@@ -33,6 +38,21 @@ EM_JS(void, BrowserInputOpen, (), {
         if(stats){
             if(source==="poll")stats.polls++;else stats.events++;
             const ms=performance.now()-began;stats.totalMs+=ms;stats.maxMs=Math.max(stats.maxMs,ms);
+        }
+    };
+    // Arm the fast timer only while a gamepad or a native debounce edge
+    // needs it. Keyboard-only idle gameplay must not wake the Window at 250 Hz.
+    // The native frame input scan also calls this after updating debounce state.
+    state.syncPoll=()=>{
+        const active=canPump();
+        if(active&&needsPoll()){
+            if(state.poll===null)state.poll=setInterval(()=>pump("poll"),4);
+        } else {
+            if(state.poll!==null){clearInterval(state.poll);state.poll=null;}
+            if(active){
+                const stats=statsForGameplay();
+                if(stats)stats.idleChecks++;
+            }
         }
     };
     const schedule=()=>{
@@ -72,18 +92,17 @@ EM_JS(void, BrowserInputOpen, (), {
     window.addEventListener("gamepadconnected",state.padChange);
     window.addEventListener("gamepaddisconnected",state.padChange);
     globalThis.openitgInput = state;
-    // Gamepad APIs are polled, unlike keyboard events. Keep the existing
-    // native mapping/debounce queue but poll independent of presentation.
-    // Do not enter Wasm and scan the entire button table 250 times/sec
-    // for an idle keyboard. Frame scans still discover new devices; native
-    // pending debounce edges and connected pads retain the fast poll.
-    state.poll=setInterval(()=>pump("poll"),4);
+    document.addEventListener("visibilitychange",state.syncPoll);
+    // Initial/frame scans and hotplug microtasks discover pads. Keyboard
+    // edges still dispatch through their immediate event microtask.
 });
 
 EM_JS(void, BrowserInputClose, (), {
     const state = globalThis.openitgInput;
     if (!state) return;
-    clearInterval(state.poll);
+    if(state.poll!==null)clearInterval(state.poll);
+    state.poll=null;
+    document.removeEventListener("visibilitychange",state.syncPoll);
     document.removeEventListener("keydown", state.key, true);
     document.removeEventListener("keyup", state.key, true);
     window.removeEventListener("blur", state.blur);
