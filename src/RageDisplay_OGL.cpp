@@ -38,6 +38,7 @@
 #include "RageSurfaceUtils_Zoom.h"
 #include <map>
 #include <cmath>
+#include <cstring>
 #include "ScreenDimensions.h" // XXX
 
 /* Windows's broken gl.h defines GL_EXT_paletted_texture incompletely: */
@@ -84,6 +85,152 @@ static RageMatrix g_BrowserTextureMatrix;
 // Remember each texture's requested minification mode even when an actor
 // temporarily selects point sampling. Update mipmaps on dynamic uploads.
 static std::map<unsigned,GLint> g_BrowserTextureMinFilter;
+
+// The browser renderer owns texture unit zero and all fixed-function
+// state in this translation unit. Avoid synchronous WebGL getParameter
+// round trips and redundant JS dispatches. Unknown states are issued,
+// never guessed. All writes (including pixel checks and movie uploads)
+// pass through these helpers, and new contexts invalidate the shadow.
+struct BrowserGLState
+{
+    struct Sampler {
+        std::map<GLenum,GLint> parameters;
+    };
+    struct Matrix {
+        bool valid=false;
+        GLfloat values[16];
+    };
+    std::map<GLuint,Sampler> samplers;
+    std::map<GLenum,bool> enabled,clientEnabled;
+    std::map<GLenum,GLint> texEnv;
+    std::map<GLenum,Matrix> matrices;
+    GLuint texture=0;
+    bool textureKnown=false, matrixModeKnown=false, depthMaskKnown=false;
+    bool depthMask=false, depthFuncKnown=false, blendKnown=false, alphaKnown=false;
+    GLenum matrixMode=GL_MODELVIEW,depthFunc=GL_ALWAYS,blendSrc=GL_ONE,blendDst=GL_ZERO,alphaFunc=GL_ALWAYS;
+    GLfloat alphaRef=0;
+    unsigned submitted=0,skipped=0;
+    void reset() { *this=BrowserGLState(); }
+    void count(bool skip) { if(skip)++skipped;else ++submitted; }
+};
+static BrowserGLState browserGL;
+
+static void BrowserBindTexture(GLenum target,GLuint texture)
+{
+    if(target!=GL_TEXTURE_2D){glBindTexture(target,texture);return;}
+    const bool same=browserGL.textureKnown&&browserGL.texture==texture;
+    browserGL.count(same);
+    if(same)return;
+    glBindTexture(target,texture);
+    browserGL.texture=texture;browserGL.textureKnown=true;
+}
+static void BrowserTexParameteri(GLenum target,GLenum name,GLint value)
+{
+    if(target!=GL_TEXTURE_2D||!browserGL.textureKnown||!browserGL.texture){
+        glTexParameteri(target,name,value);return;
+    }
+    auto &params=browserGL.samplers[browserGL.texture].parameters;
+    const auto it=params.find(name);
+    const bool same=it!=params.end()&&it->second==value;
+    browserGL.count(same);
+    if(same)return;
+    glTexParameteri(target,name,value);params[name]=value;
+}
+static void BrowserSetCapability(GLenum cap,bool enable,bool client)
+{
+    auto &states=client?browserGL.clientEnabled:browserGL.enabled;
+    const auto it=states.find(cap);
+    const bool same=it!=states.end()&&it->second==enable;
+    browserGL.count(same);
+    if(same)return;
+    if(client){if(enable)glEnableClientState(cap);else glDisableClientState(cap);}
+    else {if(enable)glEnable(cap);else glDisable(cap);}
+    states[cap]=enable;
+}
+static void BrowserTexEnvi(GLenum target,GLenum name,GLint value)
+{
+    if(target!=GL_TEXTURE_ENV){glTexEnvi(target,name,value);return;}
+    const auto it=browserGL.texEnv.find(name);
+    const bool same=it!=browserGL.texEnv.end()&&it->second==value;
+    browserGL.count(same);
+    if(same)return;
+    glTexEnvi(target,name,value);browserGL.texEnv[name]=value;
+}
+static void BrowserMatrixMode(GLenum mode)
+{
+    const bool same=browserGL.matrixModeKnown&&browserGL.matrixMode==mode;
+    browserGL.count(same);
+    if(same)return;
+    glMatrixMode(mode);browserGL.matrixMode=mode;browserGL.matrixModeKnown=true;
+}
+static void BrowserLoadMatrix(const GLfloat *values)
+{
+    if(!browserGL.matrixModeKnown){glLoadMatrixf(values);return;}
+    auto &m=browserGL.matrices[browserGL.matrixMode];
+    const bool same=m.valid&&!memcmp(m.values,values,sizeof(m.values));
+    browserGL.count(same);
+    if(same)return;
+    glLoadMatrixf(values);memcpy(m.values,values,sizeof(m.values));m.valid=true;
+}
+static void BrowserInvalidateMatrix()
+{
+    if(browserGL.matrixModeKnown)browserGL.matrices[browserGL.matrixMode].valid=false;
+    else browserGL.matrices.clear();
+}
+static void BrowserDepthMask(GLboolean value)
+{
+    const bool same=browserGL.depthMaskKnown&&browserGL.depthMask==bool(value);
+    browserGL.count(same);
+    if(same)return;
+    glDepthMask(value);browserGL.depthMask=value;browserGL.depthMaskKnown=true;
+}
+static void BrowserDepthFunc(GLenum value)
+{
+    const bool same=browserGL.depthFuncKnown&&browserGL.depthFunc==value;
+    browserGL.count(same);
+    if(same)return;
+    glDepthFunc(value);browserGL.depthFunc=value;browserGL.depthFuncKnown=true;
+}
+static void BrowserBlendFunc(GLenum src,GLenum dst)
+{
+    const bool same=browserGL.blendKnown&&browserGL.blendSrc==src&&browserGL.blendDst==dst;
+    browserGL.count(same);
+    if(same)return;
+    glBlendFunc(src,dst);browserGL.blendSrc=src;browserGL.blendDst=dst;browserGL.blendKnown=true;
+}
+static void BrowserAlphaFunc(GLenum func,GLclampf ref)
+{
+    const bool same=browserGL.alphaKnown&&browserGL.alphaFunc==func&&browserGL.alphaRef==ref;
+    browserGL.count(same);
+    if(same)return;
+    glAlphaFunc(func,ref);browserGL.alphaFunc=func;browserGL.alphaRef=ref;browserGL.alphaKnown=true;
+}
+EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flushMs,double swapMs), {
+    if(Module.gameScreen!=="ScreenGameplay"||
+       !new URLSearchParams(location.search).has("diagnostics"))return;
+    const g=globalThis.openitgPerformance.gameplay;
+    const stats=g.glState||(g.glState={samples:0,submitted:0,skipped:0,flushMs:0,swapMs:0,maxSwapMs:0});
+    stats.samples++;stats.submitted+=submitted;stats.skipped+=skipped;
+    stats.flushMs+=flushMs;stats.swapMs+=swapMs;stats.maxSwapMs=Math.max(stats.maxSwapMs,swapMs);
+});
+
+// Keep the desktop GL path and the existing call sites unchanged.
+#define glBindTexture(target,tex) BrowserBindTexture(target,tex)
+#define glTexParameteri(target,name,value) BrowserTexParameteri(target,name,value)
+#define glEnable(cap) BrowserSetCapability(cap,true,false)
+#define glDisable(cap) BrowserSetCapability(cap,false,false)
+#define glEnableClientState(cap) BrowserSetCapability(cap,true,true)
+#define glDisableClientState(cap) BrowserSetCapability(cap,false,true)
+#define glTexEnvi(target,name,value) BrowserTexEnvi(target,name,value)
+#define glMatrixMode(mode) BrowserMatrixMode(mode)
+#define glLoadMatrixf(values) BrowserLoadMatrix(values)
+#define glPushMatrix() do { glPushMatrix(); BrowserInvalidateMatrix(); } while(0)
+#define glPopMatrix() do { glPopMatrix(); BrowserInvalidateMatrix(); } while(0)
+#define glLoadIdentity() do { glLoadIdentity(); BrowserInvalidateMatrix(); } while(0)
+#define glDepthMask(value) BrowserDepthMask(value)
+#define glDepthFunc(value) BrowserDepthFunc(value)
+#define glBlendFunc(src,dst) BrowserBlendFunc(src,dst)
+#define glAlphaFunc(func,ref) BrowserAlphaFunc(func,ref)
 
 EM_JS(int, BrowserRenderChecksRequested, (), {
     return typeof location !== "undefined" &&
@@ -1277,6 +1424,7 @@ CString RageDisplay_OGL::TryVideoMode( VideoModeParams p, bool &bNewDeviceOut )
 	{
 #ifdef __EMSCRIPTEN__
         g_BrowserTextureMinFilter.clear();
+        browserGL.reset();
 #endif
 		/* We have a new OpenGL context, so we have to tell our textures that
 		 * their OpenGL texture number is invalid. */
@@ -1330,12 +1478,22 @@ bool RageDisplay_OGL::BeginFrame()
 
 void RageDisplay_OGL::EndFrame()
 {
-	// glFlush(), not glFinish(); NVIDIA_GLX's glFinish()'s behavior is
-	// nowhere near performance-friendly and uses unholy amounts of CPU for
-	// Gog-knows-what.
+    // Keep ordered command submission and native presentation. Measure
+    // swap separately so compositor/driver backpressure isn't confused
+    // with CPU geometry or state dispatch.
+#ifdef __EMSCRIPTEN__
+    const double began=emscripten_get_now();
+#endif
 	glFlush();
-
+#ifdef __EMSCRIPTEN__
+    const double flushed=emscripten_get_now();
+#endif
 	wind->SwapBuffers();
+#ifdef __EMSCRIPTEN__
+    const double swapped=emscripten_get_now();
+    BrowserGLFrameStats(browserGL.submitted,browserGL.skipped,flushed-began,swapped-flushed);
+    browserGL.submitted=browserGL.skipped=0;
+#endif
 	ProcessStatsOnFlip();
 }
 
@@ -2436,11 +2594,14 @@ void RageDisplay_OGL::SetTextureModeAdd()
 void RageDisplay_OGL::SetTextureFiltering( bool b )
 {
 #ifdef __EMSCRIPTEN__
-    GLint bound=0;
-    glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);
-    if (!bound)
-        return;
-    const auto it=g_BrowserTextureMinFilter.find(unsigned(bound));
+    if(!browserGL.textureKnown){
+        GLint bound=0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);
+        browserGL.texture=unsigned(bound);
+        browserGL.textureKnown=true;
+    }
+    if(!browserGL.texture)return;
+    const auto it=g_BrowserTextureMinFilter.find(browserGL.texture);
     const GLint minFilter=it==g_BrowserTextureMinFilter.end()?GL_LINEAR:it->second;
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,b?GL_LINEAR:GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,b?minFilter:GL_NEAREST);
@@ -2470,6 +2631,9 @@ void RageDisplay_OGL::SetBlendMode( BlendMode mode )
 
 bool RageDisplay_OGL::IsZWriteEnabled() const
 {
+#ifdef __EMSCRIPTEN__
+    if(browserGL.depthMaskKnown)return browserGL.depthMask;
+#endif
 	bool a;
 	glGetBooleanv( GL_DEPTH_WRITEMASK, (unsigned char*)&a );
 	return a;
@@ -2477,6 +2641,9 @@ bool RageDisplay_OGL::IsZWriteEnabled() const
 
 bool RageDisplay_OGL::IsZTestEnabled() const
 {
+#ifdef __EMSCRIPTEN__
+    if(browserGL.depthFuncKnown)return browserGL.depthFunc!=GL_ALWAYS;
+#endif
 	GLenum a;
 	glGetIntegerv( GL_DEPTH_FUNC, (GLint*)&a );
 	return a != GL_ALWAYS;
@@ -2603,6 +2770,10 @@ void RageDisplay_OGL::SetLightDirectional(
 	// we are being passed in world-space coords. SendCurrentMatrices
     // leaves GL_TEXTURE selected, so explicitly select MODELVIEW here.
     GLint previousMatrix;
+#ifdef __EMSCRIPTEN__
+    if(browserGL.matrixModeKnown)previousMatrix=browserGL.matrixMode;
+    else
+#endif
     glGetIntegerv(GL_MATRIX_MODE, &previousMatrix);
     glMatrixMode(GL_MODELVIEW);
 	glPushMatrix();
@@ -2652,6 +2823,8 @@ void RageDisplay_OGL::DeleteTexture( unsigned uTexHandle )
 {
 #ifdef __EMSCRIPTEN__
     g_BrowserTextureMinFilter.erase(uTexHandle);
+    browserGL.samplers.erase(uTexHandle);
+    if(browserGL.textureKnown&&browserGL.texture==uTexHandle)browserGL.textureKnown=false;
 #endif
 	unsigned int uTexID = uTexHandle;
 
@@ -2921,7 +3094,9 @@ unsigned RageDisplay_OGL::CreateTexture(
 
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 #endif
-	glFlush();
+#ifndef __EMSCRIPTEN__
+    glFlush();
+#endif
 
 	if( FreeImg )
 		delete img;
@@ -2962,7 +3137,9 @@ void RageDisplay_OGL::UpdateTexture(
 	/* Must unset PixelStore when we're done! */
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 #endif
-	glFlush();
+#ifndef __EMSCRIPTEN__
+    glFlush();
+#endif
 
 	if( FreeImg )
 		delete img;

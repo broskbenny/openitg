@@ -338,7 +338,22 @@ def run(site, output):
                     print("Native gameplay performance:", json.dumps(result["performance"]["gameplay"]), flush=True)
                     costs = result["performance"]["gameplay"]["cpuCosts"]
                     assert costs["samples"] > 0 and costs["drawMs"] > 0, costs
-                    assert result["performance"]["gameplay"]["frames"] > 0
+                    gameplay = result["performance"]["gameplay"]
+                    gl_state = gameplay["glState"]
+                    assert gl_state["samples"] > 0 and gl_state["submitted"] > 0 and gl_state["skipped"] > 0, gl_state
+                    result["frame_acceptance"] = {
+                        "fps": gameplay["frames"]*1000/gameplay["elapsedMs"],
+                        "over50_fraction": gameplay["over50ms"]/gameplay["frames"],
+                        "mean_draw_ms": costs["drawMs"]/costs["samples"],
+                        "mean_swap_ms": gl_state["swapMs"]/gl_state["samples"],
+                        "mean_flush_ms": gl_state["flushMs"]/gl_state["samples"],
+                        "state_skip_fraction": gl_state["skipped"]/(gl_state["skipped"]+gl_state["submitted"])}
+                    print("Gameplay frame acceptance:",json.dumps(result["frame_acceptance"]),flush=True)
+                    # Software-renderer regression floor, not the hardware
+                    # production target. Includes the existing stall probe.
+                    assert result["frame_acceptance"]["fps"] >= 28, result["frame_acceptance"]
+                    assert result["frame_acceptance"]["over50_fraction"] <= 0.02, result["frame_acceptance"]
+                    assert gameplay["frames"] > 0
                     assert not errors, errors
                     page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)
                     assert page.evaluate("() => !openitgPages.error")
