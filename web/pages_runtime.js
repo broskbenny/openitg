@@ -470,8 +470,12 @@ function installPrefetch(pages) {
         if (!/^[a-f0-9]{24}$/.test(manifest.version) || manifest.chunkSize !== 1048576)
             throw Error("Unsupported static content index");
         // Older published manifests omit packSize; retain compatibility.
-        const actualSize=Object.values(manifest.files).reduce((end,[offset,size])=>Math.max(end,offset+size),0);
-        if(!Number.isSafeInteger(actualSize)||actualSize<0||actualSize>2147483647||
+        const actualSize=Object.values(manifest.files).reduce((end,[offset,size])=>{
+            if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(size)||size<0||size>2147483647||
+               offset+size>2147483647*manifest.chunkSize)throw Error("Invalid static file range");
+            return Math.max(end,offset+size);
+        },0);
+        if(!Number.isSafeInteger(actualSize)||actualSize<0||
            (manifest.packSize!==undefined&&manifest.packSize!==actualSize))
             throw Error("Invalid static pack size");
         manifest.packSize=actualSize;

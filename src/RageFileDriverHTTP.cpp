@@ -23,7 +23,10 @@ const int MAX_STATE_BYTES = 32 * 1024 * 1024;
 bool g_pages = false;
 char g_pagesVersion[64] = {0};
 int g_pagesChunkSize = 0;
-int g_pagesPackSize = 0;
+// Wasm's per-file RageFile offsets remain signed 32-bit. A static pack
+// aggregates many files, so carry its absolute positions as exact 64-bit
+// integers (double at the JS ABI, bounded by signed 32-bit chunk tags).
+double g_pagesPackSize = 0;
 
 // One bounded, immutable-chunk exchange shared by Window and pthreads.
 // Keep the existing per-realm LRU for collision/contended-slot fallback.
@@ -48,7 +51,7 @@ alignas(4) int32_t pinnedPackControl[PIN_PACK_SLOTS*2+2];
 unsigned char *pinnedPackBytes = NULL;
 
 EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
-                                   int slots, int chunkSize, int packSize), {
+                                   int slots, int chunkSize, double packSize), {
     if (!storage || globalThis.openitgPinnedPack) return;
     if (!(HEAPU8.buffer instanceof SharedArrayBuffer)) return;
     const words=new Int32Array(HEAPU8.buffer,control,slots*2+2);
@@ -95,7 +98,7 @@ EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
 });
 
 EM_JS(void, BrowserInitSharedPack, (int32_t *control, unsigned char *storage,
-                                    int slots, int chunkSize, int packSize, const char *version), {
+                                    int slots, int chunkSize, double packSize, const char *version), {
     if (!storage || globalThis.openitgSharedPack) return;
     if (typeof SharedArrayBuffer === "undefined" || !(HEAPU8.buffer instanceof SharedArrayBuffer)) return;
     // Fixed addresses and fixed-length views into shared Wasm memory remain
@@ -167,14 +170,14 @@ EM_JS(void, BrowserInitSharedPack, (int32_t *control, unsigned char *storage,
 
 // Synchronous XHR bypasses service workers. Pages reads actual immutable
 // static pack files; only asynchronous persistence uses the service worker.
-EM_JS(int, BrowserPagesInfo, (char *version, int length, int *packSize), {
+EM_JS(int, BrowserPagesInfo, (char *version, int length, double *packSize), {
     const p = globalThis.openitgPages;
     if (!p) return 0;
     if (!/^[a-f0-9]{24}$/.test(p.manifest.version) ||
         p.manifest.chunkSize !== 1048576 ||
         !Number.isSafeInteger(p.manifest.packSize) ||
-        p.manifest.packSize < 0 || p.manifest.packSize > 2147483647) return -1;
-    HEAP32[packSize>>2] = p.manifest.packSize;
+        p.manifest.packSize < 0 || p.manifest.packSize > 2147483647 * p.manifest.chunkSize) return -1;
+    HEAPF64[packSize>>3] = p.manifest.packSize;
     stringToUTF8(p.manifest.version, version, length);
     return p.manifest.chunkSize;
 });
@@ -197,7 +200,7 @@ EM_JS(void, BrowserPagesPersist, (int type, const char *path, const char *target
 });
 
 EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
-                                     int packSize, int start, int count, void *dest, int sharedOnly), {
+                                     double packSize, double start, int count, void *dest, int sharedOnly), {
     try {
         const cache = globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks = new Map());
         const prefix = "packs/" + UTF8ToString(version) + "/";
@@ -205,7 +208,7 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
         const pages = main ? globalThis.openitgPages : null;
         const shared = globalThis.openitgSharedPack;
         const pinned = globalThis.openitgPinnedPack;
-        if(start<0||count<0||start+count>packSize)return -1;
+        if(!Number.isSafeInteger(start)||start<0||count<0||start+count>packSize)return -1;
         let done = 0;
         while (done < count) {
             const absolute = start + done, index = Math.floor(absolute / chunkSize);
@@ -273,8 +276,8 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
     } catch (e) { console.error("OpenITG static pack read failed", e); return -1; }
 });
 
-int BrowserReadPagesRange(const char *version, int chunkSize, int packSize,
-                          int start, int count, void *dest, int sharedOnly = 0)
+int BrowserReadPagesRange(const char *version, int chunkSize, double packSize,
+                          double start, int count, void *dest, int sharedOnly = 0)
 {
     if (sharedPackBytes)
         BrowserInitSharedPack(sharedPackControl, sharedPackBytes, SHARED_PACK_SLOTS,
@@ -292,7 +295,7 @@ EM_JS(int, BrowserSharedProbeEnabled, (), {
     return typeof Window !== "undefined" && !!globalThis.openitgPages &&
         new URLSearchParams(location.search).has("diagnostics");
 });
-struct SharedPackProbe { int start, count; uint32_t expected; };
+struct SharedPackProbe { double start; int count; uint32_t expected; };
 int32_t sharedPackProbeStatus = 0;
 void *RunSharedPackProbe(void *arg)
 {
@@ -334,7 +337,8 @@ EM_JS(int, BrowserManifestSize, (), {
             const offset = p && row[0] === 'content' && row[2] !== null ?
                 p.manifest.files[row[1]]?.[0] : 0;
             if (!Number.isSafeInteger(offset) || offset < 0 ||
-                offset + (row[2] || 0) > 2147483647) return -1;
+                (p && row[0] === 'content' && row[2] !== null &&
+                 (p.manifest.files[row[1]]?.[1] !== row[2] || offset + row[2] > p.manifest.packSize))) return -1;
             fields.push(row[0], row[1], String(row[2] === null ? -1 : row[2]),
                         String(Math.trunc(Number(row[3]) || 0) % 2147483647), String(offset));
 		}
@@ -439,10 +443,11 @@ CString Key(CString path)
 struct Entry
 {
 	CString path;
-	int size, hash, packOffset;
+	int size, hash;
+    int64_t packOffset;
 	bool state;
 	Entry(): size(-1), hash(0), packOffset(0), state(false) {}
-	Entry(const CString &p, int s, int h, bool st, int offset = 0):
+	Entry(const CString &p, int s, int h, bool st, int64_t offset = 0):
         path(p), size(s), hash(h), packOffset(offset), state(st) {}
 };
 
@@ -534,7 +539,7 @@ public:
 				p = zero + 1;
 			}
 			const bool st = strcmp(fields[0], "state") == 0;
-			Entry e(CString("/") + fields[1], atoi(fields[2]), atoi(fields[3]), st, atoi(fields[4]));
+			Entry e(CString("/") + fields[1], atoi(fields[2]), atoi(fields[3]), st, strtoll(fields[4], NULL, 10));
             if (g_pages && st && e.size >= 0) {
                 vector<unsigned char> &data = m_pagesFiles[e.path];
                 data.resize(e.size);
@@ -813,11 +818,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE int OpenITGPreparePinnedPack()
     return 1;
 }
 
-extern "C" EMSCRIPTEN_KEEPALIVE int OpenITGSharedPackProbe(int start, int count, uint32_t hash)
+extern "C" EMSCRIPTEN_KEEPALIVE int OpenITGSharedPackProbe(double start, int count, uint32_t hash)
 {
     if (!count) return __atomic_load_n(&sharedPackProbeStatus, __ATOMIC_ACQUIRE);
     if (!g_pages || !sharedPackBytes || !BrowserSharedProbeEnabled() || start < 0 || count < 0 ||
-        count > 4096 || start > g_pagesPackSize-count) return -2;
+        count > 4096 || !(start <= g_pagesPackSize-count)) return -2;
     int32_t previous = __atomic_load_n(&sharedPackProbeStatus, __ATOMIC_ACQUIRE);
     if (previous == -1 || !__atomic_compare_exchange_n(&sharedPackProbeStatus,
         &previous, -1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return -1;

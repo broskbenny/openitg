@@ -155,6 +155,34 @@ class TestPagesSongs(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     write_startup_plan(site, bad)
 
+    def test_sparse_high_offset_pack_and_repack(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            content, site = root / "content", root / "site"
+            (content / "Data").mkdir(parents=True)
+            (content / "Data" / "core.ini").write_bytes(b"core")
+            song = content / "Songs" / "Pack" / "Track"
+            song.mkdir(parents=True)
+            payload = bytes(range(256)) * (CHUNK_SIZE // 256 + 5)
+            (song / "audio.wav").write_bytes(payload)
+            site.mkdir()
+            high = 2**31 + CHUNK_SIZE
+            pack(content, site, song_data_floor=high)
+            manifest = json.loads((site / "demo-manifest.json").read_text())
+            offset, length = manifest["files"]["Songs/Pack/Track/audio.wav"]
+            self.assertEqual((offset, length), (high, len(payload)))
+            folder = site / "packs" / manifest["version"]
+            self.assertEqual(sorted(int(x.stem) for x in folder.glob("*.bin")), [0,high//CHUNK_SIZE,high//CHUNK_SIZE+1])
+            self.assertEqual(b"".join((folder / f"{i}.bin").read_bytes()[1:] for i in
+                             (high//CHUNK_SIZE,high//CHUNK_SIZE+1)), payload)
+            write_startup_plan(site, [0,high//CHUNK_SIZE])
+            (content / "Cache").mkdir()
+            (content / "Cache" / "index.cache").write_text("[Cache]\nCacheVersion=144\n/Songs/Pack/Track/=123\n")
+            repack_native_cache(content, site, song_data_floor=high)
+            after = json.loads((site / "demo-manifest.json").read_text())
+            self.assertEqual(after["files"]["Songs/Pack/Track/audio.wav"], [high,len(payload)])
+            self.assertFalse(folder.exists())
+
     def test_screen_ranges_remap_to_changed_pack_offsets(self):
         trace = {"ScreenGameplay": [["Themes/home/asset.png", 4, 8]]}
         first = {"files": {"Themes/home/asset.png": [CHUNK_SIZE-8, 24]}}

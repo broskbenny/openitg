@@ -57,8 +57,13 @@ function manifest(refresh = false) {
     if (!manifestPromise) manifestPromise = fetch(new URL("demo-manifest.json", base), {cache:"no-cache"})
         .then(r => { if (!r.ok) throw Error("Demo manifest unavailable"); return r.json(); })
         .then(m=>{
-            const size=Object.values(m.files).reduce((end,[offset,n])=>Math.max(end,offset+n),0);
-            if(!Number.isSafeInteger(size)||size<0||size>2147483647||
+            if(m.chunkSize!==1048576||!/^[a-f0-9]{24}$/.test(m.version))throw Error("Unsupported static content index");
+            const size=Object.values(m.files).reduce((end,[offset,size])=>{
+                if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(size)||size<0||size>2147483647||
+                   offset+size>2147483647*m.chunkSize)throw Error("Invalid static file range");
+                return Math.max(end,offset+size);
+            },0);
+            if(!Number.isSafeInteger(size)||size<0||
                (m.packSize!==undefined&&m.packSize!==size))throw Error("Invalid static pack size");
             m.packSize=size;
             return m;

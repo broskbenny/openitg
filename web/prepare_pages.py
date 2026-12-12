@@ -17,6 +17,9 @@ from playwright.sync_api import sync_playwright
 from gameplay_browser import fixture
 
 CHUNK_SIZE = 1024 * 1024
+MAX_FILE_SIZE = 2**31 - 1
+MAX_PACK_SIZE = MAX_FILE_SIZE * CHUNK_SIZE
+STRESS_SONG_OFFSET = 2**31 + CHUNK_SIZE
 
 
 def merge_songs(source, target):
@@ -49,7 +52,11 @@ def merge_songs(source, target):
             raise ValueError(f"Unsupported song file: {relative}")
 
 
-def pack(content, output):
+def pack(content, output, song_data_floor=0):
+    # The optional sparse address gap belongs only to a separate test
+    # pack. Production remains contiguous and does not download padding.
+    if song_data_floor < 0 or song_data_floor % CHUNK_SIZE or song_data_floor > MAX_PACK_SIZE:
+        raise ValueError("Invalid song data floor")
     rows, files, offset = [], {}, 0
     digest = hashlib.sha256(b"OpenITG sentinel pack v3\0")
     songs_start = None
@@ -81,8 +88,14 @@ def pack(content, output):
                     (tmp / f"{index}.bin").write_bytes(b"\x01" + buffer)
                     index += 1
                     buffer.clear()
+                if offset < song_data_floor:
+                    digest.update(b"\x00sparse-test-gap\x00" + str(song_data_floor-offset).encode())
+                    offset = song_data_floor
+                    index = offset // CHUNK_SIZE
                 songs_start = offset
             size = path.stat().st_size
+            if size > MAX_FILE_SIZE or offset + size > MAX_PACK_SIZE:
+                raise ValueError("Static asset exceeds native file/pack address bounds: " + name)
             files[name] = [offset, size]
             offset += size
             file_digest = hashlib.sha256()
@@ -174,7 +187,7 @@ def package_engine(build, output):
     print(f"Pages WASM: {len(original)} -> {len(wasm)} bytes in {len(parts)} verified chunks")
 
 
-def publish(build, content, output):
+def publish(build, content, output, song_data_floor=0):
     output.mkdir(parents=True, exist_ok=False)
     here = Path(__file__).resolve().parent
     shutil.copyfile(build / "openitg.js", output / "openitg.js")
@@ -194,7 +207,7 @@ def publish(build, content, output):
         shutil.copyfile(worker, output / worker.name)
     shutil.copyfile(here / "pages_sw.js", output / "pages-sw.js")
     (output / ".nojekyll").touch()
-    pack(content, output)
+    pack(content, output, song_data_floor)
 
 
 def native_cache_path(path):
@@ -235,7 +248,7 @@ def validate_native_cache_index(data):
     return keys
 
 
-def repack_native_cache(content, output):
+def repack_native_cache(content, output, song_data_floor=0):
     """Pack generated cache files without changing native song-file hashes."""
     manifest_path = output / "demo-manifest.json"
     previous = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -243,7 +256,7 @@ def repack_native_cache(content, output):
     keys = validate_native_cache_index(index.read_bytes())
     song_keys = sum(key.lstrip("/").lower().startswith("songs/") for key in keys)
     print(f"Native index contains {song_keys} song keys and {len(keys)-song_keys} other keys", flush=True)
-    pack(content, output)
+    pack(content, output, song_data_floor)
     current = json.loads(manifest_path.read_text(encoding="utf-8"))
     # Every original file (including courses) must keep its native hash.
     # Only the allowlisted generated cache files may be added.
@@ -462,8 +475,9 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
         context.close()
 
 
-def publish_with_native_cache(build, content, output, trace_screens=False, screen_ranges=None):
-    publish(build, content, output)
+def publish_with_native_cache(build, content, output, trace_screens=False, screen_ranges=None,
+                              song_data_floor=0):
+    publish(build, content, output, song_data_floor)
     # Use the same immutable manifest metadata and native WASM engine as
     # the public client. A loopback file-server scan would hash mtimes
     # differently from the content-addressed Pages manifest.
@@ -478,7 +492,7 @@ def publish_with_native_cache(build, content, output, trace_screens=False, scree
                 try:
                     url = f"http://127.0.0.1:{server.server_port}/"
                     expected_library = native_cache_boot(browser, url, content)
-                    repack_native_cache(content, output)
+                    repack_native_cache(content, output, song_data_floor)
                     trace, library_tasks, measured_screens = native_cache_boot(
                         browser, url, trace_screens=trace_screens, expected_library=expected_library)
                     if measured_screens is not None:
@@ -555,7 +569,8 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
             stress = tmp / "stress"
             shutil.copytree(tmp / "demo", stress, ignore=shutil.ignore_patterns("Cache"))
             add_large_library_fixture(stress)
-            publish_with_native_cache(build, stress, stress_output, screen_ranges=screen_ranges)
+            publish_with_native_cache(build, stress, stress_output, screen_ranges=screen_ranges,
+                                      song_data_floor=STRESS_SONG_OFFSET)
         merge_songs(songs, tmp / "demo" / "Songs")
         if native_cache:
             publish_with_native_cache(build, tmp / "demo", output, screen_ranges=screen_ranges)

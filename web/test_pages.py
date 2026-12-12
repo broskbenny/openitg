@@ -481,6 +481,11 @@ def run_deployed(site, output, url, expected_songs=None):
             assert page.evaluate("() => openitgPages.manifest.version")==expected["demo-manifest.json"]["version"]
             result["cold_title_ms"]=round((time.monotonic()-start)*1000)
             if expected_songs is not None:
+                # Actual native chart/media in the stress pack have logical
+                # addresses above signed 32-bit range, without a 2 GiB transfer.
+                high_offset=page.evaluate("() => openitgPages.manifest.files['Songs/Browser Verification/Clock Test/clock.ogg'][0]")
+                assert high_offset >= 2**31,high_offset
+                result["stress_audio_pack_offset"]=high_offset
                 # Observe native presentations, not an unrelated animation loop.
                 page.evaluate("""() => {
                     const old=Module.presentFrame;
