@@ -1705,6 +1705,21 @@ EM_JS(void, BrowserDiagnosticsFrame, (const char *name, int p1, int p2, double m
     d.songDir = UTF8ToString(songDir);
     d.frames++;
 });
+EM_JS(void, BrowserDiagnosticsJudgment, (int player, int hits, double stamp, double age), {
+    const d=globalThis.openitgDiagnostics;
+    if(!d)return;
+    const rows=d.judgments||(d.judgments=[]);
+    rows.push({player,hits,stamp,age});
+    if(rows.length>512)rows.shift();
+});
+static int BrowserJudgedHits(PlayerNumber player)
+{
+    const PlayerStageStats &stats=STATSMAN->m_CurStageStats.m_player[player];
+    int hits=0;
+    for(int judgment=TNS_GOOD;judgment<=TNS_MARVELOUS;++judgment)
+        hits+=stats.iTapNoteScores[judgment];
+    return hits;
+}
 EM_JS(void, BrowserDiagnosticsInput, (int device, int button, int pressed, int controller, double stamp, double age), {
     const d = globalThis.openitgDiagnostics;
     if (!d) return;
@@ -1789,7 +1804,24 @@ static void HandleInputEvents(float fDeltaTime)
 			MenuI.button = MENU_BUTTON_BACK;
 		}
 
+#ifdef __EMSCRIPTEN__
+        // Measure the timestamp of an input that actually changes native
+        // judgment counters, not the age at entry to the input dispatcher.
+        // For this synchronous scoring path the post-handler age is an
+        // upper bound on event-to-judgment completion, not display latency.
+        const bool measure=g_bBrowserDiagnostics&&type==IET_FIRST_PRESS&&
+            StyleI.IsValid()&&SCREENMAN->GetTopScreen()&&
+            SCREENMAN->GetTopScreen()->GetName()=="ScreenGameplay";
+        const int before=measure?BrowserJudgedHits(StyleI.player):0;
+#endif
 		SCREENMAN->Input( DeviceI, type, GameI, MenuI, StyleI );
+#ifdef __EMSCRIPTEN__
+        if(measure) {
+            const int delta=BrowserJudgedHits(StyleI.player)-before;
+            if(delta>0)BrowserDiagnosticsJudgment(int(StyleI.player),delta,
+                DeviceI.ts.m_secs*1000.0+DeviceI.ts.m_us/1000.0,DeviceI.ts.Ago()*1000.0);
+        }
+#endif
 	}
 }
 

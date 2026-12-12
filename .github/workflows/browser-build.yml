@@ -223,7 +223,7 @@ jobs:
           if-no-files-found: ignore
 
   pages:
-    needs: [engine-plan, wasm]
+    needs: [engine-plan, wasm, windows]
     # A skipped compile is expected when a matching tested engine exists.
     # A failed compile must never publish an older executable.
     if: >-
@@ -231,6 +231,8 @@ jobs:
       needs.engine-plan.result == 'success' &&
       (needs.wasm.result == 'success' ||
        (needs.wasm.result == 'skipped' && needs.engine-plan.outputs.reuse_run != '')) &&
+      (needs.windows.result == 'success' ||
+       (needs.windows.result == 'skipped' && needs.engine-plan.outputs.reuse_run != '')) &&
       github.ref == 'refs/heads/master' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_pages))
     runs-on: ubuntu-24.04
@@ -282,6 +284,8 @@ jobs:
         run: cd web && python -m unittest -v test_prepare_pages
       - name: Generate and verify native caches; package public song library
         run: xvfb-run -a python web/prepare_pages.py --build packaged-build/src --assets assets --songs Songs --output pages-site --verification-output pages-verification --native-cache
+      - name: Verify imported song in native engine under repository subpath
+        run: xvfb-run -a python web/test_pages.py --site pages-verification --output pages-evidence
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -301,11 +305,10 @@ jobs:
       - name: Deploy public demo
         id: deployment
         uses: actions/deploy-pages@v4
-      # Publish the compiled, packaged test build before extended gameplay
-      # verification. A test failure remains visible but cannot prevent
-      # manual testing of the already deployed build.
-      - name: Verify imported song in native engine under repository subpath
-        run: xvfb-run -a python web/test_pages.py --site pages-verification --output pages-evidence
+      - name: Verify exact deployed release on HTTPS
+        env:
+          DEPLOYED_URL: ${{ steps.deployment.outputs.page_url }}
+        run: xvfb-run -a python web/test_pages.py --site pages-site --output pages-evidence/live --deployed-url "$DEPLOYED_URL"
       - name: Upload Pages verification evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import tempfile
 import threading
+import time
+from urllib.parse import urljoin
 
 from playwright.sync_api import sync_playwright
 from gameplay_browser import audio_stall_probe, FIRST_BEAT, TAP_COUNT
@@ -327,6 +329,7 @@ def run(site, output):
                         if e["pressed"] and e["screen"]=="ScreenGameplay" and e["stamp"]>=result["chart_presses"][0]["stamp"]-1]
                     assert len(result["chart_input_ages_ms"]) == TAP_COUNT*2
                     result["dispatch_offsets_ms"] = [(e["observedBeat"]-e["beat"])*500 for e in result["chart_presses"]]
+                    result["judgment_latency"] = check_judgments(result["engine"],result["chart_presses"])
                     page.locator("#canvas").screenshot(path=str(output / "evaluation.png"))
                     print("Adverse gameplay measured:",json.dumps({
                         "readiness_ms":result["gameplay_ready_wall_ms"],"song":result["song_preparation"],
@@ -385,9 +388,205 @@ def run(site, output):
                 (output / "console.json").write_text(json.dumps(records, indent=2))
 
 
+def check_judgments(engine, presses):
+    rows = [e for e in engine.get("judgments",[]) if e["stamp"] >= presses[0]["stamp"]-1]
+    assert len(rows) == TAP_COUNT*2, "Missing event-to-native-score measurements: " + str(rows)
+    assert [sum(e["hits"] for e in rows if e["player"]==p) for p in (0,1)] == [TAP_COUNT,TAP_COUNT]
+    ages = sorted(e["age"] for e in rows)
+    assert ages[0] >= -1
+    p95 = ages[(95*len(ages)+99)//100-1]
+    assert p95 <= 20 and ages[-1] <= 50, (p95,ages[-1])
+    return {"samples":len(ages),"p95_ms":p95,"max_ms":ages[-1],
+            "scope":"synthetic input timestamp to native scoring handler completion"}
+
+
+def run_deployed(site, output, url):
+    """Test the exact HTTPS Pages release, not a local imitation of it.
+
+    A fresh browser context keeps profile and service-worker state isolated
+    from users. No diagnostic API changes the native chart or game state.
+    """
+    output.mkdir(parents=True,exist_ok=True)
+    result, errors, records = {}, [], []
+    expected = {name:json.loads((site/name).read_text(encoding="utf-8"))
+                for name in ("engine-manifest.json","demo-manifest.json")}
+    url=url.rstrip("/")+"/"
+    result["url"]=url
+    result["release"]={name:data["version"] for name,data in expected.items()}
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(headless=False,args=[
+            "--no-sandbox","--disable-dev-shm-usage","--use-gl=angle",
+            "--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+        context=browser.new_context(viewport={"width":1280,"height":960})
+        page=context.new_page()
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        page.on("console",lambda m:records.append({"type":m.type,"text":m.text}))
+        cdp=context.new_cdp_session(page)
+        requests, transfers = {}, []
+        def started(e):
+            address=e["request"]["url"]
+            if address.startswith(url+"engine/") or address.startswith(url+"packs/"):
+                requests[e["requestId"]]=address
+        def finished(e):
+            address=requests.pop(e["requestId"],None)
+            if address:
+                transfers.append({"url":address,"encodedBytes":e["encodedDataLength"]})
+        cdp.on("Network.requestWillBeSent",started)
+        cdp.on("Network.loadingFinished",finished)
+        cdp.send("Network.enable")
+        def transfer_summary(offset):
+            rows=transfers[offset:]
+            counts={}
+            for row in rows:
+                counts[row["url"]]=counts.get(row["url"],0)+1
+            return {"scope":"Chromium CDP page target; worker requests may not be visible",
+                    "requests":len(rows),"uniqueUrls":len(counts),
+                    "repeatedRequests":sum(n-1 for n in counts.values()),
+                    "encodedBytes":sum(row["encodedBytes"] for row in rows)}
+        try:
+            # Pages/CDN propagation is asynchronous. Require the exact
+            # published manifests before testing, never a previous release.
+            deadline=time.monotonic()+180
+            while True:
+                try:
+                    matched=True
+                    for name,data in expected.items():
+                        response=context.request.get(urljoin(url,name)+"?verify="+data["version"],
+                            headers={"Cache-Control":"no-cache"},timeout=15000)
+                        matched=matched and response.ok and response.json()==data
+                    if matched:break
+                except Exception:
+                    matched=False
+                if time.monotonic()>=deadline:
+                    raise RuntimeError("Exact deployed manifests unavailable")
+                page.wait_for_timeout(2000)
+            link={"offline":False,"latency":80,"downloadThroughput":3*1024*1024,
+                  "uploadThroughput":1024*1024}
+            cdp.send("Network.emulateNetworkConditions",link)
+            result["link"]=link
+            start=time.monotonic()
+            page.goto(url+"?diagnostics=1",wait_until="commit")
+            page.wait_for_function("""() => Module?.gameScreen === 'ScreenTitleMenu' ||
+                window.openitgPagesError""",timeout=180000)
+            assert not page.evaluate("() => window.openitgPagesError || null")
+            assert page.evaluate("() => crossOriginIsolated && openitgEngineDownload.verified")
+            assert page.evaluate("() => openitgPages.manifest.version")==expected["demo-manifest.json"]["version"]
+            result["cold_title_ms"]=round((time.monotonic()-start)*1000)
+            page.wait_for_function("""() => window.openitgMenuState?.screen==='ScreenTitleMenu' &&
+                openitgMenuState.ready""",timeout=60000)
+            # Demonstrate actual native acceptance before catalog readiness;
+            # a rendered title alone is not proof of an interactive core.
+            page.keyboard.press("Enter",delay=80)
+            page.wait_for_function("() => window.openitgMenuAccepted?.screen==='ScreenTitleMenu'",timeout=15000)
+            result["first_native_input_ms"]=round((time.monotonic()-start)*1000)
+            result["title_acceptance"]=page.evaluate("() => openitgMenuAccepted")
+            assert result["title_acceptance"]["libraryPending"], result["title_acceptance"]
+            page.wait_for_function("() => Module.gameScreen==='ScreenSelectStyle2'",timeout=60000)
+            page.locator("#canvas").screenshot(path=str(output/"native-style.png"))
+            page.wait_for_function("""() => openitgMenuState?.screen==='ScreenSelectStyle2' &&
+                openitgMenuState.ready""",timeout=60000)
+            choice=page.evaluate("() => openitgMenuState.choice")
+            page.keyboard.press("ArrowRight",delay=80)
+            page.wait_for_function("choice => openitgMenuState.choice!==choice",arg=choice,timeout=15000)
+            page.keyboard.press("Enter",delay=80)
+            page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
+            assert page.evaluate("() => Module.libraryReady === true && openitgDiagnostics.players.every(Boolean)")
+            result["library_ready_ms"]=page.evaluate("() => openitgPerformance.startup.libraryReadyMs")
+            # The public pack includes user songs. Use the actual music wheel,
+            # never a debug setter, to find the deterministic fixture.
+            target="songs/browser verification/clock test"
+            page.wait_for_function("() => window.openitgSongChoice && !openitgSongChoice.transitioning",timeout=60000)
+            max_moves=min(4000,2*page.evaluate("() => openitgPerformance.library.songs")+32)
+            for _ in range(max_moves):
+                wheel=page.evaluate("() => openitgWheelSelection")
+                if wheel["song"].strip("/").replace("//","/").lower()==target:break
+                key="Enter" if wheel["section"].casefold()=="browser verification" else "ArrowRight"
+                page.keyboard.press(key,delay=80)
+                # Wait for the native wheel's movement/selection messages.
+                page.wait_for_timeout(350)
+            else:
+                raise RuntimeError("Fixture not reachable through native wheel")
+            page.locator("#canvas").screenshot(path=str(output/"native-song-select.png"))
+            selection=time.monotonic()
+            confirm_fixture_song(page)
+            page.wait_for_function("""() => Module.gameScreen==='ScreenGameplay' &&
+                openitgDiagnostics.music>0.3""",timeout=180000)
+            result["gameplay_ready_ms"]=round((time.monotonic()-selection)*1000)
+            assert page.evaluate("() => openitgDiagnostics.songDir.toLowerCase().replace(/\\/+/g,'/').replace(/^\\/|\\/$/g,'')")==target
+            baseline=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
+            page.locator("#canvas").screenshot(path=str(output/"native-gameplay.png"))
+            assert page.evaluate("() => openitgDiagnostics.beat") < FIRST_BEAT-0.1
+            page.evaluate("() => {window.fixtureKeys=[];window.fixturePresses=[];}")
+            for beat in range(FIRST_BEAT,FIRST_BEAT+TAP_COUNT):
+                page.wait_for_function("""beat=>{
+                    const d=openitgDiagnostics;
+                    if(d.screen!=="ScreenGameplay")return true;
+                    if(d.beat<beat-0.04)return false;
+                    const direction=beat%4,stamp=performance.now();
+                    const emit=(type,code)=>document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}));
+                    for(const code of window.fixtureKeys)emit("keyup",code);
+                    window.fixtureKeys=[["ArrowLeft","ArrowDown","ArrowUp","ArrowRight"][direction],
+                        ["Numpad4","Numpad2","Numpad8","Numpad6"][direction]];
+                    for(const code of window.fixtureKeys)emit("keydown",code);
+                    window.fixturePresses.push({beat,stamp,observedBeat:d.beat});
+                    return true;
+                }""",arg=beat,timeout=20000)
+                if page.evaluate("() => Module.gameScreen")!="ScreenGameplay":break
+            page.wait_for_timeout(150)
+            page.evaluate("""() => {for(const code of window.fixtureKeys)
+                document.dispatchEvent(new KeyboardEvent("keyup",{code,bubbles:true}));}""")
+            presses=page.evaluate("() => window.fixturePresses")
+            assert len(presses)==TAP_COUNT
+            end=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),heapBytes:Module.HEAPU8.buffer.byteLength,performance:openitgPerformance})")
+            result["gameplay"]=end
+            assert end["audio"]["missing"]==baseline["audio"]["missing"]
+            assert end["audio"]["sourceUnderruns"]==baseline["audio"]["sourceUnderruns"]
+            assert end["io"]["mainGameplayMisses"]==baseline["io"]["mainGameplayMisses"]
+            assert end["shared"]["workerNetworkMisses"]==baseline["shared"]["workerNetworkMisses"]
+            page.wait_for_function("() => Module.gameScreen.startsWith('ScreenEvaluation')",timeout=60000)
+            page.wait_for_timeout(3500)
+            engine=page.evaluate("() => openitgDiagnostics")
+            assert engine["hits"]==[TAP_COUNT,TAP_COUNT] and min(engine["scores"])>0,engine
+            result["hits"]=engine["hits"]
+            result["judgment_latency"]=check_judgments(engine,presses)
+            page.locator("#canvas").screenshot(path=str(output/"native-evaluation.png"))
+            result["cold_transfers"]=transfer_summary(0)
+            offset=len(transfers)
+            start=time.monotonic()
+            page.reload(wait_until="commit")
+            page.wait_for_function("() => Module?.gameScreen==='ScreenTitleMenu' || window.openitgPagesError",timeout=180000)
+            assert not page.evaluate("() => window.openitgPagesError || null")
+            result["warm_title_ms"]=round((time.monotonic()-start)*1000)
+            page.wait_for_function("() => Module.libraryReady===true",timeout=180000)
+            result["warm_library_ms"]=round((time.monotonic()-start)*1000)
+            result["warm_transfers"]=transfer_summary(offset)
+            assert page.evaluate("() => openitgPages.manifest.version")==expected["demo-manifest.json"]["version"]
+            page.locator("#canvas").screenshot(path=str(output/"native-warm-title.png"))
+            assert not errors, errors
+            result["passed"]=True
+            print("Exact deployed native verification:",json.dumps(result),flush=True)
+        except Exception:
+            try:
+                result["failure"]=page.evaluate("""() => ({screen:Module?.gameScreen,
+                    wheel:window.openitgWheelSelection,menu:window.openitgMenuState,
+                    io:window.openitgPerformance?.io,error:window.openitgPagesError})""")
+                page.screenshot(path=str(output/"failure.png"))
+            except Exception:
+                pass
+            raise
+        finally:
+            (output/"result.json").write_text(json.dumps({**result,"errors":errors},indent=2))
+            (output/"console.json").write_text(json.dumps(records,indent=2))
+            browser.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--deployed-url",help="Verify the exact deployed HTTPS release instead of a static test host")
     args = parser.parse_args()
-    run(args.site, args.output)
+    if args.deployed_url:
+        run_deployed(args.site,args.output,args.deployed_url)
+    else:
+        run(args.site, args.output)

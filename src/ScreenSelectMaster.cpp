@@ -1,6 +1,15 @@
 #include "global.h"
 #ifdef __EMSCRIPTEN__
 #include "SongManager.h"
+#include <emscripten.h>
+EM_JS(void, BrowserNativeMenuState, (const char *name,int ready,int choice), {
+    if(!new URLSearchParams(location.search).has("diagnostics"))return;
+    globalThis.openitgMenuState={screen:UTF8ToString(name),ready:!!ready,choice};
+});
+EM_JS(void, BrowserNativeMenuAccepted, (const char *name,int pending), {
+    if(!new URLSearchParams(location.search).has("diagnostics"))return;
+    globalThis.openitgMenuAccepted={screen:UTF8ToString(name),libraryPending:!!pending,stamp:performance.now()};
+});
 #endif
 #include "ScreenSelectMaster.h"
 #include "GameSoundManager.h"
@@ -271,6 +280,9 @@ void ScreenSelectMaster::Update( float fDelta )
         m_browserDeferredPlayer=-1;
         if(m_iChoice[pn]==choice && !IsTransitioning())MenuStart(pn);
     }
+    BrowserNativeMenuState(m_sName.c_str(),
+        m_fLockInputSecs<=0&&!m_bChosen[PLAYER_1]&&!IsTransitioning(),
+        m_iChoice[PLAYER_1]);
 #endif
 }
 
@@ -755,7 +767,12 @@ void ScreenSelectMaster::MenuStart( PlayerNumber pn )
 	}
 
 	if( bAllDone )
+    {
+#ifdef __EMSCRIPTEN__
+        BrowserNativeMenuAccepted(m_sName.c_str(),SONGMAN->BrowserLibraryPending());
+#endif
 		this->PostScreenMessage( SM_BeginFadingOut, fSecs );// tell our owner it's time to move on
+    }
 }
 
 /*
