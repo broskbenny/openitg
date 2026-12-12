@@ -33,11 +33,15 @@ const int SHARED_PACK_SLOTS = 16;
 const int SHARED_PACK_CHUNK = 1048576;
 const int SHARED_PACK_STATS = 10;
 alignas(4) int32_t sharedPackControl[SHARED_PACK_SLOTS*3 + SHARED_PACK_STATS];
-alignas(4) unsigned char sharedPackBytes[SHARED_PACK_SLOTS*SHARED_PACK_CHUNK];
+// Allocate only for the Pages backend, before any native pack reader is
+// started. A static 16 MiB array would exceed the linker's initial memory.
+// The allocation is owned by the page/engine lifetime: never resize or
+// free it while any JS realm can retain a view of its address.
+unsigned char *sharedPackBytes = NULL;
 
 EM_JS(void, BrowserInitSharedPack, (int32_t *control, unsigned char *storage,
                                     int slots, int chunkSize, int packSize, const char *version), {
-    if (globalThis.openitgSharedPack) return;
+    if (!storage || globalThis.openitgSharedPack) return;
     if (typeof SharedArrayBuffer === "undefined" || !(HEAPU8.buffer instanceof SharedArrayBuffer)) return;
     // Fixed addresses and fixed-length views into shared Wasm memory remain
     // valid across growth. Destination copies use the current heap view.
@@ -211,8 +215,9 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
 int BrowserReadPagesRange(const char *version, int chunkSize, int packSize,
                           int start, int count, void *dest, int sharedOnly = 0)
 {
-    BrowserInitSharedPack(sharedPackControl, sharedPackBytes, SHARED_PACK_SLOTS,
-                          chunkSize, packSize, version);
+    if (sharedPackBytes)
+        BrowserInitSharedPack(sharedPackControl, sharedPackBytes, SHARED_PACK_SLOTS,
+                              chunkSize, packSize, version);
     return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly);
 }
 
@@ -725,7 +730,7 @@ protected:
 extern "C" EMSCRIPTEN_KEEPALIVE int OpenITGSharedPackProbe(int start, int count, uint32_t hash)
 {
     if (!count) return __atomic_load_n(&sharedPackProbeStatus, __ATOMIC_ACQUIRE);
-    if (!g_pages || !BrowserSharedProbeEnabled() || start < 0 || count < 0 ||
+    if (!g_pages || !sharedPackBytes || !BrowserSharedProbeEnabled() || start < 0 || count < 0 ||
         count > 4096 || start > g_pagesPackSize-count) return -2;
     int32_t previous = __atomic_load_n(&sharedPackProbeStatus, __ATOMIC_ACQUIRE);
     if (previous == -1 || !__atomic_compare_exchange_n(&sharedPackProbeStatus,
@@ -754,8 +759,18 @@ public:
 	{
         g_pagesChunkSize = BrowserPagesInfo(g_pagesVersion, sizeof(g_pagesVersion), &g_pagesPackSize);
         g_pages = g_pagesChunkSize > 0;
-        if (g_pages) BrowserInitSharedPack(sharedPackControl, sharedPackBytes,
-            SHARED_PACK_SLOTS, g_pagesChunkSize, g_pagesPackSize, g_pagesVersion);
+        if (g_pages) {
+            // ALLOW_MEMORY_GROWTH is enabled. Reserve the shared cache once
+            // during mount, not in the real-time render or decode paths.
+            if (!sharedPackBytes)
+                sharedPackBytes = static_cast<unsigned char *>(
+                    malloc(size_t(SHARED_PACK_SLOTS) * SHARED_PACK_CHUNK));
+            if (sharedPackBytes)
+                BrowserInitSharedPack(sharedPackControl, sharedPackBytes,
+                    SHARED_PACK_SLOTS, g_pagesChunkSize, g_pagesPackSize, g_pagesVersion);
+            else
+                fprintf(stderr, "OpenITG: shared asset cache allocation failed; using private range caches.\n");
+        }
 		if (g_pagesChunkSize < 0 || !DB()->Reload()) {
 			fprintf(stderr, "OpenITG: cannot load content manifest; open the game through its launcher.\n");
 			exit(1);
