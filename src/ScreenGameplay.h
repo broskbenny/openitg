@@ -90,6 +90,7 @@ protected:
 	bool				m_bPaused;
 #ifdef __EMSCRIPTEN__
     bool m_browserNextSongPending=false;
+    bool m_browserMediaFailed=false;
 #endif
 	GameController			m_PauseController;
 	vector<Song*>		m_apSongsQueue;					// size may be >1 if playing a course

@@ -52,16 +52,17 @@ unsigned char *pinnedPackBytes = NULL;
 
 // A separate rolling reservation for media exceeding the fixed song pins.
 const int STREAM_PACK_SLOTS = 16;
-const int STREAM_PACK_FILES = 4;
-alignas(4) int32_t streamPackControl[STREAM_PACK_SLOTS*2+2+STREAM_PACK_FILES*5];
+const int STREAM_PACK_FILES = 128;
+alignas(4) int32_t streamPackControl[STREAM_PACK_SLOTS*2+2+STREAM_PACK_FILES*6+3];
 unsigned char *streamPackBytes = NULL;
 
 EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
-                                   int slots, int chunkSize, double packSize, int streaming), {
+                                   int slots, int chunkSize, double packSize, int files), {
+    const streaming=files>0;
     const name=streaming?"openitgStreamPack":"openitgPinnedPack";
     if (!storage || globalThis[name]) return;
     if (!(HEAPU8.buffer instanceof SharedArrayBuffer)) return;
-    const words=new Int32Array(HEAPU8.buffer,control,slots*2+2+(streaming?20:0));
+    const words=new Int32Array(HEAPU8.buffer,control,slots*2+2+(streaming?files*6+3:0));
     const data=new Uint8Array(HEAPU8.buffer,storage,slots*chunkSize);
     const main=typeof Window!=="undefined";
     const length=index=>Number.isSafeInteger(index)&&index>=0?
@@ -96,33 +97,37 @@ EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
         }
         return false;
     }
-    const base=slots*2+2;
+    const base=slots*2+2,meta=base+files*6;
     function configure(ranges){
-        if(!streaming||!main)return false;
+        if(!streaming||!main||ranges.length>files)return false;
         // The small descriptor lock never spans a copy or I/O operation.
-        for(let i=0;i<4;i++)if(Atomics.compareExchange(words,base+i*5,0,1)!==0){
-            for(let j=0;j<i;j++)Atomics.store(words,base+j*5,0);
+        for(let i=0;i<files;i++)if(Atomics.compareExchange(words,base+i*6,0,1)!==0){
+            for(let j=0;j<i;j++)Atomics.store(words,base+j*6,0);
             return false;
         }
         try{
-            for(let i=0;i<4;i++){
-                const h=base+i*5,r=ranges[i];
+            Atomics.store(words,meta,0);
+            Atomics.store(words,meta+1,0);
+            Atomics.store(words,meta+2,ranges.length);
+            for(let i=0;i<files;i++){
+                const h=base+i*6,r=ranges[i];
                 const start=r?Math.floor(r[0]/chunkSize)+1:0;
                 Atomics.store(words,h+1,start);
                 Atomics.store(words,h+2,r?r[0]%chunkSize:0);
                 Atomics.store(words,h+3,r?Math.floor((r[0]+r[1]-1)/chunkSize)+1:0);
                 Atomics.store(words,h+4,start);
+                Atomics.store(words,h+5,0);
             }
-        }finally{for(let i=0;i<4;i++)Atomics.store(words,base+i*5,0);}
+        }finally{for(let i=0;i<files;i++)Atomics.store(words,base+i*6,0);}
         return true;
     }
     function note(fileStart,index){
-        if(!streaming||fileStart<0)return;
+        if(!streaming||fileStart<0)return -1;
         const tag=Math.floor(fileStart/chunkSize)+1,offset=fileStart%chunkSize;
-        for(let i=0;i<4;i++){
-            const h=base+i*5;
+        for(let i=0;i<Atomics.load(words,meta+2);i++){
+            const h=base+i*6;
             if(Atomics.load(words,h+1)!==tag||Atomics.load(words,h+2)!==offset)continue;
-            if(Atomics.compareExchange(words,h,0,1)!==0)continue;
+            if(Atomics.compareExchange(words,h,0,1)!==0)return i;
             try{
                 if(Atomics.load(words,h+1)!==tag||Atomics.load(words,h+2)!==offset)continue;
                 const end=Atomics.load(words,h+3),old=Atomics.load(words,h+4);
@@ -130,13 +135,26 @@ EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
                 // sequential read advances the real playback cursor.
                 if(index+1>=tag&&index+1<=end&&!(index+1===end&&old<end-2))
                     Atomics.store(words,h+4,index+1);
+                Atomics.add(words,h+5,1);
+                return i;
             }finally{Atomics.store(words,h,0);}
         }
+        return -1;
     }
     function cursors(){
-        return Array.from({length:4},(_,i)=>Atomics.load(words,base+i*5+4)-1);
+        return Array.from({length:Atomics.load(words,meta+2)},(_,i)=>({index:Atomics.load(words,base+i*6+4)-1,reads:Atomics.load(words,base+i*6+5)>>>0}));
     }
-    const pinned=globalThis[name]={pin,has,read,configure,note,cursors,snapshot(){
+    // Never synchronously fetch a protected media range: the sound decode
+    // thread may own a mutex also needed by the Window. A depleted reserve
+    // is an explicit failed attempt, not an EOF or a scoreable silent gap.
+    const pinned=globalThis[name]={pin,has,read,configure,note,cursors,maxFiles:files,
+        tags:()=>Array.from({length:slots},(_,i)=>Atomics.load(words,i*2+1)-1),
+        activate(){if(streaming&&main)Atomics.store(words,meta,1);},
+        cancel(){if(streaming&&main){Atomics.store(words,meta,0);Atomics.store(words,meta+1,0);}},
+        active(){return streaming&&Atomics.load(words,meta)!==0;},
+        fail(){if(streaming&&Atomics.load(words,meta))Atomics.store(words,meta+1,1);},
+        fault(){return streaming&&Atomics.load(words,meta+1)!==0;},
+        snapshot(){
         return {slots,capacityBytes:slots*chunkSize,
             mainHits:Atomics.load(words,slots*2)>>>0,
             workerHits:Atomics.load(words,slots*2+1)>>>0};
@@ -267,7 +285,7 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
             if(requested<=0)return -1;
             let bytes = sharedOnly ? null : cache.get(key);
             if(!sharedOnly)pages?.noteChunkRead?.(key,bytes);
-            if(!sharedOnly)stream?.note(fileStart,index);
+            const streamFile=sharedOnly?-1:(stream?.note(fileStart,index)??-1);
             if(!sharedOnly&&(pinned?.read(index,relative,requested,dest+done)||
                 stream?.read(index,relative,requested,dest+done))) {
                 done+=requested;
@@ -282,6 +300,10 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
                     continue;
                 }
                 if(sharedOnly)return -1;
+                if(streamFile>=0&&stream.active()) {
+                    stream.fail();
+                    return -1;
+                }
                 const started = performance.now();
                 const xhr = new XMLHttpRequest();
                 xhr.open("GET", key, false);
@@ -336,7 +358,7 @@ int BrowserReadPagesRange(const char *version, int chunkSize, double packSize,
     if(pinned)
         BrowserInitPinnedPack(pinnedPackControl,pinned,PIN_PACK_SLOTS,chunkSize,packSize,0);
     unsigned char *stream=__atomic_load_n(&streamPackBytes,__ATOMIC_ACQUIRE);
-    if(stream)BrowserInitPinnedPack(streamPackControl,stream,STREAM_PACK_SLOTS,chunkSize,packSize,1);
+    if(stream)BrowserInitPinnedPack(streamPackControl,stream,STREAM_PACK_SLOTS,chunkSize,packSize,STREAM_PACK_FILES);
     return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly,fileStart);
 }
 
@@ -879,7 +901,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int OpenITGPrepareStreamPack()
         if(!stream)return 0;
         __atomic_store_n(&streamPackBytes,stream,__ATOMIC_RELEASE);
     }
-    BrowserInitPinnedPack(streamPackControl,stream,STREAM_PACK_SLOTS,g_pagesChunkSize,g_pagesPackSize,1);
+    BrowserInitPinnedPack(streamPackControl,stream,STREAM_PACK_SLOTS,g_pagesChunkSize,g_pagesPackSize,STREAM_PACK_FILES);
     return 1;
 }
 

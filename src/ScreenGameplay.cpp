@@ -35,6 +35,7 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 EM_JS(void, BrowserCancelCoursePreparation, (), { globalThis.openitgPages?.cancelSong?.(); });
+EM_JS(int, BrowserMediaFault, (), { return globalThis.openitgPages?.streamPack?.fault()?1:0; });
 #endif
 
 //
@@ -1332,6 +1333,18 @@ void ScreenGameplay::UpdateSongPosition( float fDeltaTime )
 
 void ScreenGameplay::Update( float fDeltaTime )
 {
+#ifdef __EMSCRIPTEN__
+    if(!m_browserMediaFailed && m_pSoundMusic && BrowserMediaFault()) {
+        m_browserMediaFailed=true;
+        BackOutFromGameplay();
+        BrowserCancelCoursePreparation();
+        SCREENMAN->SystemMessage("Media delivery interrupted. Score discarded; select the song to retry.");
+    }
+    if(m_browserMediaFailed) {
+        Screen::Update(fDeltaTime);
+        return;
+    }
+#endif
 	if( GAMESTATE->m_pCurSong == NULL  )
 	{
 		/* ScreenDemonstration will move us to the next screen.  We just need to
@@ -1995,6 +2008,9 @@ void ScreenGameplay::AbortGiveUp( bool bShowText )
 
 void ScreenGameplay::Input( const DeviceInput& DeviceI, const InputEventType type, const GameInput &GameI, const MenuInput &MenuI, const StyleInput &StyleI )
 {
+#ifdef __EMSCRIPTEN__
+    if(m_browserMediaFailed||BrowserMediaFault())return;
+#endif
 	//LOG->Trace( "ScreenGameplay::Input()" );
 
 	if( type == IET_LEVEL_CHANGED )
@@ -2425,6 +2441,10 @@ void ScreenGameplay::HandleScreenMessage( const ScreenMessage SM )
 	else if( SM == SM_GoToScreenAfterBack )
 	{
 		SongFinished();
+#ifdef __EMSCRIPTEN__
+        if(m_browserMediaFailed)GAMESTATE->RestoreSelectedOptions();
+        else
+#endif
 		StageFinished( true );
 
 		GAMESTATE->CancelStage();

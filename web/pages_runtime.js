@@ -380,10 +380,10 @@ function installPrefetch(pages) {
             clearTimeout(pinRequest.streamTimer);
         }
         pinRequest=null;
+        pages.streamPack?.cancel();
     };
-    // Fill each media's independent rolling partition, prioritizing the
-    // earliest estimated starvation. Cursor publication is from real native
-    // reads on either realm, not a timer estimate of song position.
+    // Shared rolling slots follow actual read cursors. Reserve audio first;
+    // inactive video gets a small startup allowance, not a fixed partition.
     async function refillStream(q){
         if(pinRequest!==q||q.controller.signal.aborted)return false;
         const pack=pages.streamPack,signal=q.controller.signal,stats=io.streamPreparation;
@@ -391,9 +391,11 @@ function installPrefetch(pages) {
             if(!pack.configure(q.media.map(r=>[r.start,r.size])))return false;
             q.streamConfigured=true;
         }
-        const now=performance.now(),cursors=pack.cursors(),jobs=[];
+        const now=performance.now(),cursors=pack.cursors(),candidates=new Map();
         for(let i=0;i<q.media.length;i++){
-            const r=q.media[i],cursor=Math.max(r.first,Math.min(r.last,cursors[i]));
+            const r=q.media[i],state=cursors[i];
+            if(!state)continue;
+            const cursor=Math.max(r.first,Math.min(r.last,state.index));
             if(cursor!==r.cursor){
                 if(cursor>r.cursor){
                     const rate=(cursor-r.cursor)/Math.max(.05,(now-r.observed)/1000);
@@ -401,14 +403,35 @@ function installPrefetch(pages) {
                 }
                 r.cursor=cursor;r.observed=now;
             }
-            const from=Math.max(r.first,cursor-1),to=Math.min(r.last,from+r.capacity-1);
-            for(let index=from;index<=to;index++){
-                const key=prefix+index+".bin",slot=r.slot+(index-r.first)%r.capacity;
-                if(q.reserved.has(key)||pack.has(slot,index))continue;
-                jobs.push({index,key,slot,urgency:(index-cursor)/Math.max(.1,r.rate)});
+            // Keep at least four seconds of estimated audio consumption
+            // ahead, bounded by the shared 16 MiB reserve. Never prefetch an
+            // entire oversized file merely because it was selected.
+            const active=state.reads!==r.reads;
+            if(active)r.lastRead=now;
+            r.reads=state.reads;
+            const recent=now-r.lastRead<2000;
+            const target=r.audio?Math.min(16,Math.max(4,Math.ceil(r.rate*6))):recent?4:1;
+            let added=0;
+            for(let index=cursor;index<=r.last&&added<target;index++){
+                const key=prefix+index+".bin";
+                if(q.reserved.has(key))continue;
+                // Audio owns the first four available slots; remaining
+                // chunks compete on estimated time to consumption.
+                const urgency=(r.audio&&added<4?-1000:0)+(index-cursor)/Math.max(.1,r.rate);
+                const old=candidates.get(index);
+                if(!old||urgency<old.urgency)candidates.set(index,{index,key,urgency});
+                added++;
             }
         }
-        jobs.sort((a,b)=>a.urgency-b.urgency);
+        const wanted=[...candidates.values()].sort((a,b)=>a.urgency-b.urgency).slice(0,16);
+        const wantedIndices=new Set(wanted.map(j=>j.index)),tags=pack.tags(),jobs=[];
+        const free=tags.map((tag,slot)=>({tag,slot})).filter(x=>!wantedIndices.has(x.tag));
+        for(const job of wanted){
+            if(tags.includes(job.index))continue;
+            const slot=free.shift();
+            if(!slot)break;
+            jobs.push({...job,slot:slot.slot});
+        }
         let next=0,ok=true;
         const run=async()=>{
             while(!signal.aborted&&pinRequest===q&&next<jobs.length){
@@ -481,12 +504,15 @@ function installPrefetch(pages) {
                 if(!Module._OpenITGPrepareStreamPack?.()||!pages.streamPack){
                     pages.cancelSong();return -1;
                 }
-                request.media=media.slice(0,4).map((p,i,arr)=>{
+                if(media.length>pages.streamPack.maxFiles){
+                    console.error("Selected media exceeds bounded stream descriptor capacity");
+                    pages.cancelSong();return -1;
+                }
+                request.media=media.map(p=>{
                     const [start,size]=m.files[p];
                     const first=Math.floor(start/m.chunkSize),last=Math.floor((start+size-1)/m.chunkSize);
-                    return {start,size,first,last,slot:Math.floor(i*16/arr.length),
-                        capacity:Math.floor((i+1)*16/arr.length)-Math.floor(i*16/arr.length),
-                        cursor:first,observed:performance.now(),rate:0};
+                    return {start,size,first,last,audio:p===audio||/\.(ogg|mp3|wav|flac)$/i.test(p),
+                        cursor:first,observed:performance.now(),rate:0,reads:0,lastRead:-Infinity};
                 });
                 request.reserved=reserved;
                 request.streamConfigured=false;
@@ -494,6 +520,7 @@ function installPrefetch(pages) {
                     omittedFiles:media.length-request.media.length,loadedChunks:0,
                     gameplayChunks:0,failures:0,ready:false};
             }
+            if(!media.length)delete io.streamPreparation;
             io.songPreparation={dir,coverage:full?"complete-directory":"partial",requiredChunks:allKeys.length,
                 reservedChunks:keys.length,routeChunks:routeKeys.length,
                 reservedRouteChunks:routeKeys.filter(k=>reserved.has(k)).length,
@@ -525,7 +552,7 @@ function installPrefetch(pages) {
             const fixedReady=q.keys.every((key,i)=>pack.has(q.slots[i],Number(key.slice(prefix.length,-4))));
             q.ready=fixedReady&&(!q.media||await refillStream(q));
             if(signal.aborted||pinRequest!==q)return;
-            if(q.media){io.streamPreparation.ready=q.ready;if(q.ready)keepStreaming(q);}
+            if(q.media){io.streamPreparation.ready=q.ready;if(q.ready){pages.streamPack.activate();keepStreaming(q);}}
             q.running=false;
             q.retry=performance.now()+500;
             Object.assign(io.songPreparation,{ready:q.ready,bytes:q.fetched,reusedChunks:q.reused,

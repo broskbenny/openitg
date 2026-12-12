@@ -78,6 +78,7 @@ struct WavReaderPCM: public WavReader
 		const unsigned iBytesLeftInDataChunk = m_WavData.m_iDataChunkSize - (m_File.Tell() - m_WavData.m_iDataChunkPos);
 		len = min( len, iBytesLeftInDataChunk );
 		int iGot = m_File.Read( buf, len );
+		if(iGot<0) { m_sError=m_File.GetError(); return -1; }
 
 		switch( m_WavData.m_iBitsPerSample )
 		{
