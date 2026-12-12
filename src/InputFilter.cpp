@@ -4,6 +4,12 @@
 #include "RageLog.h"
 #include "RageInput.h"
 #include "RageThreads.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_JS(void, BrowserDebouncePending, (int pending), {
+    if(globalThis.openitgInput)globalThis.openitgInput.pendingDebounce=!!pending;
+});
+#endif
 
 InputFilter*	INPUTFILTER = NULL;	// global and accessable from anywhere in our program
 
@@ -157,6 +163,9 @@ void InputFilter::Update(float fDeltaTime)
 	// Don't reconstruct "di" inside the loop.  This line alone is 
 	// taking 4% of the CPU on a P3-666.
 	DeviceInput di( (InputDevice)0,0,1.0f,now);
+#ifdef __EMSCRIPTEN__
+    bool pendingDebounce=false;
+#endif
 
 	FOREACH_InputDevice( d )
 	{
@@ -168,6 +177,9 @@ void InputFilter::Update(float fDeltaTime)
 			di.button = b;
 
 			CheckButtonChange( bs, di, now );
+#ifdef __EMSCRIPTEN__
+            pendingDebounce |= bs.m_BeingHeld != bs.m_LastReportedHeld;
+#endif
 
 			/* Generate IET_LEVEL_CHANGED events. */
 		/* EXPERIMENTAL: this doesn't seem to be used at all, so why bother?
@@ -213,7 +225,9 @@ void InputFilter::Update(float fDeltaTime)
 			}
 		}
 	}
-
+#ifdef __EMSCRIPTEN__
+    BrowserDebouncePending(pendingDebounce);
+#endif
 }
 
 bool InputFilter::IsBeingPressed( DeviceInput di )

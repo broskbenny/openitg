@@ -14,16 +14,31 @@
 #include <cstring>
 
 EM_JS(void, BrowserInputOpen, (), {
-    const state = {keys: [], held: new Set(), pads: [], scheduled:false};
-    const pump=()=>{
-        if(globalThis.openitgInput!==state || document.hidden ||
-            globalThis.openitgPageDismissing || Module.gameScreen!=="ScreenGameplay")return;
+    const state = {keys: [], held: new Set(), pads: [], scheduled:false,
+        hasPads:false,pendingDebounce:false,padChanged:false};
+    const diagnostics=new URLSearchParams(location.search).has("diagnostics");
+    const canPump=()=>globalThis.openitgInput===state&&!document.hidden&&
+        !globalThis.openitgPageDismissing&&Module.gameScreen==="ScreenGameplay";
+    const pump=(source)=>{
+        if(!canPump())return;
+        const metrics=diagnostics?globalThis.openitgPerformance?.gameplay:null;
+        const stats=metrics&&(metrics.inputPump||(metrics.inputPump={events:0,polls:0,idlePolls:0,totalMs:0,maxMs:0}));
+        if(source==="poll"&&!state.hasPads&&!state.pendingDebounce&&!state.padChanged&&!state.keys.length){
+            if(stats)stats.idlePolls++;
+            return;
+        }
+        state.padChanged=false;
+        const began=stats?performance.now():0;
         Module._OpenITGInputPump?.();
+        if(stats){
+            if(source==="poll")stats.polls++;else stats.events++;
+            const ms=performance.now()-began;stats.totalMs+=ms;stats.maxMs=Math.max(stats.maxMs,ms);
+        }
     };
     const schedule=()=>{
         if(state.scheduled)return;
         state.scheduled=true;
-        queueMicrotask(()=>{state.scheduled=false;pump();});
+        queueMicrotask(()=>{state.scheduled=false;pump("event");});
     };
     const timestamp = e => {
         let t = e.timeStamp;
@@ -53,10 +68,16 @@ EM_JS(void, BrowserInputOpen, (), {
     document.addEventListener("keydown", state.key, true);
     document.addEventListener("keyup", state.key, true);
     window.addEventListener("blur", state.blur);
+    state.padChange=()=>{state.padChanged=true;schedule();};
+    window.addEventListener("gamepadconnected",state.padChange);
+    window.addEventListener("gamepaddisconnected",state.padChange);
     globalThis.openitgInput = state;
     // Gamepad APIs are polled, unlike keyboard events. Keep the existing
     // native mapping/debounce queue but poll independent of presentation.
-    state.poll=setInterval(pump,4);
+    // Do not enter Wasm and scan the entire button table 250 times/sec
+    // for an idle keyboard. Frame scans still discover new devices; native
+    // pending debounce edges and connected pads retain the fast poll.
+    state.poll=setInterval(()=>pump("poll"),4);
 });
 
 EM_JS(void, BrowserInputClose, (), {
@@ -66,6 +87,8 @@ EM_JS(void, BrowserInputClose, (), {
     document.removeEventListener("keydown", state.key, true);
     document.removeEventListener("keyup", state.key, true);
     window.removeEventListener("blur", state.blur);
+    window.removeEventListener("gamepadconnected",state.padChange);
+    window.removeEventListener("gamepaddisconnected",state.padChange);
     delete globalThis.openitgInput;
 });
 
@@ -87,6 +110,7 @@ EM_JS(void, BrowserScanPads, (), {
     try {
         state.pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
     } catch (e) { state.pads = []; }
+    state.hasPads=state.pads.some(pad=>pad&&pad.connected);
 });
 
 EM_JS(int, BrowserReadPad, (int index, float *buttons, float *axes, double *stamp), {

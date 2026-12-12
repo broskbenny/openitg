@@ -356,6 +356,9 @@ def run(site, output):
                         "mean_flush_ms": gl_state["flushMs"]/gl_state["samples"],
                         "state_skip_fraction": gl_state["skipped"]/(gl_state["skipped"]+gl_state["submitted"])}
                     print("Gameplay frame acceptance:",json.dumps(result["frame_acceptance"]),flush=True)
+                    input_pump=gameplay["inputPump"]
+                    assert input_pump["events"]>0 and input_pump["idlePolls"]>0,input_pump
+                    print("Native input pump:",json.dumps(input_pump),flush=True)
                     # Software-renderer regression floor, not the hardware
                     # production target. Includes the existing stall probe.
                     assert result["frame_acceptance"]["fps"] >= 28, result["frame_acceptance"]
