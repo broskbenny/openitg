@@ -32,6 +32,10 @@
 #include "AnnouncerManager.h"
 #include "Course.h"
 #include "Inventory.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_JS(void, BrowserCancelCoursePreparation, (), { globalThis.openitgPages?.cancelSong?.(); });
+#endif
 
 //
 // Defines
@@ -1422,6 +1426,20 @@ void ScreenGameplay::Update( float fDeltaTime )
 	if( SCREENMAN->GetTopScreen() != this )
 		return;
 
+#ifdef __EMSCRIPTEN__
+    if(m_browserNextSongPending) {
+        // Old music has already stopped. Keep native transitions/input alive,
+        // but do not count the download interval as played or survived time.
+        if(!m_GiveUpTimer.IsZero() && m_GiveUpTimer.Ago()>g_fGiveUpTime.Get()) {
+            FOREACH_PlayerNumber(p)
+                STATSMAN->m_CurStageStats.m_player[p].bGaveUp=true;
+            BackOutFromGameplay();
+        } else if(!m_bPaused) {
+            HandleScreenMessage(SM_LoadNextSong);
+        }
+        return;
+    }
+#endif
 	/* Update actors when paused, but never move on to another state. */
 	if( m_bPaused )
 		return;
@@ -1936,6 +1954,13 @@ void ScreenGameplay::SendCrossedMessages()
 
 void ScreenGameplay::BackOutFromGameplay()
 {
+#ifdef __EMSCRIPTEN__
+    if(m_browserNextSongPending) {
+        m_browserNextSongPending=false;
+        BrowserCancelCoursePreparation();
+        SCREENMAN->HideSystemMessage();
+    }
+#endif
 	m_DancingState = STATE_OUTRO;
 	AbortGiveUp( false );
 	
@@ -2049,6 +2074,9 @@ void ScreenGameplay::Input( const DeviceInput& DeviceI, const InputEventType typ
 	}
 
 	/* Nothing below cares about releases. */
+#ifdef __EMSCRIPTEN__
+    if(m_browserNextSongPending)return;
+#endif
 	if(type == IET_RELEASE) return;
 
 
@@ -2331,6 +2359,18 @@ void ScreenGameplay::HandleScreenMessage( const ScreenMessage SM )
 	}
 	else if( SM == SM_LoadNextSong )
 	{
+#ifdef __EMSCRIPTEN__
+        if(m_DancingState==STATE_OUTRO)return;
+        Song *next=m_apSongsQueue[(GAMESTATE->GetCourseSongIndex()+1)%m_apSongsQueue.size()];
+        if(next&&!next->IsCustomSong()&&next->PrepareBrowserMedia()==0) {
+            if(!m_browserNextSongPending)
+                SCREENMAN->SystemMessage("Preparing next course song...");
+            m_browserNextSongPending=true;
+            return;
+        }
+        if(m_browserNextSongPending)SCREENMAN->HideSystemMessage();
+        m_browserNextSongPending=false;
+#endif
 		SongFinished();
 
 		COMMAND( m_sprCourseSongNumber, "ChangeOut" );

@@ -88,6 +88,9 @@ protected:
 		NUM_DANCING_STATES
 	} m_DancingState;
 	bool				m_bPaused;
+#ifdef __EMSCRIPTEN__
+    bool m_browserNextSongPending=false;
+#endif
 	GameController			m_PauseController;
 	vector<Song*>		m_apSongsQueue;					// size may be >1 if playing a course
 	vector<Steps*>		m_vpStepsQueue[NUM_PLAYERS];	// size may be >1 if playing a course

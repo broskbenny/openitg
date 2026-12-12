@@ -288,13 +288,14 @@ function installPrefetch(pages) {
     // use an independently bounded non-evictable shared Wasm reservation.
     // Requests share the same in-flight table as the ordinary cache.
     let pinRequest=null, screenRequest=null;
+    const residentSlots=Array(32).fill(null);
     const screenPlan=m.screenChunks||{};
     const screenKeys=name=>Array.isArray(screenPlan[name])?
         [...new Set(screenPlan[name].filter(validIndex).slice(0,24).map(i=>prefix+i+".bin"))]:[];
     const pinnedHas=key=>{
         if(!pinRequest?.ready)return false;
         const slot=pinRequest.keys.indexOf(key);
-        return slot>=0&&pages.pinnedPack?.has(slot,Number(key.slice(prefix.length,-4)));
+        return slot>=0&&pages.pinnedPack?.has(pinRequest.slots[slot],Number(key.slice(prefix.length,-4)));
     };
     pages.prepareScreen=name=>{
         const keys=screenKeys(name),resident=key=>cache.has(key)||pinnedHas(key);
@@ -378,7 +379,16 @@ function installPrefetch(pages) {
                 ...allKeys]).slice(0,32);
             const reserved=new Set(keys);
             const full=allKeys.every(key=>reserved.has(key));
-            const request=pinRequest={dir,keys,full,ready:false,running:false,retry:0,
+            // Retain shared dependencies and prefer unused slots. A normal
+            // course can keep both songs resident when their union fits.
+            const slots=keys.map(key=>residentSlots.indexOf(key));
+            const taken=new Set(slots.filter(slot=>slot>=0));
+            for(let i=0;i<slots.length;i++)if(slots[i]<0){
+                let slot=residentSlots.findIndex((key,j)=>key===null&&!taken.has(j));
+                if(slot<0)slot=residentSlots.findIndex((key,j)=>!taken.has(j));
+                slots[i]=slot;taken.add(slot);
+            }
+            const request=pinRequest={dir,keys,slots,full,ready:false,running:false,retry:0,
                 controller:new AbortController(),started:performance.now(),
                 fetched:0,reused:0,failures:0};
             io.songPreparation={dir,coverage:full?"complete-directory":"partial",requiredChunks:allKeys.length,
@@ -396,20 +406,21 @@ function installPrefetch(pages) {
         let next=0;
         const run=async()=>{
             while(!signal.aborted&&next<q.keys.length){
-                const slot=next++,key=q.keys[slot],index=Number(key.slice(prefix.length,-4));
+                const i=next++,slot=q.slots[i],key=q.keys[i],index=Number(key.slice(prefix.length,-4));
                 if(pack.has(slot,index))continue;
                 const wasCached=cache.has(key);
                 const loaded=await loadChunk(key,signal,"high");
                 if(signal.aborted||pinRequest!==q)return;
                 const bytes=cache.get(key);
                 if(!loaded||!bytes||!pack.pin(slot,index,bytes)){q.failures++;continue;}
+                residentSlots[slot]=key;
                 if(wasCached)q.reused++;else q.fetched+=bytes.length;
             }
         };
         Promise.all(Array.from({length:Math.min(3,q.keys.length)},run)).finally(()=>{
             if(signal.aborted||pinRequest!==q)return;
             q.running=false;
-            q.ready=q.keys.every((key,slot)=>pack.has(slot,Number(key.slice(prefix.length,-4))));
+            q.ready=q.keys.every((key,i)=>pack.has(q.slots[i],Number(key.slice(prefix.length,-4))));
             q.retry=performance.now()+500;
             Object.assign(io.songPreparation,{ready:q.ready,bytes:q.fetched,reusedChunks:q.reused,
                 failures:q.failures,elapsedMs:performance.now()-q.started});
@@ -418,7 +429,8 @@ function installPrefetch(pages) {
     };
     pages.prioritize=(screen,song)=>{
         cancel();
-        if(pinRequest&&!pinRequest.ready&&(screen!=="ScreenSelectMusic"||normalize(song||"")!==pinRequest.dir))
+        if(pinRequest&&!pinRequest.ready&&screen!=="ScreenStage"&&screen!=="ScreenGameplay"&&
+            (screen!=="ScreenSelectMusic"||normalize(song||"")!==pinRequest.dir))
             pages.cancelSong();
         if(screen!=="ScreenSelectMusic"||!song||pinRequest?.dir===normalize(song))return;
         const dir=song.replace(/^\/+|\/+$/g,"")+"/";

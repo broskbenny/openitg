@@ -5,6 +5,9 @@
 #include "GameSoundManager.h"
 #include "LightsManager.h"
 #include "song.h"
+#ifdef __EMSCRIPTEN__
+#include "Course.h"
+#endif
 
 #define NEXT_SCREEN				THEME->GetMetric (m_sName,"NextScreen")
 #define PREV_SCREEN				THEME->GetMetric (m_sName,"PrevScreen")
@@ -96,7 +99,15 @@ void ScreenStage::HandleScreenMessage( const ScreenMessage SM )
 	if( SM == SM_PrepScreen )
 	{
 #ifdef __EMSCRIPTEN__
-        if(!SCREENMAN->BrowserScreenReady(NEXT_SCREEN)) {
+        // Use the same resolved trail that native gameplay consumes, including
+        // portal choices and course difficulty changes made in player options.
+        Song *song=GAMESTATE->m_pCurSong;
+        if(GAMESTATE->IsCourseMode() && GAMESTATE->m_MasterPlayerNumber!=PLAYER_INVALID) {
+            Trail *trail=GAMESTATE->m_pCurTrail[GAMESTATE->m_MasterPlayerNumber];
+            song=trail&&!trail->m_vEntries.empty()?trail->m_vEntries.front().pSong:NULL;
+        }
+        if((song&&!song->IsCustomSong()&&song->PrepareBrowserMedia()==0)||
+           !SCREENMAN->BrowserScreenReady(NEXT_SCREEN)) {
             m_browserPrepPending=true;
             return;
         }
@@ -140,7 +151,7 @@ void ScreenStage::Update( float fDeltaTime )
 
 	Screen::Update( fDeltaTime );
 #ifdef __EMSCRIPTEN__
-    if(m_browserPrepPending&&SCREENMAN->BrowserScreenReady(NEXT_SCREEN))
+    if(m_browserPrepPending)
         HandleScreenMessage(SM_PrepScreen);
 #endif
 }
