@@ -2,6 +2,7 @@
 import argparse
 import base64
 import hashlib
+import gzip
 import json
 from pathlib import Path
 import re
@@ -179,12 +180,20 @@ def package_engine(build, output):
     parts = []
     for index, offset in enumerate(range(0, len(wasm), CHUNK_SIZE)):
         chunk = wasm[offset:offset + CHUNK_SIZE]
-        (folder / f"{index}.bin").write_bytes(chunk)
-        parts.append({"size": len(chunk), "sha256": hashlib.sha256(chunk).hexdigest()})
+        compressed = gzip.compress(chunk, compresslevel=6, mtime=0)
+        # Never enlarge tiny/incompressible chunks. Use a distinct URL for
+        # gzip so a browser/CDN cannot reuse the old raw chunk under it.
+        encoding, wire = ("gzip", compressed) if len(compressed) < len(chunk) else ("raw", chunk)
+        suffix = ".gz.bin" if encoding == "gzip" else ".bin"
+        (folder / f"{index}{suffix}").write_bytes(wire)
+        parts.append({"size": len(chunk), "sha256": hashlib.sha256(chunk).hexdigest(),
+                      "encoding": encoding, "wireSize": len(wire),
+                      "wireSha256": hashlib.sha256(wire).hexdigest()})
+    transfer_size = sum(part["wireSize"] for part in parts)
     (output / "engine-manifest.json").write_text(json.dumps({
-        "version": version, "size": len(wasm), "parts": parts,
+        "version": version, "size": len(wasm), "transferSize": transfer_size, "parts": parts,
     }, separators=(",", ":")), encoding="utf-8")
-    print(f"Pages WASM: {len(original)} -> {len(wasm)} bytes in {len(parts)} verified chunks")
+    print(f"Pages WASM: {len(original)} -> {len(wasm)} executable bytes -> {transfer_size} transfer bytes in {len(parts)} verified chunks")
 
 
 def publish(build, content, output, song_data_floor=0):

@@ -8,6 +8,7 @@ from prepare_pages import (merge_songs, pack, CHUNK_SIZE, strip_wasm_debug,
                            package_engine, publish, native_cache_path, repack_native_cache,
                            write_startup_plan, validate_native_cache_index, remap_screen_ranges)
 import hashlib
+import gzip
 
 
 class TestPagesSongs(unittest.TestCase):
@@ -217,7 +218,42 @@ class TestPagesSongs(unittest.TestCase):
             self.assertEqual(chunk.read_bytes(), expected)
             self.assertEqual(part["size"], len(expected))
             self.assertEqual(part["sha256"], hashlib.sha256(expected).hexdigest())
+            self.assertEqual(part["encoding"], "raw")
+            self.assertEqual(part["wireSize"], len(expected))
+            self.assertEqual(index["transferSize"], len(expected))
             self.assertEqual(index["version"], hashlib.sha256(expected).hexdigest())
+
+    def test_lossless_engine_wire_compression(self):
+        # A large valid custom section is compressible but must survive
+        # exactly, including all raw executable checksums.
+        def leb(n):
+            out = bytearray()
+            while n >= 128:
+                out.append((n & 127) | 128)
+                n >>= 7
+            out.append(n)
+            return bytes(out)
+        name = b"preserved"
+        payload = leb(len(name)) + name + b"A" * (CHUNK_SIZE + 100)
+        raw = b"\x00asm\x01\x00\x00\x00" + b"\x00" + leb(len(payload)) + payload
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "openitg.wasm").write_bytes(raw)
+            package_engine(root, root / "site")
+            index = json.loads((root / "site" / "engine-manifest.json").read_text())
+            rebuilt = bytearray()
+            for i, part in enumerate(index["parts"]):
+                suffix = ".gz.bin" if part["encoding"] == "gzip" else ".bin"
+                wire = (root / "site" / "engine" / index["version"] / f"{i}{suffix}").read_bytes()
+                self.assertEqual(len(wire), part["wireSize"])
+                self.assertEqual(hashlib.sha256(wire).hexdigest(), part["wireSha256"])
+                data = gzip.decompress(wire) if part["encoding"] == "gzip" else wire
+                self.assertEqual(len(data), part["size"])
+                self.assertEqual(hashlib.sha256(data).hexdigest(), part["sha256"])
+                rebuilt.extend(data)
+            self.assertEqual(bytes(rebuilt), raw)
+            self.assertEqual(index["version"], hashlib.sha256(raw).hexdigest())
+            self.assertLess(index["transferSize"], len(raw)//10)
 
     def test_single_application_entrypoint(self):
         with tempfile.TemporaryDirectory() as root:

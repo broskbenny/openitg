@@ -10,14 +10,26 @@ async function loadPagesEngine() {
         index.size <= 8 || index.size > 256 * 1024 * 1024 ||
         !Array.isArray(index.parts) || index.parts.length === 0)
         throw Error("Invalid engine index");
-    let total = 0;
+    let total = 0, wireTotal=0;
     for (const part of index.parts) {
         if (!Number.isSafeInteger(part.size) || part.size <= 0 ||
             part.size > 1048576 || !/^[a-f0-9]{64}$/.test(part.sha256))
             throw Error("Invalid engine chunk");
-        total += part.size;
+        // Previous raw manifests remain readable. New releases verify
+        // both wire bytes and the original decoded executable.
+        part.encoding=part.encoding??"raw";
+        part.wireSize=part.wireSize??part.size;
+        part.wireSha256=part.wireSha256??part.sha256;
+        if(!["raw","gzip"].includes(part.encoding)||!Number.isSafeInteger(part.wireSize)||
+           part.wireSize<=0||part.wireSize>part.size||!/^[a-f0-9]{64}$/.test(part.wireSha256)||
+           (part.encoding==="raw"&&(part.wireSize!==part.size||part.wireSha256!==part.sha256)))
+            throw Error("Invalid engine wire chunk");
+        total += part.size;wireTotal+=part.wireSize;
     }
-    if (total !== index.size) throw Error("Invalid engine size");
+    if (total !== index.size || (index.transferSize!==undefined&&wireTotal!==index.transferSize))
+        throw Error("Invalid engine size");
+    if(index.parts.some(p=>p.encoding==="gzip")&&typeof DecompressionStream==="undefined")
+        throw Error("This browser does not support verified compressed WebAssembly downloads");
     const bytes = new Uint8Array(index.size);
     let downloaded = 0, next = 0;
     const offsets = [];
@@ -32,21 +44,27 @@ async function loadPagesEngine() {
         const part = index.parts[i];
         let lastError;
         for (let attempt = 0; attempt < 4; attempt++) {
-            Module.setStatus("Loading engine: " + mib(downloaded) + " / " + mib(index.size) +
+            Module.setStatus("Loading engine: " + mib(downloaded) + " / " + mib(wireTotal) +
                 " MiB" + (attempt ? " (retry " + attempt + "/3)" : ""));
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 45000);
             try {
-                const r = await fetch("./engine/" + index.version + "/" + i + ".bin", {
+                const suffix=part.encoding==="gzip"?".gz.bin":".bin";
+                const r = await fetch("./engine/" + index.version + "/" + i + suffix, {
                     signal:controller.signal, cache:attempt ? "reload" : "default"
                 });
                 if (!r.ok) throw Error("HTTP " + r.status);
-                const data = await r.arrayBuffer();
-                if (data.byteLength !== part.size || await digest(data) !== part.sha256)
-                    throw Error("Incomplete or corrupt chunk");
+                const wire = await r.arrayBuffer();
+                if(wire.byteLength!==part.wireSize||await digest(wire)!==part.wireSha256)
+                    throw Error("Incomplete or corrupt wire chunk");
+                const data=part.encoding==="gzip"?await new Response(
+                    new Blob([wire]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer():wire;
+                if (data.byteLength !== part.size ||
+                    (part.encoding==="gzip"&&await digest(data) !== part.sha256))
+                    throw Error("Incomplete or corrupt decoded chunk");
                 bytes.set(new Uint8Array(data), offsets[i]);
-                downloaded += part.size;
-                Module.setBootProgress(downloaded/index.size);
+                downloaded += part.wireSize;
+                Module.setBootProgress(downloaded/wireTotal);
                 lastError = null;
                 break;
             } catch (e) {
@@ -75,7 +93,8 @@ async function loadPagesEngine() {
     // Emscripten accepts an ArrayBuffer and skips its fragile streaming-fetch
     // path. The pthreads receive the compiled module, not another download.
     Module.wasmBinary = bytes.buffer;
-    globalThis.openitgEngineDownload = {size:index.size, parts:index.parts.length, verified:true};
+    globalThis.openitgEngineDownload = {size:index.size, transferSize:wireTotal,
+        parts:index.parts.length, compressedParts:index.parts.filter(p=>p.encoding==="gzip").length, verified:true};
     return index.version;
 }
 

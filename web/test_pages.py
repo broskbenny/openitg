@@ -172,6 +172,8 @@ def run(site, output):
                     assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                     result["engine_download"] = page.evaluate("() => window.openitgEngineDownload")
                     assert result["engine_download"]["verified"], "Engine chunk verification missing"
+                    assert result["engine_download"]["compressedParts"]>0
+                    assert result["engine_download"]["transferSize"]<result["engine_download"]["size"]*0.5,result["engine_download"]
                     assert page.evaluate("() => openitgStaticChunks.size > 0"), "Native engine did not read direct static packs"
                     page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)
                     assert page.evaluate("() => !openitgPages.error"), "Native state persistence failed"
