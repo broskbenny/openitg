@@ -53,7 +53,7 @@ unsigned char *pinnedPackBytes = NULL;
 // A separate rolling reservation for media exceeding the fixed song pins.
 const int STREAM_PACK_SLOTS = 16;
 const int STREAM_PACK_FILES = 128;
-alignas(4) int32_t streamPackControl[STREAM_PACK_SLOTS*2+2+STREAM_PACK_FILES*6+3];
+alignas(4) int32_t streamPackControl[STREAM_PACK_SLOTS*2+2+STREAM_PACK_FILES*6+4];
 unsigned char *streamPackBytes = NULL;
 
 EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
@@ -62,7 +62,7 @@ EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
     const name=streaming?"openitgStreamPack":"openitgPinnedPack";
     if (!storage || globalThis[name]) return;
     if (!(HEAPU8.buffer instanceof SharedArrayBuffer)) return;
-    const words=new Int32Array(HEAPU8.buffer,control,slots*2+2+(streaming?files*6+3:0));
+    const words=new Int32Array(HEAPU8.buffer,control,slots*2+2+(streaming?files*6+4:0));
     const data=new Uint8Array(HEAPU8.buffer,storage,slots*chunkSize);
     const main=typeof Window!=="undefined";
     const length=index=>Number.isSafeInteger(index)&&index>=0?
@@ -107,6 +107,11 @@ EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
         }
         try{
             Atomics.store(words,meta,0);
+            // Reserve a new identity even when a retry selects the same
+            // file offsets. Old decoders must never advance its cursor
+            // or signal a fault against the replacement song.
+            const epoch=(Atomics.load(words,meta+3)+1)&0x7fffffff;
+            Atomics.store(words,meta+3,epoch||1);
             Atomics.store(words,meta+1,0);
             Atomics.store(words,meta+2,ranges.length);
             for(let i=0;i<files;i++){
@@ -121,14 +126,18 @@ EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
         }finally{for(let i=0;i<files;i++)Atomics.store(words,base+i*6,0);}
         return true;
     }
-    function note(fileStart,index){
-        if(!streaming||fileStart<0)return -1;
+    function note(fileStart,index,boundEpoch=0){
+        if(!streaming||fileStart<0||!Atomics.load(words,meta))return 0;
+        const epoch=Atomics.load(words,meta+3);
+        if(!epoch||(boundEpoch&&boundEpoch!==epoch))return 0;
         const tag=Math.floor(fileStart/chunkSize)+1,offset=fileStart%chunkSize;
         for(let i=0;i<Atomics.load(words,meta+2);i++){
             const h=base+i*6;
             if(Atomics.load(words,h+1)!==tag||Atomics.load(words,h+2)!==offset)continue;
-            if(Atomics.compareExchange(words,h,0,1)!==0)return i;
+            if(Atomics.compareExchange(words,h,0,1)!==0)
+                return Atomics.load(words,meta)&&Atomics.load(words,meta+3)===epoch?epoch:0;
             try{
+                if(!Atomics.load(words,meta)||Atomics.load(words,meta+3)!==epoch)return 0;
                 if(Atomics.load(words,h+1)!==tag||Atomics.load(words,h+2)!==offset)continue;
                 const end=Atomics.load(words,h+3),old=Atomics.load(words,h+4);
                 // Ignore isolated decoder end-of-file probes. A subsequent
@@ -136,10 +145,10 @@ EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
                 if(index+1>=tag&&index+1<=end&&!(index+1===end&&old<end-2))
                     Atomics.store(words,h+4,index+1);
                 Atomics.add(words,h+5,1);
-                return i;
+                return epoch;
             }finally{Atomics.store(words,h,0);}
         }
-        return -1;
+        return 0;
     }
     function cursors(){
         return Array.from({length:Atomics.load(words,meta+2)},(_,i)=>({index:Atomics.load(words,base+i*6+4)-1,reads:Atomics.load(words,base+i*6+5)>>>0}));
@@ -152,8 +161,19 @@ EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
         activate(){if(streaming&&main)Atomics.store(words,meta,1);},
         cancel(){if(streaming&&main){Atomics.store(words,meta,0);Atomics.store(words,meta+1,0);}},
         active(){return streaming&&Atomics.load(words,meta)!==0;},
-        fail(){if(streaming&&Atomics.load(words,meta))Atomics.store(words,meta+1,1);},
-        fault(){return streaming&&Atomics.load(words,meta+1)!==0;},
+        fail(epoch){
+            if(!streaming||!epoch)return;
+            // Publish the fault identity, not an unqualified boolean.
+            // A racing old decoder cannot overwrite a newer fault.
+            while(Atomics.load(words,meta)&&Atomics.load(words,meta+3)===epoch){
+                const prior=Atomics.load(words,meta+1);
+                if(prior===epoch)return;
+                if(!Atomics.load(words,meta)||Atomics.load(words,meta+3)!==epoch)return;
+                if(Atomics.compareExchange(words,meta+1,prior,epoch)===prior)return;
+            }
+        },
+        fault(){return streaming&&!!Atomics.load(words,meta)&&
+            Atomics.load(words,meta+1)===Atomics.load(words,meta+3);},
         snapshot(){
         return {slots,capacityBytes:slots*chunkSize,
             mainHits:Atomics.load(words,slots*2)>>>0,
@@ -285,9 +305,10 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
             if(requested<=0)return -1;
             let bytes = sharedOnly ? null : cache.get(key);
             if(!sharedOnly)pages?.noteChunkRead?.(key,bytes);
-            const streamFile=sharedOnly?-1:(stream?.note(fileStart,index)??-1);
-            const protectedNow=streamFile>=0&&stream.active();
-            if(protectedNow&&protectedRead)HEAP32[protectedRead>>2]=1;
+            const boundEpoch=protectedRead?HEAP32[protectedRead>>2]:0;
+            const epoch=sharedOnly?0:(stream?.note(fileStart,index,boundEpoch)??0);
+            const protectedNow=epoch>0;
+            if(protectedNow&&protectedRead)HEAP32[protectedRead>>2]=epoch;
             if(!sharedOnly&&(pinned?.read(index,relative,requested,dest+done)||
                 stream?.read(index,relative,requested,dest+done))) {
                 done+=requested;
@@ -303,7 +324,7 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
                 }
                 if(sharedOnly)return -1;
                 if(protectedNow) {
-                    stream.fail();
+                    stream.fail(epoch);
                     return -1;
                 }
                 // A previously protected file may still be read by a
