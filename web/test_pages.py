@@ -635,6 +635,156 @@ def run_deployed(site, output, url, expected_songs=None):
                     "requests":len(rows),"uniqueUrls":len(counts),
                     "repeatedRequests":sum(n-1 for n in counts.values()),
                     "encodedBytes":sum(row["encodedBytes"] for row in rows)}
+        def play_round(report,round_dir,start,require_pending):
+            round_dir.mkdir(parents=True,exist_ok=True)
+            if expected_songs is not None:
+                # The catalog probe retains its original scope. A second
+                # probe records every native frame through final evaluation,
+                # including menu construction and stage transitions.
+                page.evaluate("""() => {
+                    const old=Module.presentFrame;
+                    let previous=performance.now();
+                    const empty=()=>({gaps:[],maxMs:0,frames:0,slowest:[]});
+                    const catalog=window.openitgCatalogFrameProbe=empty();
+                    const full=window.openitgFullFrameProbe=empty();
+                    function observe(stats,now,gap){
+                        stats.frames++;stats.maxMs=Math.max(stats.maxMs,gap);
+                        if(stats.gaps.length<20000)stats.gaps.push(gap);
+                        if(gap>50 && (stats.slowest.length<12 || gap>stats.slowest.at(-1).gapMs)){
+                            stats.slowest.push({gapMs:gap,atMs:now,screen:Module.gameScreen,
+                                costs:Module.libraryReady===false?{...window.openitgCatalogFrameCost}:null});
+                            stats.slowest.sort((a,b)=>b.gapMs-a.gapMs);
+                            if(stats.slowest.length>12)stats.slowest.pop();
+                        }
+                    }
+                    Module.presentFrame=function(...args){
+                        const now=performance.now(),gap=now-previous;
+                        if(Module.libraryReady===false)observe(catalog,now,gap);
+                        observe(full,now,gap);
+                        previous=now;
+                        return old.apply(this,args);
+                    };
+                }""")
+            page.wait_for_function("""() => window.openitgMenuState?.screen==='ScreenTitleMenu' &&
+                openitgMenuState.ready""",timeout=60000)
+            # Demonstrate actual native acceptance before catalog readiness;
+            # a rendered title alone is not proof of an interactive core.
+            page.keyboard.press("Enter",delay=80)
+            page.wait_for_function("() => window.openitgMenuAccepted?.screen==='ScreenTitleMenu'",timeout=15000)
+            report["first_native_input_ms"]=round((time.monotonic()-start)*1000)
+            report["title_acceptance"]=page.evaluate("() => openitgMenuAccepted")
+            if require_pending:assert report["title_acceptance"]["libraryPending"], report["title_acceptance"]
+            page.wait_for_function("() => Module.gameScreen==='ScreenSelectStyle2'",timeout=60000)
+            page.locator("#canvas").screenshot(path=str(round_dir/"native-style.png"))
+            page.wait_for_function("""() => openitgMenuState?.screen==='ScreenSelectStyle2' &&
+                openitgMenuState.ready""",timeout=60000)
+            choice=page.evaluate("() => openitgMenuState.choice")
+            page.keyboard.press("ArrowRight",delay=80)
+            page.wait_for_function("choice => openitgMenuState.choice!==choice",arg=choice,timeout=15000)
+            page.keyboard.press("Enter",delay=80)
+            page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
+            assert page.evaluate("() => Module.libraryReady === true && openitgDiagnostics.players.every(Boolean)")
+            report["library_ready_ms"]=page.evaluate("() => openitgPerformance.startup.libraryReadyMs")
+            if expected_songs is not None:
+                catalog=page.evaluate("""() => ({
+                    songs:openitgPerformance.library.songs,courses:openitgPerformance.library.courses,io:{...openitgPerformance.io},
+                    heapBytes:Module.HEAPU8.buffer.byteLength,
+                    shared:openitgPages.sharedPack.snapshot(),
+                    windowChunks:openitgStaticChunks.size,
+                    frames:window.openitgCatalogFrameProbe,
+                    tasks:openitgPages.catalogTaskTimings
+                })""")
+                gaps=sorted(catalog["frames"].pop("gaps"))
+                assert gaps, "No native catalog presentation samples"
+                catalog["frames"]["p95Ms"]=gaps[(95*len(gaps)+99)//100-1]
+                report["large_catalog"]=catalog
+                print("Large native catalog:",json.dumps(catalog),flush=True)
+                assert catalog["songs"]==expected_songs and catalog["courses"]==108,catalog
+                assert catalog["io"]["mainMisses"]==0,catalog
+                assert catalog["windowChunks"]<=24,catalog
+                assert catalog["shared"]["capacityBytes"]==16*1024*1024,catalog
+                # Explicit test budget for 1,000 small charts, not a claim
+                # about every user library or arbitrary full-size media.
+                assert catalog["heapBytes"]<=256*1024*1024,catalog
+                assert catalog["frames"]["p95Ms"]<=50,catalog
+                assert catalog["frames"]["maxMs"]<=250,catalog
+            # The public pack includes user songs. Use the actual music wheel,
+            # never a debug setter, to find the deterministic fixture.
+            target="songs/browser verification/clock test"
+            page.wait_for_function("() => window.openitgSongChoice && !openitgSongChoice.transitioning",timeout=60000)
+            max_moves=min(4000,2*page.evaluate("() => openitgPerformance.library.songs")+32)
+            for _ in range(max_moves):
+                wheel=page.evaluate("() => openitgWheelSelection")
+                if wheel["song"].strip("/").replace("//","/").lower()==target:break
+                key="Enter" if wheel["section"].casefold()=="browser verification" else "ArrowRight"
+                page.keyboard.press(key,delay=80)
+                # Wait for the native wheel's movement/selection messages.
+                page.wait_for_timeout(350)
+            else:
+                raise RuntimeError("Fixture not reachable through native wheel")
+            page.locator("#canvas").screenshot(path=str(round_dir/"native-song-select.png"))
+            selection=time.monotonic()
+            confirm_fixture_song(page)
+            page.wait_for_function("""() => Module.gameScreen==='ScreenGameplay' &&
+                openitgDiagnostics.music>0.3""",timeout=180000)
+            report["gameplay_ready_ms"]=round((time.monotonic()-selection)*1000)
+            assert page.evaluate("() => openitgDiagnostics.songDir.toLowerCase().replace(/\\/+/g,'/').replace(/^\\/|\\/$/g,'')")==target
+            baseline=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
+            page.locator("#canvas").screenshot(path=str(round_dir/"native-gameplay.png"))
+            assert page.evaluate("() => openitgDiagnostics.beat") < FIRST_BEAT-0.1
+            page.evaluate("() => {window.fixtureKeys=[];window.fixturePresses=[];}")
+            for beat in range(FIRST_BEAT,FIRST_BEAT+TAP_COUNT):
+                page.wait_for_function("""beat=>{
+                    const d=openitgDiagnostics;
+                    if(d.screen!=="ScreenGameplay")return true;
+                    if(d.beat<beat-0.04)return false;
+                    const direction=beat%4,stamp=performance.now();
+                    const emit=(type,code)=>document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}));
+                    for(const code of window.fixtureKeys)emit("keyup",code);
+                    window.fixtureKeys=[["ArrowLeft","ArrowDown","ArrowUp","ArrowRight"][direction],
+                        ["Numpad4","Numpad2","Numpad8","Numpad6"][direction]];
+                    for(const code of window.fixtureKeys)emit("keydown",code);
+                    window.fixturePresses.push({beat,stamp,observedBeat:d.beat});
+                    return true;
+                }""",arg=beat,timeout=20000)
+                if page.evaluate("() => Module.gameScreen")!="ScreenGameplay":break
+            page.wait_for_timeout(150)
+            page.evaluate("""() => {for(const code of window.fixtureKeys)
+                document.dispatchEvent(new KeyboardEvent("keyup",{code,bubbles:true}));}""")
+            presses=page.evaluate("() => window.fixturePresses")
+            assert len(presses)==TAP_COUNT
+            end=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),heapBytes:Module.HEAPU8.buffer.byteLength,performance:openitgPerformance})")
+            report["gameplay"]=end
+            assert end["audio"]["missing"]==baseline["audio"]["missing"]
+            assert end["audio"]["sourceUnderruns"]==baseline["audio"]["sourceUnderruns"]
+            assert end["io"]["mainGameplayMisses"]==baseline["io"]["mainGameplayMisses"]
+            assert end["shared"]["workerNetworkMisses"]==baseline["shared"]["workerNetworkMisses"]
+            page.wait_for_function("() => Module.gameScreen.startsWith('ScreenEvaluation')",timeout=60000)
+            page.wait_for_timeout(3500)
+            engine=page.evaluate("() => openitgDiagnostics")
+            assert engine["hits"]==[TAP_COUNT,TAP_COUNT] and min(engine["scores"])>0,engine
+            report["hits"]=engine["hits"]
+            report["judgment_latency"]=check_judgments(engine,presses)
+            page.locator("#canvas").screenshot(path=str(round_dir/"native-evaluation.png"))
+            g=end["performance"]["gameplay"]
+            fps=1000*g["frames"]/g["elapsedMs"]
+            over50=g["over50ms"]/g["frames"]
+            report["gameplay_pacing"]={"fps":fps,"over50_fraction":over50,"max_ms":g["maxGapMs"]}
+            assert fps>=28 and over50<=0.02,report["gameplay_pacing"]
+            report["final_io"]=page.evaluate("() => ({...openitgPerformance.io})")
+            report["final_heap_bytes"]=page.evaluate("() => Module.HEAPU8.buffer.byteLength")
+            assert report["final_heap_bytes"]<=256*1024*1024,report["final_heap_bytes"]
+            if expected_songs is not None:
+                full=page.evaluate("() => window.openitgFullFrameProbe")
+                gaps=sorted(full.pop("gaps"))
+                assert len(gaps)==full["frames"] and gaps,full
+                full["p95Ms"]=gaps[(95*len(gaps)+99)//100-1]
+                report["full_pacing"]=full
+                print("Full native large-library round:",json.dumps({"phase":round_dir.name,
+                    "frames":full,"gameplay":report["gameplay_pacing"],"io":report["final_io"],
+                    "heap":report["final_heap_bytes"]}),flush=True)
+                assert full["p95Ms"]<=50 and full["maxMs"]<=250,full
+                assert report["final_io"]["mainMisses"]==0,report["final_io"]
         try:
             # Pages/CDN propagation is asynchronous. Require the exact
             # published manifests before testing, never a previous release.
@@ -670,128 +820,7 @@ def run_deployed(site, output, url, expected_songs=None):
                 high_offset=page.evaluate("() => openitgPages.manifest.files['Songs/Browser Verification/Clock Test/clock.ogg'][0]")
                 assert high_offset >= 2**31,high_offset
                 result["stress_audio_pack_offset"]=high_offset
-                # Observe native presentations, not an unrelated animation loop.
-                page.evaluate("""() => {
-                    const old=Module.presentFrame;
-                    let previous=performance.now();
-                    const stats=window.openitgCatalogFrameProbe={gaps:[],maxMs:0,frames:0,slowest:[]};
-                    Module.presentFrame=function(...args){
-                        const now=performance.now(),gap=now-previous;
-                        if(Module.libraryReady===false){
-                            stats.frames++;stats.maxMs=Math.max(stats.maxMs,gap);
-                            if(stats.gaps.length<20000)stats.gaps.push(gap);
-                            if(gap>50 && (stats.slowest.length<12 || gap>stats.slowest.at(-1).gapMs)){
-                                stats.slowest.push({gapMs:gap,atMs:now,screen:Module.gameScreen,
-                                    costs:{...window.openitgCatalogFrameCost}});
-                                stats.slowest.sort((a,b)=>b.gapMs-a.gapMs);
-                                if(stats.slowest.length>12)stats.slowest.pop();
-                            }
-                        }
-                        previous=now;
-                        return old.apply(this,args);
-                    };
-                }""")
-            page.wait_for_function("""() => window.openitgMenuState?.screen==='ScreenTitleMenu' &&
-                openitgMenuState.ready""",timeout=60000)
-            # Demonstrate actual native acceptance before catalog readiness;
-            # a rendered title alone is not proof of an interactive core.
-            page.keyboard.press("Enter",delay=80)
-            page.wait_for_function("() => window.openitgMenuAccepted?.screen==='ScreenTitleMenu'",timeout=15000)
-            result["first_native_input_ms"]=round((time.monotonic()-start)*1000)
-            result["title_acceptance"]=page.evaluate("() => openitgMenuAccepted")
-            assert result["title_acceptance"]["libraryPending"], result["title_acceptance"]
-            page.wait_for_function("() => Module.gameScreen==='ScreenSelectStyle2'",timeout=60000)
-            page.locator("#canvas").screenshot(path=str(output/"native-style.png"))
-            page.wait_for_function("""() => openitgMenuState?.screen==='ScreenSelectStyle2' &&
-                openitgMenuState.ready""",timeout=60000)
-            choice=page.evaluate("() => openitgMenuState.choice")
-            page.keyboard.press("ArrowRight",delay=80)
-            page.wait_for_function("choice => openitgMenuState.choice!==choice",arg=choice,timeout=15000)
-            page.keyboard.press("Enter",delay=80)
-            page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
-            assert page.evaluate("() => Module.libraryReady === true && openitgDiagnostics.players.every(Boolean)")
-            result["library_ready_ms"]=page.evaluate("() => openitgPerformance.startup.libraryReadyMs")
-            if expected_songs is not None:
-                catalog=page.evaluate("""() => ({
-                    songs:openitgPerformance.library.songs,courses:openitgPerformance.library.courses,io:{...openitgPerformance.io},
-                    heapBytes:Module.HEAPU8.buffer.byteLength,
-                    shared:openitgPages.sharedPack.snapshot(),
-                    windowChunks:openitgStaticChunks.size,
-                    frames:window.openitgCatalogFrameProbe,
-                    tasks:openitgPages.catalogTaskTimings
-                })""")
-                gaps=sorted(catalog["frames"].pop("gaps"))
-                assert gaps, "No native catalog presentation samples"
-                catalog["frames"]["p95Ms"]=gaps[(95*len(gaps)+99)//100-1]
-                result["large_catalog"]=catalog
-                print("Large native catalog:",json.dumps(catalog),flush=True)
-                assert catalog["songs"]==expected_songs and catalog["courses"]==108,catalog
-                assert catalog["io"]["mainMisses"]==0,catalog
-                assert catalog["windowChunks"]<=24,catalog
-                assert catalog["shared"]["capacityBytes"]==16*1024*1024,catalog
-                # Explicit test budget for 1,000 small charts, not a claim
-                # about every user library or arbitrary full-size media.
-                assert catalog["heapBytes"]<=256*1024*1024,catalog
-                assert catalog["frames"]["p95Ms"]<=50,catalog
-                assert catalog["frames"]["maxMs"]<=250,catalog
-            # The public pack includes user songs. Use the actual music wheel,
-            # never a debug setter, to find the deterministic fixture.
-            target="songs/browser verification/clock test"
-            page.wait_for_function("() => window.openitgSongChoice && !openitgSongChoice.transitioning",timeout=60000)
-            max_moves=min(4000,2*page.evaluate("() => openitgPerformance.library.songs")+32)
-            for _ in range(max_moves):
-                wheel=page.evaluate("() => openitgWheelSelection")
-                if wheel["song"].strip("/").replace("//","/").lower()==target:break
-                key="Enter" if wheel["section"].casefold()=="browser verification" else "ArrowRight"
-                page.keyboard.press(key,delay=80)
-                # Wait for the native wheel's movement/selection messages.
-                page.wait_for_timeout(350)
-            else:
-                raise RuntimeError("Fixture not reachable through native wheel")
-            page.locator("#canvas").screenshot(path=str(output/"native-song-select.png"))
-            selection=time.monotonic()
-            confirm_fixture_song(page)
-            page.wait_for_function("""() => Module.gameScreen==='ScreenGameplay' &&
-                openitgDiagnostics.music>0.3""",timeout=180000)
-            result["gameplay_ready_ms"]=round((time.monotonic()-selection)*1000)
-            assert page.evaluate("() => openitgDiagnostics.songDir.toLowerCase().replace(/\\/+/g,'/').replace(/^\\/|\\/$/g,'')")==target
-            baseline=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
-            page.locator("#canvas").screenshot(path=str(output/"native-gameplay.png"))
-            assert page.evaluate("() => openitgDiagnostics.beat") < FIRST_BEAT-0.1
-            page.evaluate("() => {window.fixtureKeys=[];window.fixturePresses=[];}")
-            for beat in range(FIRST_BEAT,FIRST_BEAT+TAP_COUNT):
-                page.wait_for_function("""beat=>{
-                    const d=openitgDiagnostics;
-                    if(d.screen!=="ScreenGameplay")return true;
-                    if(d.beat<beat-0.04)return false;
-                    const direction=beat%4,stamp=performance.now();
-                    const emit=(type,code)=>document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}));
-                    for(const code of window.fixtureKeys)emit("keyup",code);
-                    window.fixtureKeys=[["ArrowLeft","ArrowDown","ArrowUp","ArrowRight"][direction],
-                        ["Numpad4","Numpad2","Numpad8","Numpad6"][direction]];
-                    for(const code of window.fixtureKeys)emit("keydown",code);
-                    window.fixturePresses.push({beat,stamp,observedBeat:d.beat});
-                    return true;
-                }""",arg=beat,timeout=20000)
-                if page.evaluate("() => Module.gameScreen")!="ScreenGameplay":break
-            page.wait_for_timeout(150)
-            page.evaluate("""() => {for(const code of window.fixtureKeys)
-                document.dispatchEvent(new KeyboardEvent("keyup",{code,bubbles:true}));}""")
-            presses=page.evaluate("() => window.fixturePresses")
-            assert len(presses)==TAP_COUNT
-            end=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),heapBytes:Module.HEAPU8.buffer.byteLength,performance:openitgPerformance})")
-            result["gameplay"]=end
-            assert end["audio"]["missing"]==baseline["audio"]["missing"]
-            assert end["audio"]["sourceUnderruns"]==baseline["audio"]["sourceUnderruns"]
-            assert end["io"]["mainGameplayMisses"]==baseline["io"]["mainGameplayMisses"]
-            assert end["shared"]["workerNetworkMisses"]==baseline["shared"]["workerNetworkMisses"]
-            page.wait_for_function("() => Module.gameScreen.startsWith('ScreenEvaluation')",timeout=60000)
-            page.wait_for_timeout(3500)
-            engine=page.evaluate("() => openitgDiagnostics")
-            assert engine["hits"]==[TAP_COUNT,TAP_COUNT] and min(engine["scores"])>0,engine
-            result["hits"]=engine["hits"]
-            result["judgment_latency"]=check_judgments(engine,presses)
-            page.locator("#canvas").screenshot(path=str(output/"native-evaluation.png"))
+            play_round(result,output,start,True)
             result["cold_transfers"]=transfer_summary(0)
             offset=len(transfers)
             start=time.monotonic()
@@ -799,15 +828,19 @@ def run_deployed(site, output, url, expected_songs=None):
             page.wait_for_function("() => Module?.gameScreen==='ScreenTitleMenu' || window.openitgPagesError",timeout=180000)
             assert not page.evaluate("() => window.openitgPagesError || null")
             result["warm_title_ms"]=round((time.monotonic()-start)*1000)
-            page.wait_for_function("() => Module.libraryReady===true",timeout=180000)
-            result["warm_library_ms"]=round((time.monotonic()-start)*1000)
+            assert page.evaluate("() => crossOriginIsolated && openitgEngineDownload.verified")
+            assert page.evaluate("() => openitgPages.manifest.version")==expected["demo-manifest.json"]["version"]
+            page.locator("#canvas").screenshot(path=str(output/"native-warm-title.png"))
+            # Repeat real navigation, chart inputs and evaluation in the
+            # same browser context after reload; do not stop at title.
+            warm=result["warm"]={}
+            play_round(warm,output/"warm",start,False)
+            result["warm_library_ms"]=warm["library_ready_ms"]
             result["warm_transfers"]=transfer_summary(offset)
             if expected_songs is not None:
                 assert page.evaluate("() => [openitgPerformance.library.songs,openitgPerformance.library.courses]")==[expected_songs,108]
-                result["warm_heap_bytes"]=page.evaluate("() => Module.HEAPU8.buffer.byteLength")
+                result["warm_heap_bytes"]=warm["large_catalog"]["heapBytes"]
                 assert result["warm_heap_bytes"]<=256*1024*1024
-            assert page.evaluate("() => openitgPages.manifest.version")==expected["demo-manifest.json"]["version"]
-            page.locator("#canvas").screenshot(path=str(output/"native-warm-title.png"))
             assert not errors, errors
             result["passed"]=True
             print("Exact deployed native verification:",json.dumps(result),flush=True)
