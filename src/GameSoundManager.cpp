@@ -10,7 +10,12 @@
 #include "AnnouncerManager.h"
 #ifdef __EMSCRIPTEN__
 #include <atomic>
+#include <emscripten.h>
 static std::atomic<unsigned> g_browserMusicGeneration(0);
+EM_JS(void, BrowserTraceQueuedSound, (const char *path), {
+    if(typeof Window!=="undefined")
+        globalThis.openitgPages?.traceQueuedSound?.(UTF8ToString(path));
+});
 #endif
 
 GameSoundManager *SOUND = NULL;
@@ -589,6 +594,10 @@ void GameSoundManager::PlayMusic( const CString &file, const CString &timing_fil
 	if( ToPlay.timing_file == "" && file != "" )
 		ToPlay.timing_file = SetExtension( file, "sm" );
 
+#ifdef __EMSCRIPTEN__
+    BrowserTraceQueuedSound(ToPlay.file.c_str());
+    BrowserTraceQueuedSound(ToPlay.timing_file.c_str());
+#endif
 	/* Add the MusicToPlay to the g_MusicsToPlay queue. */
 	g_Mutex->Lock();
 #ifdef __EMSCRIPTEN__
@@ -619,6 +628,10 @@ void GameSoundManager::PlayMusic( const CString &file, const TimingData *pTiming
 	ToPlay.fade_len = fade_len;
 	ToPlay.align_beat = align_beat;
 
+#ifdef __EMSCRIPTEN__
+    BrowserTraceQueuedSound(ToPlay.file.c_str());
+    BrowserTraceQueuedSound(ToPlay.timing_file.c_str());
+#endif
 	/* Add the MusicToPlay to the g_MusicsToPlay queue. */
 	g_Mutex->Lock();
 #ifdef __EMSCRIPTEN__
@@ -651,6 +664,9 @@ void GameSoundManager::HandleSongTimer( bool on )
 
 void GameSoundManager::PlayOnce( CString sPath )
 {
+#ifdef __EMSCRIPTEN__
+    BrowserTraceQueuedSound(sPath.c_str());
+#endif
 	/* Add the sound to the g_SoundsToPlayOnce queue. */
 	g_Mutex->Lock();
 	g_SoundsToPlayOnce.push_back( sPath );
@@ -660,6 +676,9 @@ void GameSoundManager::PlayOnce( CString sPath )
 
 void GameSoundManager::PlayOnceFromDir( CString sPath )
 {
+#ifdef __EMSCRIPTEN__
+    BrowserTraceQueuedSound(sPath.c_str());
+#endif
 	/* Add the path to the g_SoundsToPlayOnceFromDir queue. */
 	g_Mutex->Lock();
 	g_SoundsToPlayOnceFromDir.push_back( sPath );

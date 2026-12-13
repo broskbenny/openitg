@@ -482,7 +482,7 @@ def run(site, output, oversized=False, multi_media=False):
                     # Software-renderer regression floor, not the hardware
                     # production target. Includes the existing stall probe.
                     assert result["frame_acceptance"]["fps"] >= 28, result["frame_acceptance"]
-                    assert result["frame_acceptance"]["over50_fraction"] <= 0.02, result["frame_acceptance"]
+                    assert result["frame_acceptance"]["over50_fraction"] < 0.02, result["frame_acceptance"]
                     assert gameplay["frames"] > 0
                     assert not errors, errors
                     page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)
@@ -840,7 +840,7 @@ def run_deployed(site, output, url, expected_songs=None):
             fps=1000*g["frames"]/g["elapsedMs"]
             over50=g["over50ms"]/g["frames"]
             report["gameplay_pacing"]={"fps":fps,"over50_fraction":over50,"max_ms":g["maxGapMs"]}
-            assert fps>=28 and over50<=0.02,report["gameplay_pacing"]
+            assert fps>=28 and over50<0.02,report["gameplay_pacing"]
             report["final_io"]=page.evaluate("() => ({...openitgPerformance.io})")
             report["final_heap_bytes"]=page.evaluate("() => Module.HEAPU8.buffer.byteLength")
             assert report["final_heap_bytes"]<=256*1024*1024,report["final_heap_bytes"]

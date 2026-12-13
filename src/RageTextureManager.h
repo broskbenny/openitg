@@ -58,6 +58,7 @@ public:
 	void BrowserHoldMenuTextures( vector<RageTexture*> &held );
     bool BrowserPrepareScreenTextures(const CString &screen);
     void BrowserReleaseScreenTextures();
+    void BrowserFinishScreenTextures(const CString &screen);
     void BrowserDiscardOtherScreenTextures(const CString &screen);
 #endif
 

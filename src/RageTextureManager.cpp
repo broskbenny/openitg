@@ -249,6 +249,13 @@ void RageTextureManager::BrowserReleaseScreenTextures()
     m_browserPreparedIndex=0;
     m_browserPreparedBytes=0;
 }
+void RageTextureManager::BrowserFinishScreenTextures(const CString &screen)
+{
+    // Shared background actors and first-update actors are constructed
+    // after the screen constructor. Retain the exact prewarm references
+    // until those actors have acquired their own references.
+    if(m_browserPreparedScreen==screen)BrowserReleaseScreenTextures();
+}
 void RageTextureManager::BrowserDiscardOtherScreenTextures(const CString &screen)
 {
     if(m_browserPreparedScreen!=screen)BrowserReleaseScreenTextures();

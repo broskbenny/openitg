@@ -404,7 +404,7 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
     page.on("console", console)
     started = time.monotonic()
     try:
-        page.goto(url + ("?assettrace=1" if trace_screens else ""), wait_until="commit")
+        page.goto(url + ("?assettrace=1&diagnostics=1" if trace_screens else ""), wait_until="commit")
         page.wait_for_function(
             """() => window.Module?.gameScreen === 'ScreenTitleMenu' ||
                       window.openitgPagesError || window.openitgPages?.error""",
@@ -468,28 +468,68 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
             screen_ranges = None
             screen_textures = None
             if trace_screens:
-                # The verification pack has one deterministic imported song.
-                # Follow the same real two-player native route as gameplay CI.
+                # Trace the complete native route, including late gameplay
+                # sound requests, evaluation and the return to selection.
+                # Course-only dependencies are traced in the fixed-course pack.
+                course = trace_screens == "course"
                 def key(name):
                     page.keyboard.press(name, delay=80)
                     page.wait_for_timeout(500)
+                page.wait_for_function("() => openitgMenuState?.screen==='ScreenTitleMenu' && openitgMenuState.ready", timeout=60000)
+                if course:
+                    for _ in range(10):
+                        if page.evaluate("() => openitgMenuState.choice") == 2:
+                            break
+                        key("ArrowDown")
+                    else:
+                        raise RuntimeError("Cannot reach native course mode")
                 key("Enter")
-                page.wait_for_function("() => Module.gameScreen === 'ScreenSelectStyle2'", timeout=60000)
-                page.wait_for_timeout(1200)
+                page.wait_for_function("() => openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.ready", timeout=60000)
                 key("ArrowRight")
                 key("Enter")
-                page.wait_for_function("() => Module.gameScreen === 'ScreenSelectMusic'", timeout=60000)
+                selection = "ScreenSelectMusicCourse" if course else "ScreenSelectMusic"
+                page.wait_for_function("name => Module.gameScreen===name && window.openitgSongChoice && !openitgSongChoice.transitioning && window.openitgWheelSelection", arg=selection, timeout=60000)
+                if course:
+                    for _ in range(256):
+                        wheel = page.evaluate("() => openitgWheelSelection")
+                        if wheel.get("course", "").lower().endswith("/clock pair.crs"):
+                            break
+                        key("Enter" if wheel["section"].casefold()=="browser verification" else "ArrowRight")
+                    else:
+                        raise RuntimeError("Cannot trace native fixed course")
+                    key("Enter")
+                else:
+                    confirm_fixture_song(page)
+                for number, name in enumerate(("clock test", "clock second") if course else ("clock test",)):
+                    page.wait_for_function("""name => Module.gameScreen==='ScreenGameplay' &&
+                        openitgDiagnostics?.songDir.toLowerCase().split('/').filter(Boolean).at(-1)===name &&
+                        openitgDiagnostics.music>0.3""", arg=name, timeout=180000)
+                    page.evaluate("() => {window.traceKeys=[];}")
+                    for beat in range(FIRST_BEAT, FIRST_BEAT+TAP_COUNT):
+                        page.wait_for_function("""beat=>{
+                            const d=openitgDiagnostics;
+                            if(d.screen!=='ScreenGameplay'||d.beat<beat-0.04)return false;
+                            const emit=(type,code)=>document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}));
+                            for(const code of traceKeys)emit('keyup',code);
+                            traceKeys=[['ArrowLeft','ArrowDown','ArrowUp','ArrowRight'][beat%4],
+                                ['Numpad4','Numpad2','Numpad8','Numpad6'][beat%4]];
+                            for(const code of traceKeys)emit('keydown',code);
+                            return true;
+                        }""", arg=beat, timeout=20000)
+                    page.wait_for_timeout(150)
+                    page.evaluate("() => {for(const code of traceKeys)document.dispatchEvent(new KeyboardEvent('keyup',{code,bubbles:true}));}")
+                    if page.evaluate("() => openitgDiagnostics.hits") != [TAP_COUNT*(number+1)]*2:
+                        raise RuntimeError("Native trace did not score the full fixture")
+                page.wait_for_function("() => Module.gameScreen.startsWith('ScreenEvaluation')", timeout=60000)
+                page.wait_for_timeout(3500)
+                key("Enter")
+                page.wait_for_function("name => Module.gameScreen===name && window.openitgSongChoice && !openitgSongChoice.transitioning", arg=selection, timeout=60000)
                 page.wait_for_timeout(1200)
-                confirm_fixture_song(page)
-                page.wait_for_function("() => Module.gameScreen === 'ScreenGameplay'", timeout=90000)
-                # Record initial native gameplay asset reads, including
-                # first updates/draws after the prepared screen is installed.
-                page.wait_for_timeout(2000)
                 screen_ranges = page.evaluate("() => openitgPages.screenRanges")
                 screen_textures = page.evaluate("() => openitgPages.screenTextures")
                 if not screen_textures.get("ScreenSelectStyle2"):
                     raise RuntimeError("Missing native style-screen texture trace")
-                if not screen_ranges.get("ScreenGameplay") or not screen_ranges.get("ScreenSelectMusic"):
+                if not screen_ranges.get("ScreenGameplay") or not screen_ranges.get(selection) or not any(name.startswith("ScreenEvaluation") for name in screen_ranges):
                     raise RuntimeError("Incomplete native screen range trace")
                 if errors or page.evaluate("() => openitgPages.error"):
                     raise RuntimeError("Native screen trace failed: " + str(errors + recent))
@@ -548,8 +588,18 @@ def publish_with_native_cache(build, content, output, trace_screens=False, scree
                     trace, library_tasks, measured_screens, measured_textures = native_cache_boot(
                         browser, url, trace_screens=trace_screens, expected_library=expected_library)
                     if measured_screens is not None:
-                        screen_ranges = measured_screens
-                        screen_textures = measured_textures
+                        def merge_trace(previous, measured, limit):
+                            merged = {name:list(rows) for name,rows in (previous or {}).items()}
+                            for name, rows in measured.items():
+                                known = {tuple(row) for row in merged.get(name, [])}
+                                target = merged.setdefault(name, [])
+                                for row in rows:
+                                    if tuple(row) not in known and len(target)<limit:
+                                        target.append(row)
+                                        known.add(tuple(row))
+                            return merged
+                        screen_ranges = merge_trace(screen_ranges, measured_screens, 4096)
+                        screen_textures = merge_trace(screen_textures, measured_textures, 128)
                     write_startup_plan(output, trace, library_tasks, screen_ranges, screen_textures)
                     # Verify the exact published trace in a third fresh
                     # context, after it actually exists in the manifest.
@@ -703,7 +753,9 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
             course = tmp / "course"
             shutil.copytree(tmp / "demo", course, ignore=shutil.ignore_patterns("Cache"))
             add_course_fixture(course)
-            publish_with_native_cache(build, course, course_output, screen_ranges=screen_ranges,screen_textures=screen_textures)
+            screen_ranges, screen_textures = publish_with_native_cache(
+                build, course, course_output, trace_screens="course",
+                screen_ranges=screen_ranges,screen_textures=screen_textures)
         merge_songs(songs, tmp / "demo" / "Songs")
         if native_cache:
             publish_with_native_cache(build, tmp / "demo", output, screen_ranges=screen_ranges,screen_textures=screen_textures)

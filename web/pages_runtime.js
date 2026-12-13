@@ -147,6 +147,9 @@ function installPrefetch(pages) {
     // Keep detailed file tracing publication-only. Normal users receive
     // version-specific chunk plans, not unbounded per-frame trace data.
     const traceEnabled=new URLSearchParams(location.search).has("assettrace");
+    // Keep actual constructor/update attribution even outside publication.
+    pages.traceScreenBegin=name=>screenStack.push(name);
+    pages.traceScreenEnd=()=>screenStack.pop();
     if(traceEnabled){
         pages.screenRanges=screenRanges;
         const textureTraces=pages.screenTextures=Object.create(null),textureSeen=new Map();
@@ -161,8 +164,6 @@ function installPrefetch(pages) {
             const key=JSON.stringify(row);
             if(rows.length<128&&!seen.has(key)){seen.add(key);rows.push(row);}
         };
-        pages.traceScreenBegin=name=>screenStack.push(name);
-        pages.traceScreenEnd=()=>screenStack.pop();
         pages.traceNativeRange=(path,offset,length)=>{
             if(taskKey!==null||startup)return;
             const name=screenStack.at(-1)||Module.gameScreen;
@@ -175,12 +176,17 @@ function installPrefetch(pages) {
             if(rows.length<4096&&!seen.has(key)){seen.add(key);rows.push([file,offset,length]);}
         };
     }
-    pages.noteScreenMiss=(index,ms)=>{
+    pages.noteScreenMiss=(index,ms,fileStart,absolute,count)=>{
         const name=screenStack.at(-1)||Module.gameScreen||"core";
         const table=io.screenMisses||(io.screenMisses=Object.create(null));
         const row=table[name]||(table[name]={count:0,waitMs:0,chunks:[]});
         row.count++;row.waitMs+=ms;
         if(row.chunks.length<32&&!row.chunks.includes(index))row.chunks.push(index);
+        const files=row.files||(row.files=[]);
+        if(files.length<32){
+            const entry=Object.entries(m.files).find(([,range])=>range[0]===fileStart&&range[1]>0);
+            files.push({path:entry?.[0]??null,offset:absolute-fileStart,count,index,ms});
+        }
     };
     pages.libraryTraces=libraryTraces;
     pages.beginLibraryTask=key=>{taskKey=key;taskReads=new Set();taskStarted=performance.now();};
@@ -335,11 +341,11 @@ function installPrefetch(pages) {
     const screenKeys=name=>Array.isArray(screenPlan[name])?
         [...new Set(screenPlan[name].filter(validIndex).slice(0,24).map(i=>prefix+i+".bin"))]:[];
     const pinnedHas=key=>{
-        if(!pinRequest?.ready)return false;
-        const slot=pinRequest.keys.indexOf(key);
-        return slot>=0&&pages.pinnedPack?.has(pinRequest.slots[slot],Number(key.slice(prefix.length,-4)));
+        const slot=residentSlots.indexOf(key);
+        return slot>=0&&pages.pinnedPack?.has(slot,Number(key.slice(prefix.length,-4)));
     };
     pages.prepareScreen=name=>{
+        if(screenRequest&&screenRequest.name!==name)screenRequest=null;
         const keys=screenKeys(name),resident=key=>cache.has(key)||pinnedHas(key);
         if(!keys.length||keys.every(resident)){
             if(screenRequest?.name===name){
@@ -384,6 +390,17 @@ function installPrefetch(pages) {
         const files=[];
         for(const [key,value] of fileIndex)if(key.startsWith(name+"/"))files.push(value);
         return files;
+    };
+    // Worker music reads are queued by the native main thread. Record
+    // resolved small static sound files at that queue boundary; a worker
+    // can otherwise open a file never present in the main-thread trace.
+    if(traceEnabled)pages.traceQueuedSound=path=>{
+        if(!/^(Themes|Announcers|BGAnimations)\//i.test(path.replace(/^\/+/,'')))return;
+        for(const file of findFiles(path)){
+            const size=m.files[file]?.[1];
+            if(size>0&&size<=2*m.chunkSize&&/\.(ogg|mp3|wav|sm)$/i.test(file))
+                pages.traceNativeRange(file,0,size);
+        }
     };
     // Plans are exact native texture IDs, not browser-decoded replacements.
     // Only prewarm files entirely covered by the already-resident screen
@@ -738,7 +755,7 @@ function installPrefetch(pages) {
         // Old local cache entries must not shadow them; never discard
         // preferences, profiles, edited charts or unrelated state.
         const hasPublishedCache = Object.hasOwn(manifest.files, "Cache/index.cache");
-        const generatedCache = path => /^Cache\/(?:index\.cache|banners\.cache|(?:Songs|Banners)\/[0-9]+)$/i.test(path);
+        const generatedCache = path => /^Cache\/(?:index\.cache|banners\.cache|(?:Songs|Banners|Courses)\/[0-9]+)$/i.test(path);
         const saved = await new Promise((resolve, reject) => {
             const tx = db.transaction("files", hasPublishedCache ? "readwrite" : "readonly");
             const store = tx.objectStore("files"), req = store.getAll();

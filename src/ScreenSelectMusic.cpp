@@ -1036,7 +1036,14 @@ void ScreenSelectMusic::Input( const DeviceInput& DeviceI, InputEventType type, 
 	case MENU_BUTTON_BACK:
 		/* Don't make the user hold the back button if they're pressing escape and escape is the back button. */
 		if( DeviceI.device == DEVICE_KEYBOARD  &&  DeviceI.button == KEY_ESC )
+        {
+#ifdef __EMSCRIPTEN__
+            // A held gameplay cancel must not become a second menu back
+            // after the new selection screen takes focus.
+            if(type==IET_FIRST_PRESS)
+#endif
 			this->MenuBack( MenuI.player );
+        }
 		else
 			Screen::MenuBack( MenuI.player, type );
 		break;

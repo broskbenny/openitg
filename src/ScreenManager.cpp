@@ -133,7 +133,9 @@ void ScreenManager::EmptyDeleteQueue()
 	/* Now that we've actually deleted a screen, it makes sense to clear out
 	 * cached textures. */
 	TEXTUREMAN->DeleteCachedTextures();
+#ifndef __EMSCRIPTEN__
 	TEXTUREMAN->DiagnosticOutput();
+#endif
 }
 
 Screen *ScreenManager::GetTopScreen()
@@ -178,12 +180,14 @@ void ScreenManager::Update( float fDeltaTime )
 
 	bool bFirstUpdate = pScreen && pScreen->IsFirstUpdate();
 #ifdef __EMSCRIPTEN__
-	// Menu music is already queued to the music worker. Do not join its
-	// potentially network-bound load before presenting a menu frame. Keep
-	// the original synchronous first-update rule for scored gameplay.
+	// These screens queue incidental sounds to the worker. Gameplay's
+	// authoritative music is started directly by StartPlayingSong, not
+	// the menu worker. Never join queued decoders on their first frame.
 	const bool bAsyncMenuAudio = pScreen &&
 		(pScreen->GetName()=="ScreenTitleMenu" || pScreen->GetName()=="ScreenSelectStyle2" ||
-		 pScreen->GetName()=="ScreenSelectMusic" || pScreen->GetName()=="ScreenSelectMusicCourse");
+		 pScreen->GetName()=="ScreenSelectMusic" || pScreen->GetName()=="ScreenSelectMusicCourse" ||
+         pScreen->GetName()=="ScreenStage" || pScreen->GetName()=="ScreenGameplay" ||
+         pScreen->GetName().Left(16)=="ScreenEvaluation");
 #endif
 
 	/* Loading a new screen can take seconds and cause a big jump on the new 
@@ -214,6 +218,10 @@ void ScreenManager::Update( float fDeltaTime )
 		)
 		SOUND->Flush();
 
+#ifdef __EMSCRIPTEN__
+    if(pScreen && bFirstUpdate)
+        TEXTUREMAN->BrowserFinishScreenTextures(pScreen->GetName());
+#endif
 	EmptyDeleteQueue();
 
 	if(m_sDelayedScreen.size() != 0)
@@ -337,11 +345,6 @@ Screen* ScreenManager::MakeNewScreenInternal( const CString &sScreenName )
 
 	CreateScreenFn pfn = iter->second;
 	Screen* ret = pfn( sScreenName );
-#ifdef __EMSCRIPTEN__
-    // The new actors have acquired their own references. Drop all
-    // temporary prewarm ownership, including unused trace entries.
-    TEXTUREMAN->BrowserReleaseScreenTextures();
-#endif
 
 	LOG->Trace( "Loaded '%s' ('%s') in %f", sScreenName.c_str(), sClassName.c_str(), t.GetDeltaTime());
 
@@ -378,6 +381,7 @@ Screen* ScreenManager::MakeNewScreen( const CString &sScreenName )
 #ifdef __EMSCRIPTEN__
 bool ScreenManager::BrowserScreenReady(const CString &name)
 {
+    BrowserScreenTrace trace(name);
     return BrowserScreenDependenciesReady(name.c_str())!=0 &&
         TEXTUREMAN->BrowserPrepareScreenTextures(name);
 }

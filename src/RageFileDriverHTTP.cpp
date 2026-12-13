@@ -344,7 +344,7 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
                         const elapsed=performance.now()-started;
                         io.mainMisses++;io.mainWaitMs+=elapsed;
                         io.maxMainWaitMs=Math.max(io.maxMainWaitMs,elapsed);
-                        pages?.noteScreenMiss?.(index,elapsed);
+                        pages?.noteScreenMiss?.(index,elapsed,fileStart,absolute,requested);
                         if(Module.gameScreen==="ScreenGameplay") {
                             io.mainGameplayMisses++;io.mainGameplayWaitMs+=elapsed;
                         }
