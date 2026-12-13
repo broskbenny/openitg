@@ -305,6 +305,9 @@ jobs:
         # gate fails. Failures are not suppressed; deployment requires success.
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: xvfb-run -a python web/test_pages.py --site pages-stress --output pages-evidence/large-library --large-library
+      - name: Verify actual repository song in exact release before deployment
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: xvfb-run -a python web/playtest_live.py --site pages-site --output pages-evidence/repository-song
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

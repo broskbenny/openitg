@@ -931,6 +931,7 @@ def run_course(site, output):
                             return page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),pinned:openitgPages.pinnedPack.snapshot(),heap:Module.HEAPU8.buffer.byteLength})")
                         course_before=None
                         previous_finished=None
+                        previous_end=None
                         for number,name in enumerate(("clock test","clock second")):
                             target="songs/browser verification/"+name
                             page.wait_for_function("""target=>Module.gameScreen==='ScreenGameplay' &&
@@ -947,6 +948,8 @@ def run_course(site, output):
                                 if inject_outage:delivery["armed"]=True
                             else:
                                 report["transition_wall_ms"]=round((time.monotonic()-previous_finished)*1000)
+                                for counter in ("missing","sourceUnderruns"):
+                                    assert baseline["audio"][counter]==previous_end["audio"][counter],(previous_end,baseline)
                             assert baseline["io"]["songPreparation"]["ready"],baseline
                             page.locator("#canvas").screenshot(path=str(round_dir/f"native-course-song-{number+1}.png"))
                             page.evaluate("() => {window.fixtureKeys=[];window.fixturePresses=[];}")
@@ -988,6 +991,7 @@ def run_course(site, output):
                                     assert warm.get("loadedChunks",0)+warm.get("reusedChunks",0)>0,warm
                                 report["next_song_warmup"]=warm
                                 previous_finished=time.monotonic()
+                                previous_end=end
                         page.wait_for_function("() => openitgDiagnostics.screen.startsWith('ScreenEvaluation')",timeout=60000)
                         engine=page.evaluate("() => openitgDiagnostics")
                         assert engine["hits"]==[2*TAP_COUNT]*2 and min(engine["scores"])>0,engine

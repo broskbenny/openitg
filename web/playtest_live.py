@@ -3,6 +3,9 @@ import argparse
 import json
 from pathlib import Path
 import time
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
@@ -45,7 +48,7 @@ def run(url, output):
             result["startup_performance"] = page.evaluate("() => window.openitgPerformance?.startup || null")
             if result["startup_performance"]:
                 assert page.evaluate("() => document.querySelector('#boot').hidden && !document.querySelector('header')")
-                assert page.evaluate("() => new URL(location.href).pathname.endsWith('/openitg/')")
+                assert page.evaluate("expected => location.pathname === expected",urlparse(url).path.rstrip("/")+"/")
             result["engine_download"] = page.evaluate("() => window.openitgEngineDownload")
             assert result["engine_download"]["verified"], "Unverified WASM download"
             assert page.evaluate("() => crossOriginIsolated"), "Missing isolation"
@@ -76,6 +79,7 @@ def run(url, output):
             # Play the user's actual song when published, not merely the
             # generated chart. Expand its native group with ordinary keys.
             target = "Songs/SJ/Now U Do/"
+            assert any(p.startswith(target) for p in result["library"]["songs"]), "Required repository song missing"
             if any(p.startswith(target) for p in result["library"]["songs"]):
                 def selected():
                     return diagnostic().get("songDir", "").lstrip("/")
@@ -205,6 +209,17 @@ def run(url, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="https://broskbenny.github.io/openitg/")
+    parser.add_argument("--site", type=Path, help="Serve the exact packaged release before deployment")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    run(args.url, args.output)
+    if args.site:
+        site=args.site.resolve()
+        assert (site/"index.html").is_file(),site
+        with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=site.parent)) as server:
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:run(f"http://127.0.0.1:{server.server_port}/{site.name}/",args.output)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+    else:run(args.url, args.output)
