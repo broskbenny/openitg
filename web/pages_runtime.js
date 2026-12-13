@@ -551,13 +551,17 @@ function installPrefetch(pages) {
             // non-media dependency and decoder-critical head/tail chunks.
             const mediaFiles=unique([audio,...referenceFiles.filter(streamed),...songFiles.filter(streamed)]);
             const staticFiles=unique([...referenceFiles,...songFiles]).filter(p=>!streamed(p)&&p!==audio);
-            const fixed=unique([...routeKeys,...chartKeys,...indices(staticFiles,2049),
-                ...headTail(audioKeys,8),
-                ...mediaFiles.filter(p=>p!==audio).flatMap(p=>headTail(indices([p],2049),3))]);
-            if(union.length>32&&fixed.length>32){
-                console.error("Selected media and static dependencies exceed fixed reservation");
+            const mandatory=unique([...routeKeys,...chartKeys,...indices(staticFiles,2049),
+                ...headTail(audioKeys,2)]);
+            if(union.length>32&&mandatory.length>32){
+                console.error("Selected static dependencies exceed fixed reservation");
                 return -1;
             }
+            // Optional decoder head/tail pins must not impose a new fixed
+            // media-count restriction. Remaining ranges stay in the shared
+            // rolling scheduler, whose capacity is independent of file count.
+            const fixed=unique([...mandatory,...headTail(audioKeys,8),
+                ...mediaFiles.filter(p=>p!==audio).flatMap(p=>headTail(indices([p],2049),3))]).slice(0,32);
             const keys=union.length<=32?union:fixed;
             const reserved=new Set(keys);
             const full=allKeys.every(key=>reserved.has(key));
