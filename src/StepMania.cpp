@@ -1693,7 +1693,7 @@ EM_JS(int, BrowserPageDismissing, (), {
 EM_JS(int, BrowserDiagnosticsEnabled, (), {
     return new URLSearchParams(location.search).has("diagnostics") ? 1 : 0;
 });
-EM_JS(void, BrowserDiagnosticsFrame, (const char *name, int p1, int p2, double music, double beat, int hits1, int hits2, int score1, int score2, int profileSongs, int profileRecent, const char *songDir), {
+EM_JS(void, BrowserDiagnosticsFrame, (const char *name, int p1, int p2, double music, double beat, int hits1, int hits2, int score1, int score2, int profileSongs, int profileRecent, int courseRecent, int courseLast, int coursePrevious, const char *songDir), {
     const d = globalThis.openitgDiagnostics || (globalThis.openitgDiagnostics = {frames: 0, inputs: [], screens: []});
     const screen = UTF8ToString(name);
     if (screen !== d.screen) d.screens.push(screen);
@@ -1705,6 +1705,9 @@ EM_JS(void, BrowserDiagnosticsFrame, (const char *name, int p1, int p2, double m
     d.scores = [score1, score2];
     d.profileSongs = profileSongs;
     d.profileRecent = profileRecent;
+    d.profileCourseRecent = courseRecent;
+    d.profileCourseLast = courseLast;
+    d.profileCoursePrevious = coursePrevious;
     d.songDir = UTF8ToString(songDir);
     d.frames++;
 });
@@ -2037,6 +2040,22 @@ static void BrowserAdvanceLibrary()
     BrowserLibraryState(!g_browserDeferredLibrary,SONGMAN->GetNumSongs(),SONGMAN->GetNumCourses());
 }
 
+// A native animation callback must return before Chromium can submit its
+// compositor frame. Catalog parsing (including individual 20 ms course
+// tasks) used to extend that callback after GL submission. Run one bounded
+// catalog slice in a subsequent main-thread task instead. All native data
+// mutations still execute on the engine thread; no parallel engine access.
+static bool g_browserCatalogTaskPending=false;
+static double g_browserLastCatalogMs=0;
+static void BrowserCatalogTask(void *)
+{
+    g_browserCatalogTaskPending=false;
+    if(g_bQuitting || BrowserPageDismissing() || !g_browserDeferredLibrary)return;
+    RageTimer cost;
+    BrowserAdvanceLibrary();
+    g_browserLastCatalogMs=cost.GetDeltaTime()*1000.0;
+    FlushBrowserPagesState();
+}
 static void BrowserGameFrame( void *pTimer )
 {
     // Browser disposal releases Wasm memory, workers and audio. Native
@@ -2051,16 +2070,19 @@ static void BrowserGameFrame( void *pTimer )
             initialized = true;
         }
         GameFrame( *static_cast<RageTimer *>(pTimer) );
-        RageTimer libraryCost;
+        RageTimer persistenceCost;
         g_browserInputPumpReady=true;
-        // First real native frame precedes catalog work.
+        // Preserve the first native presentation before starting catalog work.
         static bool corePresented=false;
-        if(corePresented && !g_bQuitting)BrowserAdvanceLibrary();
+        if(corePresented && !g_bQuitting && g_browserDeferredLibrary && !g_browserCatalogTaskPending) {
+            g_browserCatalogTaskPending=true;
+            emscripten_async_call(BrowserCatalogTask,NULL,0);
+        }
         corePresented=true;
-        const double libraryMs=libraryCost.GetDeltaTime()*1000.0;
         FlushBrowserPagesState();
         if(g_bBrowserDiagnostics)
-            BrowserCatalogFrameCosts(libraryMs,libraryCost.GetDeltaTime()*1000.0);
+            BrowserCatalogFrameCosts(g_browserLastCatalogMs,persistenceCost.GetDeltaTime()*1000.0);
+        g_browserLastCatalogMs=0;
         if (!g_bQuitting) {
             static CString previousScreen, previousSong;
             Screen *screen = SCREENMAN->GetTopScreen();
@@ -2091,6 +2113,9 @@ static void BrowserGameFrame( void *pTimer )
                     GAMESTATE->IsHumanPlayer(PLAYER_2), GAMESTATE->m_fMusicSeconds, GAMESTATE->m_fSongBeat,
                     hits1, hits2, p1.iScore, p2.iScore,
                     profile->m_iNumTotalSongsPlayed, int(profile->m_vRecentStepsScores.size()),
+                    int(profile->m_vRecentCourseScores.size()),
+                    profile->m_vRecentCourseScores.empty()?0:profile->m_vRecentCourseScores.back().hs.iScore,
+                    profile->m_vRecentCourseScores.size()<2?0:profile->m_vRecentCourseScores[profile->m_vRecentCourseScores.size()-2].hs.iScore,
                     song ? song->GetSongDir().c_str() : "");
             }
         }

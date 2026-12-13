@@ -3,6 +3,9 @@ import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import base64
+import gzip
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import shutil
 import tempfile
@@ -13,6 +16,59 @@ from urllib.parse import urljoin
 from playwright.sync_api import sync_playwright
 from gameplay_browser import audio_stall_probe, FIRST_BEAT, TAP_COUNT
 from prepare_pages import confirm_fixture_song, OVERSIZED_TAPS
+
+
+class BrowserFrameTrace:
+    """Browser-wide compositor/GPU/scheduler evidence, independent of Wasm timers."""
+    def __init__(self, browser):
+        self.session = browser.new_browser_cdp_session()
+        self.complete = None
+        self.session.on("Tracing.tracingComplete", lambda event: setattr(self, "complete", event))
+        self.info = self.session.send("SystemInfo.getInfo").get("gpu", {})
+        self.session.send("Tracing.start", {
+            "transferMode": "ReturnAsStream",
+            "traceConfig": {"recordMode": "recordUntilFull",
+                "traceBufferSizeInKb": 32768,
+                "includedCategories": ["toplevel", "cc", "viz", "gpu", "blink",
+                    "renderer.scheduler", "disabled-by-default-gpu.service"]}})
+
+    def finish(self, page, output):
+        self.session.send("Tracing.end")
+        deadline = time.monotonic() + 30
+        while self.complete is None and time.monotonic() < deadline:
+            page.wait_for_timeout(50)
+        if self.complete is None:
+            raise RuntimeError("Browser trace did not complete")
+        handle = self.complete["stream"]
+        chunks = []
+        while True:
+            part = self.session.send("IO.read", {"handle": handle, "size": 1024*1024})
+            chunks.append(base64.b64decode(part["data"]) if part.get("base64Encoded")
+                          else part["data"].encode("utf-8"))
+            if part.get("eof"):
+                break
+        self.session.send("IO.close", {"handle": handle})
+        raw = b"".join(chunks)
+        (output/"browser-frame-trace.json.gz").write_bytes(gzip.compress(raw, compresslevel=3))
+        events = json.loads(raw)["traceEvents"]
+        names = {(e.get("pid"),e.get("tid")):e.get("args",{}).get("name","")
+                 for e in events if e.get("ph")=="M" and e.get("name")=="thread_name"}
+        totals = {}
+        for e in events:
+            if e.get("ph")!="X" or not e.get("dur"):
+                continue
+            key = (e.get("pid"),e.get("tid"),e.get("name"))
+            row = totals.setdefault(key,[0,0,0])
+            row[0]+=1
+            row[1]+=e["dur"]
+            row[2]=max(row[2],e["dur"])
+        # Nested trace slices overlap. Do not sum them into a frame budget.
+        ranked = sorted(totals.items(),key=lambda entry:entry[1][1],reverse=True)[:80]
+        return {"gpu": self.info, "data_loss": self.complete.get("dataLossOccurred",False),
+            "events": len(events), "top_slices": [
+                {"pid":key[0],"tid":key[1],"thread":names.get(key[:2],""),
+                 "name":key[2],"count":row[0],"total_ms":row[1]/1000,"max_ms":row[2]/1000}
+                for key,row in ranked]}
 
 
 def run(site, output, oversized=False, multi_media=False):
@@ -290,6 +346,14 @@ def run(site, output, oversized=False, multi_media=False):
                         "screen_misses":transition_after.get("screenMisses")}
                     print("Confirmed stage transition:",json.dumps(result["transition_io"]),flush=True)
                     assert result["transition_io"]["misses"] == 0, result["transition_io"]
+                    # Trace the normal native workload, not a synthetic renderer.
+                    # Keep every existing frame sample and scoring assertion.
+                    frame_trace = None
+                    if not oversized:
+                        try:
+                            frame_trace = BrowserFrameTrace(browser)
+                        except Exception as exc:
+                            result["browser_trace_error"] = str(exc)
                     result["pinned_before"] = page.evaluate("() => openitgPages.pinnedPack.snapshot()")
                     assert result["pinned_before"]["capacityBytes"] == 32*1024*1024
                     baseline = page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
@@ -383,6 +447,11 @@ def run(site, output, oversized=False, multi_media=False):
                     result["dispatch_offsets_ms"] = [(e["observedBeat"]-e["beat"])*500 for e in result["chart_presses"]]
                     result["judgment_latency"] = check_judgments(result["engine"],result["chart_presses"],tap_count)
                     page.locator("#canvas").screenshot(path=str(output / "evaluation.png"))
+                    if frame_trace is not None:
+                        try:
+                            result["browser_trace"] = frame_trace.finish(page,output)
+                        except Exception as exc:
+                            result["browser_trace_error"] = str(exc)
                     print("Adverse gameplay measured:",json.dumps({
                         "readiness_ms":result["gameplay_ready_wall_ms"],"song":result["song_preparation"],
                         "baseline":baseline,"end":end,"hits":result["engine"]["hits"],
@@ -1006,6 +1075,9 @@ def run_course(site, output):
                         assert not errors,errors
                         report["evaluation_heap_bytes"]=page.evaluate("() => Module.HEAPU8.buffer.byteLength")
                         assert report["evaluation_heap_bytes"]<=256*1024*1024,report["evaluation_heap_bytes"]
+                        native=page.evaluate("() => ({count:openitgDiagnostics.profileCourseRecent, scores:[openitgDiagnostics.profileCoursePrevious,openitgDiagnostics.profileCourseLast]})")
+                        assert sorted(native["scores"])==sorted(engine["scores"]), (native,engine["scores"])
+                        report["native_profile"]=native
                         report["passed"]=True
                     first={}
                     time_origin=page.evaluate("() => performance.timeOrigin")
@@ -1029,6 +1101,61 @@ def run_course(site, output):
                             "heap":repeat["evaluation_heap_bytes"],"transition_ms":repeat["transition_wall_ms"],
                             "warmup":repeat["next_song_warmup"]}),flush=True)
                     result["same_session"]=True
+                    completed=[first,*result["repeated_courses"]]
+                    expected_scores=[score for report in completed for score in report["songs"][-1]["scores"]]
+                    assert [report["native_profile"]["count"] for report in completed]==[2,4,6],completed
+                    def persisted_course_scores():
+                        page.wait_for_function("() => openitgPages.pending===0",timeout=60000)
+                        xml=page.evaluate("""async () => {
+                            const response=await fetch('./state/Data/MachineProfile/Stats.xml',{cache:'no-store'});
+                            if(!response.ok)throw Error('Machine profile: '+response.status);
+                            return response.text();
+                        }""")
+                        tree=ET.fromstring(xml)
+                        return {"recent":[int(node.text) for node in tree.findall("./RecentCourseScores//HighScore/Score")],
+                            "high":[int(node.text) for node in tree.findall("./CourseScores//HighScore/Score")]}
+                    saved=persisted_course_scores()
+                    assert saved["recent"]==expected_scores,(saved,expected_scores)
+                    assert saved["high"] and max(saved["high"])==max(expected_scores),saved
+                    result["persisted_course_scores"]=saved
+                    # Fourth attempt uses the same native wheel and actually
+                    # registers a note, then backs out without evaluation.
+                    page.keyboard.press("Enter",delay=80)
+                    page.wait_for_function("""() => Module.gameScreen==='ScreenSelectMusicCourse' &&
+                        window.openitgSongChoice && !openitgSongChoice.transitioning &&
+                        !openitgSongChoice.chosen && window.openitgWheelSelection""",timeout=60000)
+                    for _ in range(256):
+                        wheel=page.evaluate("() => openitgWheelSelection")
+                        if wheel.get("course","").lower().endswith("/clock pair.crs"):break
+                        page.keyboard.press("Enter" if wheel["section"].casefold()=="browser verification" else "ArrowRight",delay=80)
+                        page.wait_for_timeout(350)
+                    else:raise RuntimeError("Fixed course not reachable for cancellation")
+                    page.keyboard.press("Enter",delay=80)
+                    page.wait_for_function("() => Module.gameScreen==='ScreenGameplay' && openitgDiagnostics.beat>0",timeout=180000)
+                    page.wait_for_function("""beat=>{
+                        if(openitgDiagnostics.beat<beat-0.04)return false;
+                        const code=["ArrowLeft","ArrowDown","ArrowUp","ArrowRight"][beat%4];
+                        document.dispatchEvent(new KeyboardEvent("keydown",{code,bubbles:true,cancelable:true}));
+                        document.dispatchEvent(new KeyboardEvent("keyup",{code,bubbles:true,cancelable:true}));
+                        return true;
+                    }""",arg=FIRST_BEAT,timeout=20000)
+                    page.wait_for_function("() => openitgDiagnostics.hits[0]>0",timeout=5000)
+                    page.keyboard.press("Escape",delay=2000)
+                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusicCourse'",timeout=60000)
+                    assert page.evaluate("() => openitgDiagnostics.profileCourseRecent")==6
+                    assert persisted_course_scores()==saved
+                    result["cancelled_course"]={"native_recent":6,"persisted":saved,
+                        "heap":page.evaluate("() => Module.HEAPU8.buffer.byteLength")}
+                    assert result["cancelled_course"]["heap"]<=256*1024*1024
+                    page.locator("#canvas").screenshot(path=str(output/"native-course-cancelled.png"))
+                    # Read the saved course records through native profile
+                    # loading in a new engine instance, not only IndexedDB.
+                    page.reload(wait_until="commit")
+                    page.wait_for_function("() => Module.gameScreen==='ScreenTitleMenu' && Module.libraryReady===true",timeout=180000)
+                    native=page.evaluate("() => ({count:openitgDiagnostics.profileCourseRecent,scores:[openitgDiagnostics.profileCoursePrevious,openitgDiagnostics.profileCourseLast]})")
+                    assert native==completed[-1]["native_profile"],(native,completed[-1]["native_profile"])
+                    assert persisted_course_scores()==saved
+                    result["reloaded_course_profile"]=native
                     result["passed"]=True
                     print("Native course acceptance:",json.dumps(result),flush=True)
                 finally:
