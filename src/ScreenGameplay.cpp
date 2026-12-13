@@ -2386,7 +2386,15 @@ void ScreenGameplay::HandleScreenMessage( const ScreenMessage SM )
             m_SongForeground.Unload();
         }
         Song *next=m_apSongsQueue[(GAMESTATE->GetCourseSongIndex()+1)%m_apSongsQueue.size()];
-        if(next&&!next->IsCustomSong()&&next->PrepareBrowserMedia()==0) {
+        const int ready=next&&!next->IsCustomSong()?next->PrepareBrowserMedia():1;
+        if(ready<0) {
+            m_browserMediaFailed=true;
+            BackOutFromGameplay();
+            BrowserCancelCoursePreparation();
+            SCREENMAN->SystemMessage("Cannot prepare next course song. Score discarded; retry course.");
+            return;
+        }
+        if(!ready) {
             if(!m_browserNextSongPending)
                 SCREENMAN->SystemMessage("Preparing next course song...");
             m_browserNextSongPending=true;

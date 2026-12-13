@@ -1515,8 +1515,13 @@ void ScreenSelectMusic::MenuStart( PlayerNumber pn )
                 m_browserSongDir=song->GetSongDir();
                 return;
             }
-            if(ready<0)SCREENMAN->SystemMessage("Selected song exceeds available protected cache; streaming.");
-            else if(m_browserSongPending)SCREENMAN->HideSystemMessage();
+            if(ready<0) {
+                m_browserSongPending=false;
+                BrowserCancelConfirmedSong();
+                SCREENMAN->SystemMessage("Cannot prepare selected media within browser limits.");
+                return;
+            }
+            if(m_browserSongPending)SCREENMAN->HideSystemMessage();
             m_browserSongPending=false;
         }
     }

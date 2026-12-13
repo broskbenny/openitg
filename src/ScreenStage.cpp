@@ -7,6 +7,8 @@
 #include "song.h"
 #ifdef __EMSCRIPTEN__
 #include "Course.h"
+#include <emscripten.h>
+EM_JS(void, BrowserCancelStageMedia, (), { globalThis.openitgPages?.cancelSong?.(); });
 #endif
 
 #define NEXT_SCREEN				THEME->GetMetric (m_sName,"NextScreen")
@@ -106,8 +108,16 @@ void ScreenStage::HandleScreenMessage( const ScreenMessage SM )
             Trail *trail=GAMESTATE->m_pCurTrail[GAMESTATE->m_MasterPlayerNumber];
             song=trail&&!trail->m_vEntries.empty()?trail->m_vEntries.front().pSong:NULL;
         }
-        if((song&&!song->IsCustomSong()&&song->PrepareBrowserMedia()==0)||
-           !SCREENMAN->BrowserScreenReady(NEXT_SCREEN)) {
+        const int ready=song&&!song->IsCustomSong()?song->PrepareBrowserMedia():1;
+        if(ready<0) {
+            m_browserPrepPending=false;
+            BrowserCancelStageMedia();
+            this->ClearMessageQueue();
+            m_Cancel.StartTransitioning(SM_GoToPrevScreen);
+            SCREENMAN->SystemMessage("Cannot prepare selected media within browser limits.");
+            return;
+        }
+        if(!ready||!SCREENMAN->BrowserScreenReady(NEXT_SCREEN)) {
             m_browserPrepPending=true;
             return;
         }
@@ -166,6 +176,7 @@ void ScreenStage::MenuBack( PlayerNumber pn )
 	
 #ifdef __EMSCRIPTEN__
     m_browserPrepPending=false;
+    BrowserCancelStageMedia();
 #endif
 	this->ClearMessageQueue();
 	m_Cancel.StartTransitioning( SM_GoToPrevScreen );
