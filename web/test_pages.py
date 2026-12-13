@@ -423,6 +423,87 @@ def run(site, output, oversized=False):
                 (output / "console.json").write_text(json.dumps(records, indent=2))
 
 
+def run_oversized_exhaustion(site, output):
+    """Exhaust an actual native media reserve, discard the attempt, retry."""
+    output.mkdir(parents=True, exist_ok=True)
+    manifest=json.loads((site/"demo-manifest.json").read_text())
+    start,size=manifest["files"]["Songs/Browser Verification/Clock Test/clock.wav"]
+    chunk=manifest["chunkSize"]
+    first,last=start//chunk,(start+size-1)//chunk
+    delivery={"blocked":False,"attempts":[]}
+    class ExhaustionHost(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            path=self.path.split("?",1)[0]
+            if delivery["blocked"] and "/packs/" in path and path.endswith(".bin"):
+                name=path.rsplit("/",1)[-1][:-4]
+                if name.isdigit() and first<=int(name)<=last:
+                    delivery["attempts"].append(path)
+                    self.send_error(503,"Extended audio delivery outage")
+                    return
+            super().do_GET()
+    result,errors,records={},[],[]
+    with ThreadingHTTPServer(("127.0.0.1",0),
+                             partial(ExhaustionHost,directory=site.resolve().parent)) as server:
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            with sync_playwright() as pw:
+                browser=pw.chromium.launch(headless=False,args=["--no-sandbox","--disable-dev-shm-usage",
+                    "--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+                page=browser.new_page(viewport={"width":1280,"height":960})
+                page.on("pageerror",lambda e: errors.append(str(e)))
+                page.on("console",lambda m: records.append({"type":m.type,"text":m.text}))
+                try:
+                    page.goto(f"http://127.0.0.1:{server.server_port}/{site.name}/?diagnostics=1",
+                              wait_until="commit")
+                    page.wait_for_function("() => Module?.libraryReady===true && openitgMenuState?.screen==='ScreenTitleMenu' && openitgMenuState.ready",timeout=180000)
+                    page.keyboard.press("Enter",delay=80)
+                    page.wait_for_function("() => openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.ready",timeout=60000)
+                    page.keyboard.press("ArrowRight",delay=80)
+                    page.wait_for_function("() => openitgMenuState.choice===1",timeout=10000)
+                    page.keyboard.press("Enter",delay=80)
+                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic' && openitgSongChoice && !openitgSongChoice.transitioning",timeout=90000)
+                    confirm_fixture_song(page)
+                    page.wait_for_function("() => Module.gameScreen==='ScreenGameplay' && openitgDiagnostics.music>0.3",timeout=180000)
+                    baseline=page.evaluate("() => ({recent:openitgDiagnostics.profileRecent,heap:Module.HEAPU8.buffer.byteLength,io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
+                    assert baseline["io"]["streamPreparation"]["ready"]
+                    delivery["blocked"]=True
+                    started=time.monotonic()
+                    # Keep the music playing without a synthetic fault or
+                    # clearing any cache. Native reserve depletion must
+                    # trigger the existing cancellation path before EOF.
+                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=90000)
+                    result["abort_ms"]=round((time.monotonic()-started)*1000)
+                    result["blocked_requests"]=delivery["attempts"][:]
+                    result["after"]=page.evaluate("() => ({recent:openitgDiagnostics.profileRecent,heap:Module.HEAPU8.buffer.byteLength,io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),screens:openitgDiagnostics.screens})")
+                    assert delivery["attempts"],"No actual missing media chunks"
+                    assert not any(s.startswith("ScreenEvaluation") for s in result["after"]["screens"]),result
+                    assert result["after"]["recent"]==baseline["recent"],result
+                    assert result["after"]["heap"]<=256*1024*1024,result
+                    assert result["after"]["io"]["mainGameplayMisses"]==baseline["io"]["mainGameplayMisses"],result
+                    assert result["after"]["shared"]["workerNetworkMisses"]==baseline["shared"]["workerNetworkMisses"],result
+                    assert any("Media delivery interrupted." in m["text"] for m in records),records[-30:]
+                    page.locator("#canvas").screenshot(path=str(output/"native-cancelled.png"))
+                    delivery["blocked"]=False
+                    page.wait_for_function("() => openitgSongChoice && !openitgSongChoice.transitioning",timeout=60000)
+                    confirm_fixture_song(page)
+                    page.wait_for_function("() => Module.gameScreen==='ScreenGameplay' && openitgDiagnostics.music>0.3",timeout=180000)
+                    assert page.evaluate("() => openitgPerformance.io.songPreparation.ready && !openitgPages.streamPack.fault()")
+                    result["retry"]=page.evaluate("() => ({music:openitgDiagnostics.music,heap:Module.HEAPU8.buffer.byteLength,audio:openitgAudio.snapshot()})")
+                    assert result["retry"]["heap"]<=256*1024*1024
+                    page.locator("#canvas").screenshot(path=str(output/"native-retry.png"))
+                    assert not errors,errors
+                    result["passed"]=True
+                    print("Oversized exhaustion and native retry:",json.dumps(result),flush=True)
+                finally:
+                    browser.close()
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            (output/"result.json").write_text(json.dumps({**result,"errors":errors},indent=2))
+            (output/"console.json").write_text(json.dumps(records,indent=2))
+
+
 def check_judgments(engine, presses, tap_count=TAP_COUNT):
     rows = [e for e in engine.get("judgments",[]) if e["stamp"] >= presses[0]["stamp"]-1]
     assert len(rows) == tap_count*2, "Missing event-to-native-score measurements: " + str(rows)
@@ -830,3 +911,5 @@ if __name__ == "__main__":
         run_deployed(args.site,args.output,args.deployed_url)
     else:
         run(args.site, args.output, oversized=args.oversized)
+        if args.oversized:
+            run_oversized_exhaustion(args.site,args.output/"exhaustion")

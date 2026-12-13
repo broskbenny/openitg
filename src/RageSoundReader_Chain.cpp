@@ -259,6 +259,13 @@ int RageSoundReader_Chain::ReadBlock( int16_t *pBuffer, int iFrames )
 		 * directly from the source into the destination.  This is to optimize
 		 * the common case of having one BGM track and no autoplay sounds. */
 		int iBytes = m_apActiveSounds.front().pSound->Read( (char *) pBuffer, iFramesToRead * sizeof(int16_t) * m_iChannels );
+		// Propagate errors before unsigned sizeof arithmetic. A failed
+		// media read is neither a huge successful frame count nor EOF.
+		if( iBytes < 0 )
+		{
+			SetError( m_apActiveSounds.front().pSound->GetError() );
+			return -1;
+		}
 		if( iBytes == 0 )
 			ReleaseSound( 0 );
 		return iBytes / (sizeof(int16_t) * m_iChannels);
@@ -277,7 +284,12 @@ int RageSoundReader_Chain::ReadBlock( int16_t *pBuffer, int iFrames )
 			SoundReader *pSound = s.pSound;
 			int iSamples = min( iFramesToRead * pSound->GetNumChannels(), ARRAYLEN(Buffer) );
 			int iBytesRead = pSound->Read( (char *) Buffer, iSamples*sizeof(int16_t) );
-			if( iBytesRead == -1 || iBytesRead == 0 )
+			if( iBytesRead < 0 )
+			{
+				SetError( pSound->GetError() );
+				return -1;
+			}
+			if( iBytesRead == 0 )
 			{
 				/* The sound is at EOF.  Release it. */
 				ReleaseSound( i );
