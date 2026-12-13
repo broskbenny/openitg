@@ -813,6 +813,7 @@ def run_deployed(site, output, url, expected_songs=None):
             assert not page.evaluate("() => window.openitgPagesError || null")
             assert page.evaluate("() => crossOriginIsolated && openitgEngineDownload.verified")
             assert page.evaluate("() => openitgPages.manifest.version")==expected["demo-manifest.json"]["version"]
+            assert page.evaluate("() => openitgPages.manifest.screenTextures.ScreenSelectStyle2.length>0")
             result["cold_title_ms"]=round((time.monotonic()-start)*1000)
             if expected_songs is not None:
                 # Actual native chart/media in the stress pack have logical

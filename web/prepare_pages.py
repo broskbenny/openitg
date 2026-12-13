@@ -311,7 +311,7 @@ def remap_screen_ranges(manifest, traces):
     return result
 
 
-def write_startup_plan(output, chunks, library_tasks=None, screen_ranges=None):
+def write_startup_plan(output, chunks, library_tasks=None, screen_ranges=None, screen_textures=None):
     """Attach the exact measured native cold-boot chunk order to this pack."""
     path = output / "demo-manifest.json"
     manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -333,6 +333,25 @@ def write_startup_plan(output, chunks, library_tasks=None, screen_ranges=None):
     if screen_ranges is not None:
         manifest["screenChunks"] = remap_screen_ranges(manifest, screen_ranges)
         print("Native screen dependency plans:", json.dumps(manifest["screenChunks"]), flush=True)
+    if screen_textures is not None:
+        files={name.casefold():size for name,(_,size) in manifest["files"].items()}
+        validated={}
+        for screen,rows in screen_textures.items():
+            if not isinstance(screen,str) or not isinstance(rows,list) or len(rows)>128:
+                raise ValueError("Invalid native texture plan")
+            valid=[]
+            for row in rows:
+                if not isinstance(row,list) or len(row)!=11 or not all(isinstance(s,str) for s in row[:2]) or not all(type(n) is int for n in row[2:]):
+                    raise ValueError("Invalid native texture ID")
+                name="/".join(part for part in row[0].replace("\\","/").split("/") if part)
+                if name.casefold().split("/")[0] not in ("themes","noteskins","characters","bganimations"):
+                    raise ValueError("Invalid native texture path")
+                if not 0<row[2]<=8192 or any(row[i] not in (0,1) for i in (3,7,8,9)) or not 0<=row[10]<=3:
+                    raise ValueError("Invalid native texture settings")
+                if 0<files.get(name.casefold(),0)<=2*CHUNK_SIZE:valid.append(row)
+            validated[screen]=valid
+        manifest["screenTextures"]=validated
+        print("Native texture preparation counts:",json.dumps({k:len(v) for k,v in validated.items()}),flush=True)
     path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")),
                     encoding="utf-8")
     print(f"Native startup prefetch plan: {chunks}", flush=True)
@@ -447,6 +466,7 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
             print("Native cached boot:", json.dumps(stats), flush=True)
             library_traces = page.evaluate("() => openitgPages.libraryTraces")
             screen_ranges = None
+            screen_textures = None
             if trace_screens:
                 # The verification pack has one deterministic imported song.
                 # Follow the same real two-player native route as gameplay CI.
@@ -466,13 +486,16 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
                 # first updates/draws after the prepared screen is installed.
                 page.wait_for_timeout(2000)
                 screen_ranges = page.evaluate("() => openitgPages.screenRanges")
+                screen_textures = page.evaluate("() => openitgPages.screenTextures")
+                if not screen_textures.get("ScreenSelectStyle2"):
+                    raise RuntimeError("Missing native style-screen texture trace")
                 if not screen_ranges.get("ScreenGameplay") or not screen_ranges.get("ScreenSelectMusic"):
                     raise RuntimeError("Incomplete native screen range trace")
                 if errors or page.evaluate("() => openitgPages.error"):
                     raise RuntimeError("Native screen trace failed: " + str(errors + recent))
                 print("Native screen range counts:", json.dumps(
                     {name:len(rows) for name, rows in screen_ranges.items()}), flush=True)
-            return stats["startup_chunks"], library_traces, screen_ranges
+            return stats["startup_chunks"], library_traces, screen_ranges, screen_textures
         names = {name.lower() for name, _ in cache}
         if ("cache/index.cache" not in names or
                 "cache/banners.cache" not in names or
@@ -505,7 +528,7 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
 
 
 def publish_with_native_cache(build, content, output, trace_screens=False, screen_ranges=None,
-                              song_data_floor=0):
+                              song_data_floor=0, screen_textures=None):
     publish(build, content, output, song_data_floor)
     # Use the same immutable manifest metadata and native WASM engine as
     # the public client. A loopback file-server scan would hash mtimes
@@ -522,15 +545,16 @@ def publish_with_native_cache(build, content, output, trace_screens=False, scree
                     url = f"http://127.0.0.1:{server.server_port}/"
                     expected_library = native_cache_boot(browser, url, content)
                     repack_native_cache(content, output, song_data_floor)
-                    trace, library_tasks, measured_screens = native_cache_boot(
+                    trace, library_tasks, measured_screens, measured_textures = native_cache_boot(
                         browser, url, trace_screens=trace_screens, expected_library=expected_library)
                     if measured_screens is not None:
                         screen_ranges = measured_screens
-                    write_startup_plan(output, trace, library_tasks, screen_ranges)
+                        screen_textures = measured_textures
+                    write_startup_plan(output, trace, library_tasks, screen_ranges, screen_textures)
                     # Verify the exact published trace in a third fresh
                     # context, after it actually exists in the manifest.
                     # The prior cached pass is the same-host no-plan baseline.
-                    planned_trace, _, _ = native_cache_boot(browser, url, expected_library=expected_library)
+                    planned_trace, _, _, _ = native_cache_boot(browser, url, expected_library=expected_library)
                     if not set(trace) & set(planned_trace):
                         raise RuntimeError("Published startup plan did not match native reads")
                 finally:
@@ -538,7 +562,7 @@ def publish_with_native_cache(build, content, output, trace_screens=False, scree
         finally:
             server.shutdown()
             thread.join(timeout=5)
-    return screen_ranges
+    return screen_ranges, screen_textures
 
 
 def add_large_library_fixture(content, count=1000):
@@ -637,9 +661,10 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
         (tmp / "demo" / "Songs").rename(tmp / "verification-songs")
         merge_songs(tmp / "verification-songs", tmp / "demo" / "Songs")
         screen_ranges = None
+        screen_textures = None
         if verification_output is not None:
             if native_cache:
-                screen_ranges = publish_with_native_cache(build, tmp / "demo", verification_output,
+                screen_ranges, screen_textures = publish_with_native_cache(build, tmp / "demo", verification_output,
                                                           trace_screens=True)
             else:
                 publish(build, tmp / "demo", verification_output)
@@ -653,7 +678,7 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
             shutil.copytree(tmp / "demo", stress, ignore=shutil.ignore_patterns("Cache"))
             add_large_library_fixture(stress)
             publish_with_native_cache(build, stress, stress_output, screen_ranges=screen_ranges,
-                                      song_data_floor=STRESS_SONG_OFFSET)
+                                      song_data_floor=STRESS_SONG_OFFSET,screen_textures=screen_textures)
         if oversized_output is not None:
             if not native_cache:
                 raise ValueError("Oversized playback verification requires native caches")
@@ -661,7 +686,7 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
             shutil.copytree(tmp / "demo", oversized, ignore=shutil.ignore_patterns("Cache"))
             add_oversized_fixture(oversized)
             publish_with_native_cache(build, oversized, oversized_output, screen_ranges=screen_ranges,
-                                      song_data_floor=STRESS_SONG_OFFSET)
+                                      song_data_floor=STRESS_SONG_OFFSET,screen_textures=screen_textures)
         if multi_media_output is not None:
             if not native_cache:
                 raise ValueError("Multi-media verification requires native caches")
@@ -669,17 +694,17 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
             shutil.copytree(tmp/"demo",multi,ignore=shutil.ignore_patterns("Cache"))
             add_multi_media_fixture(multi)
             publish_with_native_cache(build,multi,multi_media_output,screen_ranges=screen_ranges,
-                                      song_data_floor=STRESS_SONG_OFFSET)
+                                      song_data_floor=STRESS_SONG_OFFSET,screen_textures=screen_textures)
         if course_output is not None:
             if not native_cache:
                 raise ValueError("Course verification requires native caches")
             course = tmp / "course"
             shutil.copytree(tmp / "demo", course, ignore=shutil.ignore_patterns("Cache"))
             add_course_fixture(course)
-            publish_with_native_cache(build, course, course_output, screen_ranges=screen_ranges)
+            publish_with_native_cache(build, course, course_output, screen_ranges=screen_ranges,screen_textures=screen_textures)
         merge_songs(songs, tmp / "demo" / "Songs")
         if native_cache:
-            publish_with_native_cache(build, tmp / "demo", output, screen_ranges=screen_ranges)
+            publish_with_native_cache(build, tmp / "demo", output, screen_ranges=screen_ranges,screen_textures=screen_textures)
         else:
             publish(build, tmp / "demo", output)
 

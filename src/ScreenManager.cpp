@@ -224,7 +224,9 @@ void ScreenManager::Update( float fDeltaTime )
             m_sDelayedScreen!="ScreenExit")return;
         // Only gate measured, ordinary menu transitions here. Branch
         // constructors may recursively change screens; do not defer them.
-        if((m_sDelayedScreen=="ScreenSelectStyle2"||m_sDelayedScreen=="ScreenSelectMusic")&&
+        if((m_sDelayedScreen=="ScreenSelectStyle2"||m_sDelayedScreen=="ScreenSelectMusic"||
+            m_sDelayedScreen=="ScreenSelectMusicCourse"||m_sDelayedScreen=="ScreenStage"||
+            m_sDelayedScreen.Left(16)=="ScreenEvaluation")&&
             !BrowserScreenReady(m_sDelayedScreen))return;
         // Hold one temporary reference to existing static menu textures.
         // The old screen still dies before the new constructor; reusable
@@ -248,7 +250,9 @@ void ScreenManager::Update( float fDeltaTime )
 		/* This is the purpose of delayed screen loads: clear out the texture cache
 		 * now, while there's (mostly) nothing loaded. */
 		TEXTUREMAN->DeleteCachedTextures();
+#ifndef __EMSCRIPTEN__
 		TEXTUREMAN->DiagnosticOutput();
+#endif
 
 		LoadDelayedScreen();
 	}
@@ -333,6 +337,11 @@ Screen* ScreenManager::MakeNewScreenInternal( const CString &sScreenName )
 
 	CreateScreenFn pfn = iter->second;
 	Screen* ret = pfn( sScreenName );
+#ifdef __EMSCRIPTEN__
+    // The new actors have acquired their own references. Drop all
+    // temporary prewarm ownership, including unused trace entries.
+    TEXTUREMAN->BrowserReleaseScreenTextures();
+#endif
 
 	LOG->Trace( "Loaded '%s' ('%s') in %f", sScreenName.c_str(), sClassName.c_str(), t.GetDeltaTime());
 
@@ -369,7 +378,8 @@ Screen* ScreenManager::MakeNewScreen( const CString &sScreenName )
 #ifdef __EMSCRIPTEN__
 bool ScreenManager::BrowserScreenReady(const CString &name)
 {
-    return BrowserScreenDependenciesReady(name.c_str())!=0;
+    return BrowserScreenDependenciesReady(name.c_str())!=0 &&
+        TEXTUREMAN->BrowserPrepareScreenTextures(name);
 }
 #endif
 
@@ -437,6 +447,9 @@ void ScreenManager::SetNewScreen( const CString &sScreenName )
 	LOG->Trace( "ScreenManager::SetNewScreen( %s )", sScreenName.c_str() );
 	ASSERT( sScreenName != "" );
 	m_sDelayedScreen = sScreenName;
+#ifdef __EMSCRIPTEN__
+    if(TEXTUREMAN)TEXTUREMAN->BrowserDiscardOtherScreenTextures(sScreenName);
+#endif
 
 	/* If we're not delaying screen loads, load it now.  Otherwise, we'll load
 	 * it on the next iteration.  Only delay if we already have a screen
@@ -448,7 +461,9 @@ void ScreenManager::SetNewScreen( const CString &sScreenName )
             sScreenName!="ScreenTitleMenu" && sScreenName!="ScreenSelectStyle2" &&
             sScreenName!="ScreenExit")return;
         if(!m_ScreenStack.empty()&&
-            (sScreenName=="ScreenSelectStyle2"||sScreenName=="ScreenSelectMusic")&&
+            (sScreenName=="ScreenSelectStyle2"||sScreenName=="ScreenSelectMusic"||
+             sScreenName=="ScreenSelectMusicCourse"||sScreenName=="ScreenStage"||
+             sScreenName.Left(16)=="ScreenEvaluation")&&
             !BrowserScreenReady(sScreenName))return;
 #endif
 		LoadDelayedScreen();

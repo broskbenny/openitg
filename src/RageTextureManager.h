@@ -56,6 +56,9 @@ public:
 	void Update( float fDeltaTime );
 #ifdef __EMSCRIPTEN__
 	void BrowserHoldMenuTextures( vector<RageTexture*> &held );
+    bool BrowserPrepareScreenTextures(const CString &screen);
+    void BrowserReleaseScreenTextures();
+    void BrowserDiscardOtherScreenTextures(const CString &screen);
 #endif
 
 	RageTexture* LoadTexture( RageTextureID ID );
@@ -91,6 +94,10 @@ public:
 private:
 #ifdef __EMSCRIPTEN__
 	std::vector<RageTexture*> m_browserRetired;
+    std::vector<RageTexture*> m_browserPreparedTextures;
+    CString m_browserPreparedScreen;
+    int m_browserPreparedIndex=0;
+    size_t m_browserPreparedBytes=0;
 #endif
 	void DeleteTexture( RageTexture *t );
 	enum GCType { screen_changed, delayed_delete };

@@ -38,6 +38,28 @@
 #include "RageDisplay.h"
 #include "Foreach.h"
 #include "ActorUtil.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+// Record the actual native ID before adjustment. Do not invent a
+// texture policy or infer native hints from the filename.
+EM_JS(void, BrowserTraceTexture, (const char *filename,const char *hints,
+    int maxSize,int mipmaps,int alpha,int gray,int depth,int dither,int stretch,int pink,int policy), {
+    const trace=globalThis.openitgPages?.traceTexture;
+    if(trace)trace([UTF8ToString(filename),UTF8ToString(hints),
+        maxSize,mipmaps,alpha,gray,depth,dither,stretch,pink,policy]);
+});
+EM_JS(int, BrowserReadTexturePlan, (const char *screen,int index,char *filename,
+    int filenameSize,char *hints,int hintsSize,int *fields), {
+    const row=globalThis.openitgPages?.screenTextureAt?.(UTF8ToString(screen),index);
+    if(row===null)return -1;
+    if(row===false)return 2;
+    if(!row)return 0;
+    if(lengthBytesUTF8(row[0])>=filenameSize||lengthBytesUTF8(row[1])>=hintsSize)return 2;
+    stringToUTF8(row[0],filename,filenameSize);stringToUTF8(row[1],hints,hintsSize);
+    for(let i=0;i<9;i++)HEAP32[(fields>>2)+i]=row[i+2];
+    return 1;
+});
+#endif
 
 RageTextureManager*		TEXTUREMAN		= NULL;
 
@@ -50,6 +72,7 @@ RageTextureManager::RageTextureManager()
 RageTextureManager::~RageTextureManager()
 {
 #ifdef __EMSCRIPTEN__
+    BrowserReleaseScreenTextures();
 	// Final engine shutdown may join outstanding workers.
 	for (auto *texture : m_browserRetired) delete texture;
 	m_browserRetired.clear();
@@ -117,6 +140,11 @@ void RageTextureManager::RegisterTexture( RageTextureID ID, RageTexture *pTextur
 // Load and unload textures from disk.
 RageTexture* RageTextureManager::LoadTextureInternal( RageTextureID ID )
 {
+#ifdef __EMSCRIPTEN__
+    BrowserTraceTexture(ID.filename.c_str(),ID.AdditionalTextureHints.c_str(),
+        ID.iMaxSize,ID.bMipMaps,ID.iAlphaBits,ID.iGrayscaleBits,ID.iColorDepth,
+        ID.bDither,ID.bStretch,ID.bHotPinkColorKey,ID.Policy);
+#endif
 	CHECKPOINT_M( ssprintf( "RageTextureManager::LoadTexture(%s).", ID.filename.c_str() ) );
 
 	AdjustTextureID(ID);
@@ -178,6 +206,53 @@ void RageTextureManager::PermanentTexture( RageTextureID ID )
 }
 
 #ifdef __EMSCRIPTEN__
+bool RageTextureManager::BrowserPrepareScreenTextures(const CString &screen)
+{
+    if(m_browserPreparedScreen!=screen){
+        BrowserReleaseScreenTextures();
+        m_browserPreparedScreen=screen;
+    }
+    // Hold only the pending screen's traced static images. Existing
+    // resident textures cost no new allocation; each new decode/upload
+    // returns to the browser before the next image.
+    while(m_browserPreparedIndex<128 && m_browserPreparedBytes<16u*1024u*1024u){
+        char filename[1024],hints[256];
+        int fields[9];
+        const int state=BrowserReadTexturePlan(screen.c_str(),m_browserPreparedIndex,
+            filename,sizeof(filename),hints,sizeof(hints),fields);
+        if(state<0)return false;
+        if(!state)return true;
+        ++m_browserPreparedIndex;
+        if(state!=1)continue;
+        RageTextureID id(filename);
+        id.AdditionalTextureHints=hints;
+        id.iMaxSize=fields[0];id.bMipMaps=fields[1];id.iAlphaBits=fields[2];
+        id.iGrayscaleBits=fields[3];id.iColorDepth=fields[4];id.bDither=fields[5];
+        id.bStretch=fields[6];id.bHotPinkColorKey=fields[7];
+        id.Policy=RageTextureID::TexPolicy(fields[8]);
+        const bool existing=IsTextureRegistered(id);
+        RageTexture *t=LoadTexture(id);
+        if(!t)continue;
+        m_browserPreparedTextures.push_back(t);
+        if(!existing){
+            m_browserPreparedBytes+=size_t(t->GetTextureWidth())*t->GetTextureHeight()*4;
+            return false;
+        }
+    }
+    return true;
+}
+void RageTextureManager::BrowserReleaseScreenTextures()
+{
+    for(auto *t:m_browserPreparedTextures)UnloadTexture(t);
+    m_browserPreparedTextures.clear();
+    m_browserPreparedScreen="";
+    m_browserPreparedIndex=0;
+    m_browserPreparedBytes=0;
+}
+void RageTextureManager::BrowserDiscardOtherScreenTextures(const CString &screen)
+{
+    if(m_browserPreparedScreen!=screen)BrowserReleaseScreenTextures();
+}
 void RageTextureManager::BrowserHoldMenuTextures( vector<RageTexture*> &held )
 {
 	FOREACHM( RageTextureID, RageTexture*, m_mapPathToTexture, i )

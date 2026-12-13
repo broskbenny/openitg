@@ -149,6 +149,18 @@ function installPrefetch(pages) {
     const traceEnabled=new URLSearchParams(location.search).has("assettrace");
     if(traceEnabled){
         pages.screenRanges=screenRanges;
+        const textureTraces=pages.screenTextures=Object.create(null),textureSeen=new Map();
+        pages.traceTexture=row=>{
+            if(startup||taskKey!==null)return;
+            const name=screenStack.at(-1)||Module.gameScreen;
+            const file=row[0].replace(/^\/+|\/+$/g,"").replace(/\/+/g,"/");
+            if(!name||!/^(Themes|NoteSkins|Characters|BGAnimations)\//i.test(file)||
+               !/\.(png|jpe?g|bmp|gif)$/i.test(file))return;
+            const rows=textureTraces[name]||(textureTraces[name]=[]);
+            const seen=textureSeen.get(name)||new Set();textureSeen.set(name,seen);
+            const key=JSON.stringify(row);
+            if(rows.length<128&&!seen.has(key)){seen.add(key);rows.push(row);}
+        };
         pages.traceScreenBegin=name=>screenStack.push(name);
         pages.traceScreenEnd=()=>screenStack.pop();
         pages.traceNativeRange=(path,offset,length)=>{
@@ -372,6 +384,20 @@ function installPrefetch(pages) {
         const files=[];
         for(const [key,value] of fileIndex)if(key.startsWith(name+"/"))files.push(value);
         return files;
+    };
+    // Plans are exact native texture IDs, not browser-decoded replacements.
+    // Only prewarm files entirely covered by the already-resident screen
+    // chunks. An untraced/large dependency keeps its original native path.
+    pages.screenTextureAt=(name,index)=>{
+        const rows=m.screenTextures?.[name];
+        if(!Array.isArray(rows)||index>=rows.length)return undefined;
+        const row=rows[index];
+        const path=findFiles(row[0])[0];
+        if(!path||normalize(path)!==normalize(row[0]))return false;
+        const keys=indices([path],4),planned=new Set(screenKeys(name));
+        if(!keys.length||keys.some(k=>!planned.has(k)&&!pinnedHas(k)))return false;
+        if(keys.some(k=>!cache.has(k)&&!pinnedHas(k)))return null;
+        return row;
     };
     pages.hasSongPlan=song=>pinRequest?.dir===normalize(song);
     pages.cancelCourseWarmup=()=>{
