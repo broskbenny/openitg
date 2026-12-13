@@ -89,7 +89,7 @@ void SongManager::BeginBrowserLibrary()
 {
     ASSERT(m_pSongs.empty() && m_pCourses.empty());
     m_browserLibraryTasks.clear();
-    m_browserCourseGroups.clear();
+    m_browserCourseNames.clear();
     m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::Discover));
     m_browserLibraryNext=m_browserGroupStart=0;
     m_browserLibraryPending=true;
@@ -146,14 +146,24 @@ bool SongManager::AdvanceBrowserLibrary()
         m_browserGroupStart=m_pSongs.size();
         break;
     case BrowserLibraryTask::DiscoverCourses: {
-        // The catalog has finished loading its songs. Most fixed CRS
-        // entries specify a group, often absent from this user's library.
-        // Index actual songs rather than repeatedly scanning all 1000+
-        // songs for each missing entry. Use the same case comparison and
-        // insertion order as Song::Matches.
-        m_browserCourseGroups.clear();
-        for(unsigned i=0;i<m_pSongs.size();++i)
-            m_browserCourseGroups[m_pSongs[i]->m_sGroupName].push_back(m_pSongs[i]);
+        // Original ITG courses frequently omit the group, or identify
+        // a song by its transliterated title rather than its directory.
+        // Index both aliases exactly as Song::Matches does, retaining
+        // native first-match order even for duplicate titles or symlinks.
+        m_browserCourseNames.clear();
+        for(unsigned i=0;i<m_pSongs.size();++i) {
+            Song *song=m_pSongs[i];
+            CString dir=song->GetSongDir();
+            dir.Replace("\\","/");
+            CStringArray bits;
+            split(dir,"/",bits);
+            ASSERT(bits.size()>=2);
+            const CString &name=bits.back();
+            const CString title=song->GetTranslitFullTitle();
+            m_browserCourseNames[name].push_back(song);
+            if(name.CompareNoCase(title)!=0)
+                m_browserCourseNames[title].push_back(song);
+        }
         m_sCourseGroupNames.clear();
         CStringArray courses;
         GetDirListing(COURSES_DIR+"*.crs",courses,false,true);
@@ -180,7 +190,7 @@ bool SongManager::AdvanceBrowserLibrary()
     }
     case BrowserLibraryTask::Autogen:
         InitAutogenCourses();
-        m_browserCourseGroups.clear();
+        m_browserCourseNames.clear();
         break;
     }
     BrowserCatalogTaskEnd();
@@ -626,7 +636,7 @@ void SongManager::FreeSongs()
 {
 	LOG->Trace( "SongManager::FreeSongs" );
 #ifdef __EMSCRIPTEN__
-    m_browserCourseGroups.clear();
+    m_browserCourseNames.clear();
 #endif
 
 	m_sSongGroupNames.clear();
@@ -1451,10 +1461,10 @@ Song *SongManager::FindSong( CString sPath )
 Song *SongManager::FindSong( CString sGroup, CString sSong )
 {
 #ifdef __EMSCRIPTEN__
-    if(!sGroup.empty() && !m_browserCourseGroups.empty()) {
-        const auto group=m_browserCourseGroups.find(sGroup);
-        if(group==m_browserCourseGroups.end())return NULL;
-        const vector<Song*> &songs=group->second;
+    if(!m_browserCourseNames.empty()) {
+        const auto name=m_browserCourseNames.find(sSong);
+        if(name==m_browserCourseNames.end())return NULL;
+        const vector<Song*> &songs=name->second;
         for(unsigned i=0;i<songs.size();++i)
             if(songs[i]->Matches(sGroup,sSong))return songs[i];
         return NULL;

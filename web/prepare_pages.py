@@ -636,8 +636,10 @@ def add_course_fixture(content):
                      .replace("#MUSIC:clock.ogg;","#MUSIC:second.wav;"))
     course = content / "Courses" / "Browser Verification" / "Clock Pair.crs"
     course.parent.mkdir(parents=True,exist_ok=True)
+    # Exercise both native lookup forms: an unqualified title distinct from
+    # its directory and a group-qualified directory. Same two recordings.
     course.write_text("#COURSE:Browser Clock Pair;\n"
-                      "#SONG:Browser Verification/Clock Test:Medium:;\n"
+                      "#SONG:Browser Clock Test:Medium:;\n"
                       "#SONG:Browser Verification/Clock Second:Medium:;\n")
 
 

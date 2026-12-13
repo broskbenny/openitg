@@ -131,7 +131,7 @@ protected:
     };
     // Only used while reading the fixed courses, after all song folders
     // and group symlinks are loaded. Preserve the native first-match order.
-    std::map<CString, vector<Song*>, BrowserGroupLess> m_browserCourseGroups;
+    std::map<CString, vector<Song*>, BrowserGroupLess> m_browserCourseNames;
     unsigned m_browserLibraryNext, m_browserGroupStart;
     bool m_browserLibraryPending;
 #endif
