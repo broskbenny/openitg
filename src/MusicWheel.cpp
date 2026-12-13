@@ -38,6 +38,9 @@ const vector<SortOrder> SONG_SORT_ORDERS( g_SongSortOrders, g_SongSortOrders + A
 	
 MusicWheel::MusicWheel()
 {
+#ifdef __EMSCRIPTEN__
+	memset(m_bWheelItemDatasBuilt, 0, sizeof(m_bWheelItemDatasBuilt));
+#endif
 }
 
 SortOrder ForceAppropriateSort( PlayMode pm, SortOrder so )
@@ -157,15 +160,27 @@ void MusicWheel::Load( CString sType )
 	 * the extra stage, so it knows to always display it. */
 	FOREACH_SortOrder( so )
 	{
+#ifdef __EMSCRIPTEN__
+		m_WheelItemDatas[so].clear();
+		m_bWheelItemDatasBuilt[so]=false;
+#else
 		BuildWheelItemDatas( m_WheelItemDatas[so], so );
 		times += ssprintf( "%i:%.3f ", so, timer.GetDeltaTime() );
+#endif
 	}
+#ifdef __EMSCRIPTEN__
+	// Avoid building every inactive sort on the first frame of the wheel.
+	// The same native builder is invoked when another sort is requested.
+	WheelItemDatas(GAMESTATE->m_SortOrder);
+	WheelItemDatas(SORT_MODE_MENU);
+	times=ssprintf("active sorts: %.3f ", timer.GetDeltaTime());
+#endif
 	LOG->Trace( "took: %s", times.c_str() );
 
 	/* Set m_LastModeMenuItem to the first item that matches the current mode.  (Do this
 	 * after building wheel item data.) */
 	{
-		const vector<WheelItemData> &from = m_WheelItemDatas[SORT_MODE_MENU];
+		const vector<WheelItemData> &from = WheelItemDatas(SORT_MODE_MENU);
 		for( unsigned i=0; i<from.size(); i++ )
 			if( from[i].m_Action.DescribesCurrentModeForAllPlayers() )
 			{
@@ -239,7 +254,7 @@ bool MusicWheel::SelectSongOrCourse()
 		return true;
 
 	// Select the first selectable song based on the sort order...
-	vector<WheelItemData> &wiWheelItems = m_WheelItemDatas[GAMESTATE->m_SortOrder];
+	vector<WheelItemData> &wiWheelItems = WheelItemDatas(GAMESTATE->m_SortOrder);
 	for( unsigned i = 0; i < wiWheelItems.size(); i++ )
 	{
 		if( wiWheelItems[i].m_pSong )
@@ -274,7 +289,7 @@ bool MusicWheel::SelectSong( Song *p )
 		return false;
 
 	unsigned i;
-	vector<WheelItemData> &from = m_WheelItemDatas[GAMESTATE->m_SortOrder];
+	vector<WheelItemData> &from = WheelItemDatas(GAMESTATE->m_SortOrder);
 	for( i=0; i<from.size(); i++ )
 	{
 		if( from[i].m_pSong == p )
@@ -304,7 +319,7 @@ bool MusicWheel::SelectCourse( Course *p )
 	GAMESTATE->m_pCurCourse.Set( p );
 
 	unsigned i;
-	vector<WheelItemData> &from = m_WheelItemDatas[GAMESTATE->m_SortOrder];
+	vector<WheelItemData> &from = WheelItemDatas(GAMESTATE->m_SortOrder);
 	for( i=0; i<from.size(); i++ )
 	{
 		if( from[i].m_pCourse == p )
@@ -330,7 +345,7 @@ bool MusicWheel::SelectCourse( Course *p )
 bool MusicWheel::SelectModeMenuItem()
 {
 	/* Select the last-chosen option. */
-	const vector<WheelItemData> &from = m_WheelItemDatas[GAMESTATE->m_SortOrder];
+	const vector<WheelItemData> &from = WheelItemDatas(GAMESTATE->m_SortOrder);
 	unsigned i;
 	for( i=0; i<from.size(); i++ )
 	{
@@ -413,6 +428,19 @@ void MusicWheel::GetSongList(vector<Song*> &arraySongs, SortOrder so, CString sP
 
 
 
+
+vector<WheelItemData> &MusicWheel::WheelItemDatas(SortOrder so)
+{
+#ifdef __EMSCRIPTEN__
+	ASSERT(so>=0 && so<NUM_SORT_ORDERS);
+	if(!m_bWheelItemDatasBuilt[so])
+	{
+		BuildWheelItemDatas(m_WheelItemDatas[so],so);
+		m_bWheelItemDatasBuilt[so]=true;
+	}
+#endif
+	return m_WheelItemDatas[so];
+}
 
 void MusicWheel::BuildWheelItemDatas( vector<WheelItemData> &arrayWheelItemDatas, SortOrder so )
 {
@@ -1023,7 +1051,7 @@ bool MusicWheel::ChangeSort( SortOrder new_so )	// return true if change success
 		return false;
 
 	/* Don't change to SORT_MODE_MENU if it doesn't have at least two choices. */
-	if( new_so == SORT_MODE_MENU && m_WheelItemDatas[new_so].size() < 2 )
+	if( new_so == SORT_MODE_MENU && WheelItemDatas(new_so).size() < 2 )
 		return false;
 
 	switch( m_WheelState )
@@ -1168,7 +1196,7 @@ void MusicWheel::StartRandom()
 	{
 		/* Shuffle and use the roulette wheel. */
 		RandomGen rnd;
-		random_shuffle( m_WheelItemDatas[SORT_ROULETTE].begin(), m_WheelItemDatas[SORT_ROULETTE].end(), rnd );
+		random_shuffle( WheelItemDatas(SORT_ROULETTE).begin(), WheelItemDatas(SORT_ROULETTE).end(), rnd );
 		SetOpenGroup( "", SORT_ROULETTE );
 	}
 	else
@@ -1200,7 +1228,7 @@ void MusicWheel::SetOpenGroup(CString group, SortOrder so)
 		old = m_CurWheelItemData[m_iSelection];
 
 	m_CurWheelItemData.clear();
-	vector<WheelItemData> &from = m_WheelItemDatas[GAMESTATE->m_SortOrder];
+	vector<WheelItemData> &from = WheelItemDatas(GAMESTATE->m_SortOrder);
 	for( unsigned i = 0; i < from.size(); ++i )
 	{
 		WheelItemData &d = from[i];
@@ -1347,7 +1375,7 @@ Song *MusicWheel::GetPreferredSelectionForRandomOrPortal()
 	}
 
 	CString sPreferredGroup = m_sExpandedSectionName;
-	vector<WheelItemData> &wid = m_WheelItemDatas[GAMESTATE->m_SortOrder];
+	vector<WheelItemData> &wid = WheelItemDatas(GAMESTATE->m_SortOrder);
 
 	StepsType st = GAMESTATE->GetCurrentStyle()->m_StepsType;
 

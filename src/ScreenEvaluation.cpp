@@ -32,6 +32,14 @@
 #include "Command.h"
 #include "CommonMetrics.h"
 #include "ScoreKeeperMAX2.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_JS(void, BrowserEvaluationSaveCost,(const char *screen,double ms), {
+    if(!new URLSearchParams(location.search).has("diagnostics"))return;
+    const rows=globalThis.openitgFramePhases||(globalThis.openitgFramePhases=[]);
+    if(rows.length<32)rows.push({screen:UTF8ToString(screen),phase:"profile-save",ms});
+});
+#endif
 
 const int NUM_SCORE_DIGITS	=	9;
 
@@ -271,7 +279,11 @@ void ScreenEvaluation::Init()
     // Closing a browser tab does not reliably execute native shutdown.
     // Persist completed stages here, outside the timing-sensitive play loop.
     if (!PREFSMAN->m_bScreenTestMode && !GAMESTATE->m_bDemonstrationOrJukebox)
+    {
+        const double started=emscripten_get_now();
         PROFILEMAN->SaveAllProfiles();
+        BrowserEvaluationSaveCost(m_sName.c_str(),emscripten_get_now()-started);
+    }
 #endif
 
 	m_bTryExtraStage = 

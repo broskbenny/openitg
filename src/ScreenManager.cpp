@@ -23,14 +23,14 @@
 EM_JS(int, BrowserScreenDependenciesReady, (const char *name), {
     return globalThis.openitgPages?.prepareScreen?.(UTF8ToString(name))===false?0:1;
 });
-EM_JS(void, BrowserScreenTraceBegin, (const char *name), {
-    globalThis.openitgPages?.traceScreenBegin?.(UTF8ToString(name));
+EM_JS(void, BrowserScreenTraceBegin, (const char *name,const char *phase), {
+    globalThis.openitgPages?.traceScreenBegin?.(UTF8ToString(name),UTF8ToString(phase));
 });
 EM_JS(void, BrowserScreenTraceEnd, (), {
     globalThis.openitgPages?.traceScreenEnd?.();
 });
 struct BrowserScreenTrace {
-    BrowserScreenTrace(const CString &name) { BrowserScreenTraceBegin(name.c_str()); }
+    BrowserScreenTrace(const CString &name,const char *phase) { BrowserScreenTraceBegin(name.c_str(),phase); }
     ~BrowserScreenTrace() { BrowserScreenTraceEnd(); }
 };
 #endif
@@ -122,6 +122,9 @@ void ScreenManager::EmptyDeleteQueue()
 {
 	if(!m_vScreensToDelete.size())
 		return;
+#ifdef __EMSCRIPTEN__
+    BrowserScreenTrace trace(m_vScreensToDelete.front()->GetName(),"retire");
+#endif
 
 	m_bZeroNextUpdate = true;
 
@@ -175,7 +178,7 @@ void ScreenManager::Update( float fDeltaTime )
 
 	Screen* pScreen = m_ScreenStack.empty() ? NULL : GetTopScreen();
 #ifdef __EMSCRIPTEN__
-    BrowserScreenTrace trace(pScreen?pScreen->GetName():CString(""));
+    BrowserScreenTrace trace(pScreen?pScreen->GetName():CString(""),"update");
 #endif
 
 	bool bFirstUpdate = pScreen && pScreen->IsFirstUpdate();
@@ -280,7 +283,7 @@ void ScreenManager::Draw()
 		return;
 #ifdef __EMSCRIPTEN__
     Screen *top=GetTopScreen();
-    BrowserScreenTrace trace(top?top->GetName():CString(""));
+    BrowserScreenTrace trace(top?top->GetName():CString(""),"draw");
 #endif
 
 	m_pSharedBGA->Draw();
@@ -332,7 +335,7 @@ void ScreenManager::Input( const DeviceInput& DeviceI, const InputEventType type
 Screen* ScreenManager::MakeNewScreenInternal( const CString &sScreenName )
 {
 #ifdef __EMSCRIPTEN__
-    BrowserScreenTrace trace(sScreenName);
+    BrowserScreenTrace trace(sScreenName,"construct");
 #endif
 	LOG->Trace( "ScreenManager::MakeNewScreenInternal( %s )", sScreenName.c_str() );
 	RageTimer t;
@@ -381,7 +384,7 @@ Screen* ScreenManager::MakeNewScreen( const CString &sScreenName )
 #ifdef __EMSCRIPTEN__
 bool ScreenManager::BrowserScreenReady(const CString &name)
 {
-    BrowserScreenTrace trace(name);
+    BrowserScreenTrace trace(name,"prepare");
     return BrowserScreenDependenciesReady(name.c_str())!=0 &&
         TEXTUREMAN->BrowserPrepareScreenTextures(name);
 }
@@ -482,7 +485,7 @@ retry:
 	CString sScreenName = m_sDelayedScreen;
 	m_sDelayedScreen = "";
 #ifdef __EMSCRIPTEN__
-    BrowserScreenTrace trace(sScreenName);
+    BrowserScreenTrace trace(sScreenName,"activate");
 #endif
 
 	Screen* pOldTopScreen = m_ScreenStack.empty() ? NULL : m_ScreenStack.back();

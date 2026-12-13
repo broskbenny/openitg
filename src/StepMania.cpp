@@ -1741,14 +1741,16 @@ EM_JS(void, BrowserPresentFrame, (const char *screen, const char *song), {
 });
 static bool g_bBrowserDiagnostics = false;
 EM_JS(void, BrowserCatalogFrameCosts, (double library, double persistence), {
-    if(Module.libraryReady===false && globalThis.openitgCatalogFrameCost){
-        globalThis.openitgCatalogFrameCost.libraryMs=library;
-        globalThis.openitgCatalogFrameCost.persistenceMs=persistence;
+    if(globalThis.openitgFrameCost){
+        globalThis.openitgFrameCost.libraryMs=library;
+        globalThis.openitgFrameCost.persistenceMs=persistence;
     }
 });
 EM_JS(void, BrowserFrameCosts, (double update, double input, double draw), {
-    if(Module.libraryReady===false)
-        globalThis.openitgCatalogFrameCost={updateMs:update,inputMs:input,drawMs:draw};
+    globalThis.openitgFrameCost={updateMs:update,inputMs:input,drawMs:draw,
+        phases:globalThis.openitgFramePhases||[]};
+    globalThis.openitgFramePhases=[];
+    if(Module.libraryReady===false)globalThis.openitgCatalogFrameCost=globalThis.openitgFrameCost;
     if(Module.gameScreen!=="ScreenGameplay")return;
     const g=globalThis.openitgPerformance.gameplay;
     const c=g.cpuCosts||(g.cpuCosts={samples:0,updateMs:0,inputMs:0,drawMs:0,maxUpdateMs:0,maxInputMs:0,maxDrawMs:0});

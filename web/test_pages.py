@@ -490,7 +490,7 @@ def run(site, output, oversized=False, multi_media=False):
                     # Simulate old unversioned cache state left by an earlier release.
                     assert page.evaluate("""async () => {
                         for (const [path,body] of [['Cache/index.cache','stale'],['Cache/Songs/0','stale'],
-                                                  ['Data/BrowserCacheProbe.bin','preserve']]) {
+                                                  ['Cache/Courses/0','stale'],['Data/BrowserCacheProbe.bin','preserve']]) {
                             const r = await fetch('./state/'+path,{method:'PUT',body});
                             if (r.status !== 204) return false;
                         }
@@ -502,7 +502,8 @@ def run(site, output, oversized=False, multi_media=False):
                     assert page.evaluate("() => openitgPages.stateRows.some(r => r[1].startsWith('Data/'))"), "Saved state not restored on native restart"
                     assert page.evaluate("""() => !openitgPages.stateRows.some(
                         r => r[1].toLowerCase() === 'cache/index.cache' ||
-                             r[1].toLowerCase() === 'cache/songs/0') &&
+                             r[1].toLowerCase() === 'cache/songs/0' ||
+                              r[1].toLowerCase() === 'cache/courses/0') &&
                         openitgPages.stateRows.some(r => r[1] === 'Data/BrowserCacheProbe.bin')"""), "Cache release migration damaged state or retained stale entries"
                     result["native_cache_migration"] = True
                     result["native_restart"] = True
@@ -722,7 +723,7 @@ def run_deployed(site, output, url, expected_songs=None):
                         if(stats.gaps.length<20000)stats.gaps.push(gap);
                         if(gap>50 && (stats.slowest.length<12 || gap>stats.slowest.at(-1).gapMs)){
                             stats.slowest.push({gapMs:gap,atMs:now,screen:Module.gameScreen,
-                                costs:Module.libraryReady===false?{...window.openitgCatalogFrameCost}:null});
+                                costs:{...window.openitgFrameCost}});
                             stats.slowest.sort((a,b)=>b.gapMs-a.gapMs);
                             if(stats.slowest.length>12)stats.slowest.pop();
                         }
@@ -731,6 +732,7 @@ def run_deployed(site, output, url, expected_songs=None):
                         const now=performance.now(),gap=now-previous;
                         if(Module.libraryReady===false)observe(catalog,now,gap);
                         observe(full,now,gap);
+                        full.maxHeapBytes=Math.max(full.maxHeapBytes||0,Module.HEAPU8.buffer.byteLength);
                         previous=now;
                         return old.apply(this,args);
                     };
@@ -854,6 +856,7 @@ def run_deployed(site, output, url, expected_songs=None):
                     "frames":full,"gameplay":report["gameplay_pacing"],"io":report["final_io"],
                     "heap":report["final_heap_bytes"]}),flush=True)
                 assert full["p95Ms"]<=50 and full["maxMs"]<=250,full
+                assert full["maxHeapBytes"]<=256*1024*1024,full
                 assert report["final_io"]["mainMisses"]==0,report["final_io"]
         try:
             # Pages/CDN propagation is asynchronous. Require the exact
@@ -998,7 +1001,7 @@ def run_course(site, output):
                         all_presses=[]
                         report["songs"]=[]
                         def snapshot():
-                            return page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),pinned:openitgPages.pinnedPack.snapshot(),heap:Module.HEAPU8.buffer.byteLength})")
+                            return page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),pinned:openitgPages.pinnedPack.snapshot(),heap:Module.HEAPU8.buffer.byteLength,pacing:{...openitgPerformance.gameplay}})")
                         course_before=None
                         previous_finished=None
                         previous_end=None
@@ -1019,7 +1022,7 @@ def run_course(site, output):
                                 elif inject_outage:delivery["armed"]=True
                             else:
                                 report["transition_wall_ms"]=round((time.monotonic()-previous_finished)*1000)
-                                for counter in ("missing","sourceUnderruns"):
+                                for counter in ("missing","sourceUnderruns","underruns"):
                                     assert baseline["audio"][counter]==previous_end["audio"][counter],(previous_end,baseline)
                             assert baseline["io"]["songPreparation"]["ready"],baseline
                             page.locator("#canvas").screenshot(path=str(round_dir/f"native-course-song-{number+1}.png"))
@@ -1047,11 +1050,17 @@ def run_course(site, output):
                             assert d["hits"]==[TAP_COUNT*(number+1)]*2,d
                             assert end["audio"]["missing"]==baseline["audio"]["missing"],(baseline,end)
                             assert end["audio"]["sourceUnderruns"]==baseline["audio"]["sourceUnderruns"],(baseline,end)
+                            assert end["audio"]["underruns"]==baseline["audio"]["underruns"],(baseline,end)
+                            frames=end["pacing"]["frames"]-baseline["pacing"]["frames"]
+                            elapsed=end["pacing"]["elapsedMs"]-baseline["pacing"]["elapsedMs"]
+                            over50=end["pacing"]["over50ms"]-baseline["pacing"]["over50ms"]
+                            pacing={"fps":frames*1000/elapsed,"over50_fraction":over50/frames,"frames":frames}
+                            assert pacing["fps"]>=28 and pacing["over50_fraction"]<0.02,pacing
                             assert end["io"]["mainGameplayMisses"]==course_before["io"]["mainGameplayMisses"],end
                             assert end["shared"]["workerNetworkMisses"]==course_before["shared"]["workerNetworkMisses"],end
                             assert end["heap"]<=256*1024*1024,end
                             report["songs"].append({"dir":target,"hits":d["hits"],"scores":d["scores"],
-                                "before":baseline,"after":end})
+                                "before":baseline,"after":end,"pacing":pacing})
                             if number==0:
                                 warm=end["io"].get("courseWarmup",{})
                                 assert warm.get("dir")=="songs/browser verification/clock second",warm
@@ -1074,6 +1083,7 @@ def run_course(site, output):
                                     report["released"]=page.evaluate("() => openitgPages.reservationSnapshot()")
                                     assert report["released"]=={"active":False,"dir":None,"fixedSlots":0,"warmup":False},report
                                     cancelled=snapshot()
+                                    report["after_cancel"]=cancelled
                                     assert cancelled["io"]["mainMisses"]==course_before["io"]["mainMisses"],(course_before,cancelled)
                                     assert cancelled["shared"]["workerNetworkMisses"]==course_before["shared"]["workerNetworkMisses"],(course_before,cancelled)
                                     assert page.evaluate("() => openitgDiagnostics.profileCourseRecent")==0

@@ -148,8 +148,25 @@ function installPrefetch(pages) {
     // version-specific chunk plans, not unbounded per-frame trace data.
     const traceEnabled=new URLSearchParams(location.search).has("assettrace");
     // Keep actual constructor/update attribution even outside publication.
-    pages.traceScreenBegin=name=>screenStack.push(name);
-    pages.traceScreenEnd=()=>screenStack.pop();
+    const timingEnabled=new URLSearchParams(location.search).has("diagnostics");
+    const screenTimings=[];
+    pages.traceScreenBegin=(name,phase)=>{
+        screenStack.push(name);
+        if(timingEnabled)screenTimings.push([phase,performance.now()]);
+    };
+    pages.traceScreenEnd=()=>{
+        const name=screenStack.pop();
+        if(timingEnabled){
+            const entry=screenTimings.pop();
+            if(entry){
+                const ms=performance.now()-entry[1];
+                if(ms>=5){
+                    const rows=globalThis.openitgFramePhases||(globalThis.openitgFramePhases=[]);
+                    if(rows.length<32)rows.push({screen:name,phase:entry[0],ms});
+                }
+            }
+        }
+    };
     if(traceEnabled){
         pages.screenRanges=screenRanges;
         const textureTraces=pages.screenTextures=Object.create(null),textureSeen=new Map();
@@ -348,6 +365,20 @@ function installPrefetch(pages) {
         if(screenRequest&&screenRequest.name!==name)screenRequest=null;
         const keys=screenKeys(name),resident=key=>cache.has(key)||pinnedHas(key);
         if(!keys.length||keys.every(resident)){
+            // Reuse idle fixed slots after gameplay. The new menu's
+            // exact chunks must be readable by both Window and pthreads.
+            // Never overwrite active song/course reservations; copy at
+            // most one chunk per update, with no additional allocation.
+            if(!pinRequest&&pages.pinnedPack){
+                const key=keys.find(k=>!pinnedHas(k));
+                if(key){
+                    let slot=residentSlots.indexOf(null);
+                    if(slot<0)slot=residentSlots.findIndex(k=>!keys.includes(k));
+                    const bytes=cache.get(key),index=Number(key.slice(prefix.length,-4));
+                    if(slot>=0&&bytes&&pages.pinnedPack.pin(slot,index,bytes))residentSlots[slot]=key;
+                    return false;
+                }
+            }
             if(screenRequest?.name===name){
                 const row=io.screenPreparation?.[name];
                 if(row){row.ready=true;row.elapsedMs=performance.now()-screenRequest.started;}

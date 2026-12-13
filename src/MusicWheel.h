@@ -77,7 +77,11 @@ protected:
 
 	virtual inline void UpdateScrollbar() { WheelBase::UpdateScrollbar(m_CurWheelItemData.size()); }
 
+	vector<WheelItemData> &WheelItemDatas(SortOrder so);
 	vector<WheelItemData> m_WheelItemDatas[NUM_SORT_ORDERS];
+#ifdef __EMSCRIPTEN__
+	bool m_bWheelItemDatasBuilt[NUM_SORT_ORDERS];
+#endif
 	vector<WheelItemData *> m_CurWheelItemData;
 	vector<MusicWheelItem *> m_MusicWheelItems;
 	
