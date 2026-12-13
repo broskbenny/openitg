@@ -864,13 +864,13 @@ def run_course(site, output):
     output.mkdir(parents=True,exist_ok=True)
     manifest=json.loads((site/"demo-manifest.json").read_text())
     start,size=manifest["files"]["Songs/Browser Verification/Clock Second/second.wav"]
-    first,last=start//manifest["chunkSize"],(start+size-1)//manifest["chunkSize"]
+    first_chunk,last_chunk=start//manifest["chunkSize"],(start+size-1)//manifest["chunkSize"]
     delivery={"armed":False,"until":0.0,"attempts":[]}
     class CourseHost(SimpleHTTPRequestHandler):
         def do_GET(self):
             path=self.path.split("?",1)[0]
             key=path.rsplit("/",1)[-1][:-4]
-            if "/packs/" in path and path.endswith(".bin") and key.isdigit() and first<=int(key)<=last:
+            if "/packs/" in path and path.endswith(".bin") and key.isdigit() and first_chunk<=int(key)<=last_chunk:
                 if delivery["armed"]:
                     delivery["armed"]=False
                     delivery["until"]=time.monotonic()+2

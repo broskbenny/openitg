@@ -95,11 +95,10 @@ def run(url, output):
                            "Now U Do-banner.png" in m["text"] for m in records), "Uploaded banner was not uploaded to WebGL"
                 result["uploaded_banner_ready"] = True
             picture("song-select")
-            for _ in range(4):
-                if diagnostic().get("screen") != "ScreenSelectMusic":
-                    break
-                key("Enter")
-                page.wait_for_timeout(2200)
+            # Start once; repeated Start after asynchronous acceptance opens
+            # player options rather than confirming the same song.
+            page.wait_for_function("() => window.openitgSongChoice && !openitgSongChoice.transitioning && !openitgSongChoice.pending && !openitgSongChoice.chosen",timeout=60000)
+            page.keyboard.press("Enter",delay=80)
             wait_screen("ScreenGameplay", 90000)
             page.wait_for_function("() => openitgDiagnostics.music > 0.3", timeout=30000)
             result["playing_song"] = diagnostic().get("songDir", "").lstrip("/")
@@ -109,8 +108,12 @@ def run(url, output):
                            for m in records), "Native MP3 load missing"
             initial = diagnostic()["music"]
             pcm = page.evaluate("() => openitgAudio.nonzeroFrames")
+            baseline=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
             key("ArrowLeft")
-            page.wait_for_timeout(2500)
+            # Measure sustained real repository-song playback rather than a
+            # few initial frames. Retain every native interval since gameplay
+            # began, including startup; no trimming of slow frames.
+            page.wait_for_function("initial => openitgDiagnostics.screen==='ScreenGameplay' && openitgDiagnostics.music>=initial+15",arg=initial,timeout=45000)
             result["gameplay"] = {
                 "clock_advance": diagnostic()["music"] - initial,
                 "pcm_frames": page.evaluate("() => openitgAudio.nonzeroFrames") - pcm,
@@ -122,6 +125,17 @@ def run(url, output):
             assert result["gameplay"]["audio_state"] == "running"
             picture("gameplay")
             result["performance"] = page.evaluate("() => window.openitgPerformance || null")
+            g=result["performance"]["gameplay"]
+            result["frame_acceptance"]={"fps":1000*g["frames"]/g["elapsedMs"],
+                "over50_fraction":g["over50ms"]/g["frames"],"max_ms":g["maxGapMs"]}
+            after=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),heap:Module.HEAPU8.buffer.byteLength})")
+            result["active_delivery"]={"before":baseline,"after":after}
+            assert result["frame_acceptance"]["fps"]>=28 and result["frame_acceptance"]["over50_fraction"]<0.02,result["frame_acceptance"]
+            assert after["audio"]["missing"]==baseline["audio"]["missing"]
+            assert after["audio"]["sourceUnderruns"]==baseline["audio"]["sourceUnderruns"]
+            assert after["io"]["mainGameplayMisses"]==baseline["io"]["mainGameplayMisses"]
+            assert after["shared"]["workerNetworkMisses"]==baseline["shared"]["workerNetworkMisses"]
+            assert after["heap"]<=256*1024*1024
             result["native_pack_requests"] = [
                 r for r in responses if "/packs/" in urlparse(r["url"]).path]
             assert result["native_pack_requests"], "No observed static asset responses"

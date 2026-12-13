@@ -82,6 +82,13 @@ static PolygonMode g_BrowserPolygonMode=POLYGON_FILL;
 static CullMode g_BrowserCullMode=CULL_NONE;
 static float g_BrowserLineWidth=1;
 static RageMatrix g_BrowserTextureMatrix;
+// Geometry buffers are owned by their compiled native meshes. A context
+// generation invalidates names without deleting objects in a new context.
+static unsigned g_browserGeometryGeneration=1;
+static size_t g_browserGeometryBytes=0;
+static const size_t BROWSER_GEOMETRY_BUDGET=16*1024*1024;
+static unsigned g_browserModelIndexUploads=0,g_browserModelVertexUploads=0;
+static unsigned g_browserModelDraws=0,g_browserCachedModelDraws=0;
 // Remember each texture's requested minification mode even when an actor
 // temporarily selects point sampling. Update mipmaps on dynamic uploads.
 static std::map<unsigned,GLint> g_BrowserTextureMinFilter;
@@ -205,13 +212,19 @@ static void BrowserAlphaFunc(GLenum func,GLclampf ref)
     if(same)return;
     glAlphaFunc(func,ref);browserGL.alphaFunc=func;browserGL.alphaRef=ref;browserGL.alphaKnown=true;
 }
-EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flushMs,double swapMs), {
+EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flushMs,double swapMs,
+    unsigned indexUploads,unsigned vertexUploads,unsigned modelDraws,unsigned cachedDraws,unsigned geometryBytes), {
     if(Module.gameScreen!=="ScreenGameplay"||
        !new URLSearchParams(location.search).has("diagnostics"))return;
     const g=globalThis.openitgPerformance.gameplay;
     const stats=g.glState||(g.glState={samples:0,submitted:0,skipped:0,flushMs:0,swapMs:0,maxSwapMs:0});
     stats.samples++;stats.submitted+=submitted;stats.skipped+=skipped;
     stats.flushMs+=flushMs;stats.swapMs+=swapMs;stats.maxSwapMs=Math.max(stats.maxSwapMs,swapMs);
+    stats.modelIndexUploads=(stats.modelIndexUploads||0)+indexUploads;
+    stats.modelVertexUploads=(stats.modelVertexUploads||0)+vertexUploads;
+    stats.modelDraws=(stats.modelDraws||0)+modelDraws;
+    stats.cachedModelDraws=(stats.cachedModelDraws||0)+cachedDraws;
+    stats.geometryBytes=geometryBytes;
 });
 
 // Keep the desktop GL path and the existing call sites unchanged.
@@ -1425,6 +1438,8 @@ CString RageDisplay_OGL::TryVideoMode( VideoModeParams p, bool &bNewDeviceOut )
 #ifdef __EMSCRIPTEN__
         g_BrowserTextureMinFilter.clear();
         browserGL.reset();
+        ++g_browserGeometryGeneration;
+        g_browserGeometryBytes=0;
 #endif
 		/* We have a new OpenGL context, so we have to tell our textures that
 		 * their OpenGL texture number is invalid. */
@@ -1491,8 +1506,11 @@ void RageDisplay_OGL::EndFrame()
 	wind->SwapBuffers();
 #ifdef __EMSCRIPTEN__
     const double swapped=emscripten_get_now();
-    BrowserGLFrameStats(browserGL.submitted,browserGL.skipped,flushed-began,swapped-flushed);
+    BrowserGLFrameStats(browserGL.submitted,browserGL.skipped,flushed-began,swapped-flushed,
+        g_browserModelIndexUploads,g_browserModelVertexUploads,g_browserModelDraws,
+        g_browserCachedModelDraws,unsigned(g_browserGeometryBytes));
     browserGL.submitted=browserGL.skipped=0;
+    g_browserModelIndexUploads=g_browserModelVertexUploads=g_browserModelDraws=g_browserCachedModelDraws=0;
 #endif
 	ProcessStatsOnFlip();
 }
@@ -1874,6 +1892,9 @@ void RageDisplay_OGL::SendCurrentMatrices()
 class RageCompiledGeometrySWOGL : public RageCompiledGeometry
 {
 public:
+#ifdef __EMSCRIPTEN__
+    ~RageCompiledGeometrySWOGL() { BrowserReleaseBuffers(); }
+#endif
 	
 	void Allocate( const vector<msMesh> &vMeshes )
 	{
@@ -1883,7 +1904,9 @@ public:
 		m_vTexMatrixScale.resize( GetTotalVertices() );
 		m_vTriangles.resize( GetTotalTriangles() );
 #ifdef __EMSCRIPTEN__
+        BrowserReleaseBuffers();
         m_vBrowserVertices.resize(GetTotalVertices());
+        m_browserVertexDirty=m_browserIndexDirty=true;
 #endif
 	}
 	void Change( const vector<msMesh> &vMeshes )
@@ -1903,9 +1926,12 @@ public:
 				m_vTexMatrixScale[meshInfo.iVertexStart+j] = Vertices[j].TextureMatrixScale;
 #ifdef __EMSCRIPTEN__
                 BrowserModelVertex &v=m_vBrowserVertices[meshInfo.iVertexStart+j];
-                v.p=Vertices[j].p;
-                v.n=Vertices[j].n;
-                v.t=Vertices[j].t;
+                BrowserModelVertex next;
+                next.p=Vertices[j].p;
+                next.n=Vertices[j].n;
+                next.t=Vertices[j].t;
+                if(memcmp(&v,&next,sizeof(v)))m_browserVertexDirty=true;
+                v=next;
 #endif
 			}
 
@@ -1917,7 +1943,9 @@ public:
                     // indices silently wrap after 65536 combined vertices.
                     const int index=Triangles[j].nVertexIndices[k];
                     ASSERT(index<meshInfo.iVertexCount);
-                    m_vTriangles[meshInfo.iTriangleStart+j].nVertexIndices[k]=uint16_t(index);
+                    uint16_t &old=m_vTriangles[meshInfo.iTriangleStart+j].nVertexIndices[k];
+                    if(old!=uint16_t(index))m_browserIndexDirty=true;
+                    old=uint16_t(index);
 #else
 					int iVertexIndexInVBO = meshInfo.iVertexStart + Triangles[j].nVertexIndices[k];
 					m_vTriangles[meshInfo.iTriangleStart+j].nVertexIndices[k] = (uint16_t) iVertexIndexInVBO;
@@ -1965,13 +1993,26 @@ public:
             }
             vertices=transformed.data();
         }
+        // SwiftShader/ANGLE previously uploaded the same mesh indices and
+        // vertices on every note draw; the single temporary index buffer
+        // caused render-pass interruptions. Keep immutable mesh data resident,
+        // retaining the native CPU UV/outline path where it is required.
+        const bool filled=g_BrowserPolygonMode!=POLYGON_LINE;
+        const bool indexed=filled && meshInfo.iVertexCount>1 && BrowserBindIndices();
+        const bool resident=indexed && !scaled && !g_bBrowserSphereMap && BrowserBindVertices();
+        const uintptr_t vertexBase=resident?
+            size_t(meshInfo.iVertexStart)*sizeof(BrowserModelVertex):
+            reinterpret_cast<uintptr_t>(vertices);
         glEnableClientState(GL_VERTEX_ARRAY);
-        glVertexPointer(3,GL_FLOAT,sizeof(BrowserModelVertex),&vertices[0].p);
+        glVertexPointer(3,GL_FLOAT,sizeof(BrowserModelVertex),
+            reinterpret_cast<const void*>(vertexBase+offsetof(BrowserModelVertex,p)));
         glDisableClientState(GL_COLOR_ARRAY);
         glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-        glTexCoordPointer(2,GL_FLOAT,sizeof(BrowserModelVertex),&vertices[0].t);
+        glTexCoordPointer(2,GL_FLOAT,sizeof(BrowserModelVertex),
+            reinterpret_cast<const void*>(vertexBase+offsetof(BrowserModelVertex,t)));
         glEnableClientState(GL_NORMAL_ARRAY);
-        glNormalPointer(GL_FLOAT,sizeof(BrowserModelVertex),&vertices[0].n);
+        glNormalPointer(GL_FLOAT,sizeof(BrowserModelVertex),
+            reinterpret_cast<const void*>(vertexBase+offsetof(BrowserModelVertex,n)));
         if (scaled)
         {
             glMatrixMode(GL_TEXTURE);
@@ -1988,10 +2029,21 @@ public:
             for (int first=0; first<meshInfo.iTriangleCount; first+=limit)
             {
                 const int n=min(limit,meshInfo.iTriangleCount-first);
-                glDrawElements(GL_TRIANGLES,n*3,GL_UNSIGNED_SHORT,
+                ++g_browserModelDraws;
+                if(indexed){
+                    ++g_browserCachedModelDraws;
+                    // In the pinned Emscripten SDK, the explicit range
+                    // prevents the client-array path from interpreting an
+                    // element-buffer offset as a Wasm pointer.
+                    glDrawRangeElements(GL_TRIANGLES,0,meshInfo.iVertexCount-1,
+                        n*3,GL_UNSIGNED_SHORT,reinterpret_cast<const void*>(
+                        size_t(meshInfo.iTriangleStart+first)*sizeof(msTriangle)));
+                }else glDrawElements(GL_TRIANGLES,n*3,GL_UNSIGNED_SHORT,
                     &m_vTriangles[meshInfo.iTriangleStart+first]);
             }
         }
+        if(indexed)glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);
+        if(resident)glBindBuffer(GL_ARRAY_BUFFER,0);
         if (scaled)
             glLoadMatrixf((const float*)&g_BrowserTextureMatrix);
 #else
@@ -2015,6 +2067,58 @@ protected:
 	vector<RageVector2>	m_vTexMatrixScale;
 #ifdef __EMSCRIPTEN__
     vector<BrowserModelVertex> m_vBrowserVertices;
+    mutable GLuint m_browserVertices=0,m_browserIndices=0;
+    mutable unsigned m_browserGeneration=0;
+    mutable size_t m_browserVertexBytes=0,m_browserIndexBytes=0;
+    mutable bool m_browserVertexDirty=true,m_browserIndexDirty=true;
+
+    void BrowserReleaseBuffers() const
+    {
+        if(m_browserGeneration==g_browserGeometryGeneration){
+            if(m_browserVertices)glDeleteBuffers(1,&m_browserVertices);
+            if(m_browserIndices)glDeleteBuffers(1,&m_browserIndices);
+            g_browserGeometryBytes-=m_browserVertexBytes+m_browserIndexBytes;
+        }
+        m_browserVertices=m_browserIndices=0;
+        m_browserVertexBytes=m_browserIndexBytes=0;
+        m_browserVertexDirty=m_browserIndexDirty=true;
+        m_browserGeneration=g_browserGeometryGeneration;
+    }
+
+    bool BrowserBindBuffer(GLenum target,GLuint &name,size_t &allocated,
+        bool &dirty,const void *data,size_t bytes,unsigned &uploads) const
+    {
+        if(m_browserGeneration!=g_browserGeometryGeneration)BrowserReleaseBuffers();
+        if(!bytes || bytes>BROWSER_GEOMETRY_BUDGET-g_browserGeometryBytes+allocated)
+            return false;
+        if(!name){
+            glGenBuffers(1,&name);
+            if(!name)return false;
+            dirty=true;
+        }
+        glBindBuffer(target,name);
+        if(dirty || bytes!=allocated){
+            glBufferData(target,bytes,data,GL_STATIC_DRAW);
+            g_browserGeometryBytes=g_browserGeometryBytes-allocated+bytes;
+            allocated=bytes;
+            dirty=false;
+            ++uploads;
+        }
+        return true;
+    }
+
+    bool BrowserBindIndices() const
+    {
+        return BrowserBindBuffer(GL_ELEMENT_ARRAY_BUFFER,m_browserIndices,m_browserIndexBytes,
+            m_browserIndexDirty,m_vTriangles.data(),m_vTriangles.size()*sizeof(msTriangle),
+            g_browserModelIndexUploads);
+    }
+    bool BrowserBindVertices() const
+    {
+        return BrowserBindBuffer(GL_ARRAY_BUFFER,m_browserVertices,m_browserVertexBytes,
+            m_browserVertexDirty,m_vBrowserVertices.data(),m_vBrowserVertices.size()*sizeof(BrowserModelVertex),
+            g_browserModelVertexUploads);
+    }
 #endif
 };
 
