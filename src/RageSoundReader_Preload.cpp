@@ -32,6 +32,7 @@ int RageSoundReader_Preload::total_samples() const
 bool RageSoundReader_Preload::Open(SoundReader *source)
 {
 	ASSERT(source);
+	firstSample = 0;
 	samplerate = source->GetSampleRate();
 	channels = source->GetNumChannels();
 	
@@ -72,9 +73,40 @@ bool RageSoundReader_Preload::Open(SoundReader *source)
 	return true;
 }
 
+#ifdef __EMSCRIPTEN__
+bool RageSoundReader_Preload::OpenPreviewRange(SoundReader *source, int startMs,
+    unsigned frames, bool (*wanted)(void *), void *context)
+{
+    ASSERT(source);
+    samplerate=source->GetSampleRate();
+    channels=source->GetNumChannels();
+    if(samplerate<=0 || (channels!=1 && channels!=2) || !frames ||
+       frames>4u*1024u*1024u/samplesize || !wanted(context))return false;
+    firstSample=int(float(startMs)*samplerate/1000.f);
+    const int seek=source->SetPosition_Accurate(startMs);
+    if(seek<0 || (startMs>0&&seek==0) || !wanted(context))return false;
+    string &pcm=buf.get_owned();
+    pcm.resize(frames*samplesize);
+    unsigned done=0;
+    while(done<pcm.size()){
+        if(!wanted(context))return false;
+        const unsigned want=min(16384u,unsigned(pcm.size()-done));
+        const int got=source->Read(&pcm[done],want);
+        if(got<0 || unsigned(got)>want || got%samplesize)return false;
+        if(!got)break;
+        done+=got;
+    }
+    if(!done || !wanted(context))return false;
+    pcm.resize(done);
+    position=0;
+    delete source;
+    return true;
+}
+#endif
+
 int RageSoundReader_Preload::GetLength() const
 {
-	return int(float(total_samples()) * 1000.f / samplerate);
+	return int(float(total_samples()+firstSample) * 1000.f / samplerate);
 }
 
 int RageSoundReader_Preload::GetLength_Fast() const
@@ -85,7 +117,8 @@ int RageSoundReader_Preload::GetLength_Fast() const
 int RageSoundReader_Preload::SetPosition_Accurate(int ms)  
 {
 	const int sample = int((ms / 1000.0f) * samplerate);
-	position = sample * samplesize;
+	if(sample<firstSample)return -1;
+	position = (sample-firstSample) * samplesize;
 
 	if(position >= int(buf.get().size()))
 	{
@@ -93,7 +126,7 @@ int RageSoundReader_Preload::SetPosition_Accurate(int ms)
 		return 0;
 	}
 
-	return position;
+	return firstSample && !position ? 1 : position;
 }
 
 int RageSoundReader_Preload::SetPosition_Fast(int ms)

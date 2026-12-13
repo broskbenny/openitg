@@ -298,6 +298,9 @@ def run(site, output, oversized=False, multi_media=False):
                         "source_underrun_delta":baseline["audio"]["sourceUnderruns"]-confirmation_audio["sourceUnderruns"],
                         "device_underrun_delta":baseline["audio"]["underruns"]-confirmation_audio["underruns"]}
                     print("Confirmed preparation audio:",json.dumps(result["preparation_audio"]),flush=True)
+                    if oversized:
+                        assert result["preparation_audio"]["source_underrun_delta"]==0,result["preparation_audio"]
+                        assert result["preparation_audio"]["device_underrun_delta"]==0,result["preparation_audio"]
                     # Disconnect static pack delivery for active gameplay.
                     # Restore briefly mid-chart to model intermittent service.
                     if oversized:

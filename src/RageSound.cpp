@@ -213,6 +213,33 @@ void RageSound::LoadSoundReader( SoundReader *pSound )
 	m_pSource = pSound;
 }
 
+#ifdef __EMSCRIPTEN__
+int RageSound::BrowserPreloadPreview(float start, float length,
+    bool (*wanted)(void *), void *context)
+{
+    if(!m_pSource || !m_pSource->IsStreamingFromDisk() ||
+       !(start>=0) || !(length>0))return 0;
+    const int rate=m_pSource->GetSampleRate();
+    const unsigned channelCount=m_pSource->GetNumChannels();
+    if(rate<=0 || (channelCount!=1 && channelCount!=2))return 0;
+    // The original decoder and resampler still produce every PCM sample.
+    // Include a little pre-roll for millisecond seek rounding and a tail
+    // for the original decoder's block reads. Never preload a whole large song.
+    const double frames=(double(length)+0.30)*rate;
+    if(frames>4u*1024u*1024u/(2*channelCount) ||
+       (double(start)+length+1)*rate>2000000000.0 ||
+       double(start)*1000.0>2000000000.0)return 0;
+    const int startMs=max(0,int(start*1000.f)-10);
+    RageSoundReader_Preload *preview=new RageSoundReader_Preload;
+    if(!preview->OpenPreviewRange(m_pSource,startMs,unsigned(frames)+1,wanted,context)){
+        delete preview;
+        return -1;
+    }
+    m_pSource=preview;
+    return 1;
+}
+#endif
+
 /* Return the number of bytes available in the input buffer. */
 int RageSound::Bytes_Available() const
 {

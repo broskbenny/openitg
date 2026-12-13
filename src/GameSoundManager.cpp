@@ -8,6 +8,10 @@
 #include "PrefsManager.h"
 #include "RageDisplay.h"
 #include "AnnouncerManager.h"
+#ifdef __EMSCRIPTEN__
+#include <atomic>
+static std::atomic<unsigned> g_browserMusicGeneration(0);
+#endif
 
 GameSoundManager *SOUND = NULL;
 
@@ -77,12 +81,21 @@ struct MusicToPlay
 	bool force_loop;
 	float start_sec, length_sec, fade_len;
 	bool align_beat;
+#ifdef __EMSCRIPTEN__
+    unsigned generation;
+#endif
 	MusicToPlay()
 	{
 		HasTiming = false;
 	}
 };
 vector<MusicToPlay> g_MusicsToPlay;
+#ifdef __EMSCRIPTEN__
+static bool BrowserMusicWanted(void *p)
+{
+    return static_cast<MusicToPlay *>(p)->generation==g_browserMusicGeneration.load();
+}
+#endif
 
 static void StartMusic( MusicToPlay &ToPlay )
 {
@@ -159,6 +172,26 @@ static void StartMusic( MusicToPlay &ToPlay )
 		ToPlay.length_sec = fNewLengthSec;
 	}
 
+#ifdef __EMSCRIPTEN__
+    if(ToPlay.force_loop && ToPlay.length_sec>0){
+        // A finite song-selection sample can seek deep into a large file.
+        // Decode the bounded excerpt privately on this music worker before
+        // exposing it to the shared real-time mixer. Never wait here with
+        // the main-thread music-state lock held.
+        g_Mutex->Unlock();
+        const int prepared=NewMusic->m_Music->BrowserPreloadPreview(
+            ToPlay.start_sec,ToPlay.length_sec,BrowserMusicWanted,&ToPlay);
+        g_Mutex->Lock();
+        if(prepared<0 || !BrowserMusicWanted(&ToPlay)){
+            L.Unlock();
+            delete NewMusic;
+            return;
+        }
+        if(prepared>0)
+            LOG->Trace("Browser preview cached: %s (%f + %f seconds)",
+                ToPlay.file.c_str(),ToPlay.start_sec,ToPlay.length_sec);
+    }
+#endif
 	bool StartImmediately = false;
 	if( !ToPlay.HasTiming )
 	{
@@ -558,6 +591,9 @@ void GameSoundManager::PlayMusic( const CString &file, const CString &timing_fil
 
 	/* Add the MusicToPlay to the g_MusicsToPlay queue. */
 	g_Mutex->Lock();
+#ifdef __EMSCRIPTEN__
+    ToPlay.generation=++g_browserMusicGeneration;
+#endif
 	g_MusicsToPlay.push_back( ToPlay );
 	g_Mutex->Broadcast();
 	g_Mutex->Unlock();
@@ -585,6 +621,9 @@ void GameSoundManager::PlayMusic( const CString &file, const TimingData *pTiming
 
 	/* Add the MusicToPlay to the g_MusicsToPlay queue. */
 	g_Mutex->Lock();
+#ifdef __EMSCRIPTEN__
+    ToPlay.generation=++g_browserMusicGeneration;
+#endif
 	g_MusicsToPlay.push_back( ToPlay );
 	g_Mutex->Broadcast();
 	g_Mutex->Unlock();

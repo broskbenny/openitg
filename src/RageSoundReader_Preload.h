@@ -26,6 +26,7 @@ class RageSoundReader_Preload: public SoundReader
 
 	/* Bytes: */
 	int position;
+	int firstSample;
 
 	int total_samples() const;
 
@@ -37,6 +38,12 @@ public:
 	/* Return true if the sound has been preloaded, in which case source will
 	 * be deleted.  Otherwise, return false. */
 	bool Open(SoundReader *source);
+#ifdef __EMSCRIPTEN__
+    // Keep absolute song time while retaining only a bounded decoded sample.
+    // The caller owns source on failure, as with Open().
+    bool OpenPreviewRange(SoundReader *source, int startMs, unsigned frames,
+                          bool (*wanted)(void *), void *context);
+#endif
 	int GetLength() const;
 	int GetLength_Fast() const;
 	int SetPosition_Accurate(int ms);

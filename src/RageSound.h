@@ -107,6 +107,10 @@ public:
 	/* Load a SoundReader that you've set up yourself.  Sample rate conversion will
 	 * be set up only if needed.  Doesn't fail. */
 	void LoadSoundReader( SoundReader *pSound );
+#ifdef __EMSCRIPTEN__
+    // Music-worker-only: 1 cached, 0 not a bounded excerpt, -1 failed/canceled.
+    int BrowserPreloadPreview(float start, float length, bool (*wanted)(void *), void *context);
+#endif
 	void Unload();
 	bool IsLoaded() const;
 
