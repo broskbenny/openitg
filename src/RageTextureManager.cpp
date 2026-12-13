@@ -177,6 +177,22 @@ void RageTextureManager::PermanentTexture( RageTextureID ID )
 	UnloadTexture( pTexture );
 }
 
+#ifdef __EMSCRIPTEN__
+void RageTextureManager::BrowserHoldMenuTextures( vector<RageTexture*> &held )
+{
+	FOREACHM( RageTextureID, RageTexture*, m_mapPathToTexture, i )
+	{
+		RageTexture *t=i->second;
+		if( !t->m_iRefCount || t->IsAMovie() || t->GetPolicy()!=RageTextureID::TEX_DEFAULT ||
+		    t->GetID().filename.Left(8).CompareNoCase("/Themes/")!=0 ) continue;
+		// Only already-referenced static theme images, and only for this
+		// transition. No additional cache budget or persistent retention.
+		++t->m_iRefCount;
+		held.push_back(t);
+	}
+}
+#endif
+
 void RageTextureManager::UnloadTexture( RageTexture *t )
 {
 	if( t == NULL )

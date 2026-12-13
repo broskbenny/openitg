@@ -115,20 +115,20 @@ static void StartMusic( MusicToPlay &ToPlay )
 		g_Mutex->Unlock();
 		RageSound *pSound = new RageSound;
 		pSound->Load( ToPlay.file, false );
+		// The timing file belongs to this private queue entry. Like audio
+		// loading, its I/O must not hold the main-thread music state lock.
+		if( !ToPlay.HasTiming && IsAFile(ToPlay.timing_file) )
+		{
+			LOG->Trace("Found '%s'", ToPlay.timing_file.c_str());
+			if( SMLoader::LoadTimingFromFile( ToPlay.timing_file, ToPlay.timing_data ) )
+				ToPlay.HasTiming = true;
+		}
 		g_Mutex->Lock();
 
 		NewMusic = new MusicPlaying( pSound );
 	}
 
 	NewMusic->m_Timing = g_Playing->m_Timing;
-
-	/* See if we can find timing data, if it's not already loaded. */
-	if( !ToPlay.HasTiming && IsAFile(ToPlay.timing_file) )
-	{
-		LOG->Trace("Found '%s'", ToPlay.timing_file.c_str());
-		if( SMLoader::LoadTimingFromFile( ToPlay.timing_file, ToPlay.timing_data ) )
-			ToPlay.HasTiming = true;
-	}
 
 	if( ToPlay.HasTiming )
 		NewMusic->m_NewTiming = ToPlay.timing_data;
@@ -226,9 +226,15 @@ static void StartMusic( MusicToPlay &ToPlay )
 		NewMusic->m_Music->StartPlaying();
 	}
 
-	LockMut( *g_Mutex );
-	delete g_Playing;
-	g_Playing = NewMusic;
+	MusicPlaying *pOldMusic;
+	{
+		LockMut( *g_Mutex );
+		pOldMusic = g_Playing;
+		g_Playing = NewMusic;
+	}
+	// Stopping the old sound may wait for its mixer. Publish the new
+	// music atomically, then retire the old one without the state lock.
+	delete pOldMusic;
 }
 
 static void DoPlayOnceFromDir( CString sPath )

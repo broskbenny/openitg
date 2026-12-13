@@ -54,6 +54,9 @@ public:
 	RageTextureManager();
 	~RageTextureManager();
 	void Update( float fDeltaTime );
+#ifdef __EMSCRIPTEN__
+	void BrowserHoldMenuTextures( vector<RageTexture*> &held );
+#endif
 
 	RageTexture* LoadTexture( RageTextureID ID );
 	bool IsTextureRegistered( RageTextureID ID ) const;

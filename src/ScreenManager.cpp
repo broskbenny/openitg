@@ -177,6 +177,14 @@ void ScreenManager::Update( float fDeltaTime )
 #endif
 
 	bool bFirstUpdate = pScreen && pScreen->IsFirstUpdate();
+#ifdef __EMSCRIPTEN__
+	// Menu music is already queued to the music worker. Do not join its
+	// potentially network-bound load before presenting a menu frame. Keep
+	// the original synchronous first-update rule for scored gameplay.
+	const bool bAsyncMenuAudio = pScreen &&
+		(pScreen->GetName()=="ScreenTitleMenu" || pScreen->GetName()=="ScreenSelectStyle2" ||
+		 pScreen->GetName()=="ScreenSelectMusic" || pScreen->GetName()=="ScreenSelectMusicCourse");
+#endif
 
 	/* Loading a new screen can take seconds and cause a big jump on the new 
 	 * Screen's first update.  Clamp the first update delta so that the 
@@ -199,8 +207,12 @@ void ScreenManager::Update( float fDeltaTime )
 	/* The music may be started on the first update.  If we're reading from a CD,
 	 * it might not start immediately.  Make sure we start playing the sound before
 	 * continuing, since it's strange to start rendering before the music starts. */
-	if( bFirstUpdate )
-			SOUND->Flush();
+	if( bFirstUpdate
+#ifdef __EMSCRIPTEN__
+		&& !bAsyncMenuAudio
+#endif
+		)
+		SOUND->Flush();
 
 	EmptyDeleteQueue();
 
@@ -214,6 +226,20 @@ void ScreenManager::Update( float fDeltaTime )
         // constructors may recursively change screens; do not defer them.
         if((m_sDelayedScreen=="ScreenSelectStyle2"||m_sDelayedScreen=="ScreenSelectMusic")&&
             !BrowserScreenReady(m_sDelayedScreen))return;
+        // Hold one temporary reference to existing static menu textures.
+        // The old screen still dies before the new constructor; reusable
+        // images survive that short gap, while movies and song banners do not.
+        struct TransitionTextureHold {
+            vector<RageTexture*> held;
+            TransitionTextureHold(bool menu) {
+                if(menu) TEXTUREMAN->BrowserHoldMenuTextures(held);
+            }
+            ~TransitionTextureHold() {
+                for(size_t i=0;i<held.size();++i) TEXTUREMAN->UnloadTexture(held[i]);
+            }
+        } transitionTextures(m_sDelayedScreen=="ScreenTitleMenu" ||
+            m_sDelayedScreen=="ScreenSelectStyle2" || m_sDelayedScreen=="ScreenSelectMusic" ||
+            m_sDelayedScreen=="ScreenSelectMusicCourse");
 #endif
 		/* We have a screen to display.  Delete the current screens and load it. */
 		ClearScreenStack();
