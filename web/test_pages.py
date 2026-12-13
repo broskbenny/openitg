@@ -462,7 +462,7 @@ def run_oversized_exhaustion(site, output):
                     page.keyboard.press("ArrowRight",delay=80)
                     page.wait_for_function("() => openitgMenuState.choice===1",timeout=10000)
                     page.keyboard.press("Enter",delay=80)
-                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic' && openitgSongChoice && !openitgSongChoice.transitioning",timeout=90000)
+                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic' && window.openitgSongChoice && !window.openitgSongChoice.transitioning",timeout=90000)
                     confirm_fixture_song(page)
                     page.wait_for_function("() => Module.gameScreen==='ScreenGameplay' && openitgDiagnostics.music>0.3",timeout=180000)
                     baseline=page.evaluate("() => ({recent:openitgDiagnostics.profileRecent,heap:Module.HEAPU8.buffer.byteLength,io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
@@ -485,7 +485,7 @@ def run_oversized_exhaustion(site, output):
                     assert any("Media delivery interrupted." in m["text"] for m in records),records[-30:]
                     page.locator("#canvas").screenshot(path=str(output/"native-cancelled.png"))
                     delivery["blocked"]=False
-                    page.wait_for_function("() => openitgSongChoice && !openitgSongChoice.transitioning",timeout=60000)
+                    page.wait_for_function("() => window.openitgSongChoice && !window.openitgSongChoice.transitioning",timeout=60000)
                     confirm_fixture_song(page)
                     page.wait_for_function("() => Module.gameScreen==='ScreenGameplay' && openitgDiagnostics.music>0.3",timeout=180000)
                     assert page.evaluate("() => openitgPerformance.io.songPreparation.ready && !openitgPages.streamPack.fault()")
@@ -797,7 +797,7 @@ def run_course(site, output):
                     page.keyboard.press("ArrowRight",delay=80)
                     page.wait_for_function("() => openitgMenuState.choice===1",timeout=10000)
                     page.keyboard.press("Enter",delay=80)
-                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusicCourse' && openitgSongChoice && !openitgSongChoice.transitioning",timeout=90000)
+                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusicCourse' && window.openitgSongChoice && !window.openitgSongChoice.transitioning && window.openitgWheelSelection",timeout=90000)
                     for _ in range(256):
                         wheel=page.evaluate("() => openitgWheelSelection")
                         if wheel.get("course","").lower().endswith("/clock pair.crs"):break

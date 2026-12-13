@@ -419,13 +419,15 @@ SoundReader_FileReader::OpenResult RageSoundReader_WAV::Open( CString filename_ 
 			if( bGotFormatChunk )
 				LOG->Warn( "File %s has more than one fmt chunk", m_File.GetPath().c_str() );
 
+			if( iChunkSize < 16 || iChunkSize == 17 )
+				FATAL_ERROR( "Truncated WAV format chunk" );
 			iFormatTag = FileReading::read_16_le( m_File, sError );
 			m_WavData.m_iChannels = FileReading::read_16_le( m_File, sError );
 			m_WavData.m_iSampleRate = FileReading::read_32_le( m_File, sError );
 			FileReading::read_32_le( m_File, sError ); /* BytesPerSec */
 			m_WavData.m_iBlockAlign = FileReading::read_16_le( m_File, sError );
 			m_WavData.m_iBitsPerSample = FileReading::read_16_le( m_File, sError );
-			m_WavData.m_iExtraFmtBytes = FileReading::read_16_le( m_File, sError );
+			m_WavData.m_iExtraFmtBytes = iChunkSize >= 18 ? FileReading::read_16_le( m_File, sError ) : 0;
 
 			if( m_WavData.m_iChannels < 1 || m_WavData.m_iChannels > 2 )
 				FATAL_ERROR( ssprintf( "Unsupported channel count: %i", m_WavData.m_iChannels) );
@@ -434,6 +436,27 @@ SoundReader_FileReader::OpenResult RageSoundReader_WAV::Open( CString filename_ 
 				FATAL_ERROR( ssprintf( "Invalid sample rate: %i", m_WavData.m_iSampleRate) );
 
 			m_WavData.m_iExtraFmtPos = m_File.Tell();
+
+			// WAVE_FORMAT_EXTENSIBLE stores the original format as a GUID.
+			// FFmpeg emits this header for high-rate stereo PCM. Accept only
+			// PCM with the same valid and container sample sizes; do not
+			// reinterpret float, compressed or differently packed samples.
+			if( uint16_t(iFormatTag) == 0xfffe )
+			{
+				if( iChunkSize < 40 || m_WavData.m_iExtraFmtBytes < 22 ||
+				    m_WavData.m_iExtraFmtBytes > iChunkSize-18 )
+					FATAL_ERROR( "Truncated extensible WAV format" );
+				const int iValidBits = FileReading::read_16_le( m_File, sError );
+				FileReading::read_32_le( m_File, sError ); // channel mask
+				const CString sSubFormat = ReadString( m_File, 16, sError );
+				static const char pcmGuid[16] = { 1,0,0,0,0,0,0x10,0,
+				    char(0x80),0,0,char(0xaa),0,0x38,char(0x9b),0x71 };
+				if( !sError.empty() || sSubFormat.size()!=16 ||
+				    memcmp(sSubFormat.data(),pcmGuid,16)!=0 ||
+				    iValidBits!=m_WavData.m_iBitsPerSample )
+					FATAL_ERROR( "Unsupported extensible WAV subformat" );
+				iFormatTag = 1;
+			}
 
 			bGotFormatChunk = true;
 		}
