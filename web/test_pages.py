@@ -251,6 +251,7 @@ def run(site, output, oversized=False, multi_media=False):
                     transition_before = page.evaluate("() => ({...openitgPerformance.io})")
                     assert page.evaluate("() => openitgPages.manifest.screenChunks.ScreenGameplay.length > 0")
                     select_start = time.monotonic()
+                    confirmation_audio=page.evaluate("() => openitgAudio.snapshot()")
                     confirm_fixture_song(page)
                     try:
                         page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenGameplay' && window.openitgDiagnostics.music > 0.3", timeout=90000)
@@ -292,6 +293,11 @@ def run(site, output, oversized=False, multi_media=False):
                     result["pinned_before"] = page.evaluate("() => openitgPages.pinnedPack.snapshot()")
                     assert result["pinned_before"]["capacityBytes"] == 32*1024*1024
                     baseline = page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
+                    result["preparation_audio"]={
+                        "before":confirmation_audio,"after":baseline["audio"],
+                        "source_underrun_delta":baseline["audio"]["sourceUnderruns"]-confirmation_audio["sourceUnderruns"],
+                        "device_underrun_delta":baseline["audio"]["underruns"]-confirmation_audio["underruns"]}
+                    print("Confirmed preparation audio:",json.dumps(result["preparation_audio"]),flush=True)
                     # Disconnect static pack delivery for active gameplay.
                     # Restore briefly mid-chart to model intermittent service.
                     if oversized:

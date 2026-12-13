@@ -781,6 +781,12 @@ void ScreenSelectMusic::CheckBackgroundRequests()
 	/* Nothing else is going.  Start the music, if we havn't yet. */
 	if( g_bSampleMusicWaiting )
 	{
+#ifdef __EMSCRIPTEN__
+        // A confirmed song is acquiring a protected media reservation.
+        // Do not launch an unrelated preview decoder into its bandwidth
+        // and cursor window while the confirmation remains pending.
+        if(m_browserSongPending)return;
+#endif
 		/* Don't start the music sample when moving fast. */
 		if( g_StartedLoadingAt.Ago() >= SAMPLE_MUSIC_DELAY )
 		{
@@ -1508,8 +1514,14 @@ void ScreenSelectMusic::MenuStart( PlayerNumber pn )
         if(song&&!song->IsCustomSong()) {
             const int ready=song->PrepareBrowserMedia();
             if(!ready) {
-                if(!m_browserSongPending)
+                if(!m_browserSongPending) {
+                    // A preview can be at an arbitrary seek position. Stop
+                    // it before asynchronous stage preparation so it cannot
+                    // consume rolling reserve slots intended for playback.
+                    g_bSampleMusicWaiting=false;
+                    SOUND->StopMusic();
                     SCREENMAN->SystemMessage("Preparing selected song media...");
+                }
                 m_browserSongPending=true;
                 m_browserSongPlayer=pn;
                 m_browserSongDir=song->GetSongDir();
@@ -1518,6 +1530,8 @@ void ScreenSelectMusic::MenuStart( PlayerNumber pn )
             if(ready<0) {
                 m_browserSongPending=false;
                 BrowserCancelConfirmedSong();
+                g_bSampleMusicWaiting=!m_sSampleMusicToPlay.empty();
+                g_StartedLoadingAt.Touch();
                 SCREENMAN->SystemMessage("Cannot prepare selected media within browser limits.");
                 return;
             }
