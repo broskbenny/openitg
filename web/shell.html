@@ -162,9 +162,6 @@ async function installAudioWorklet(state,memory,control,pcm,capacity){
 }
 var Module={
     installAudioWorklet,
-    // Native browser GL uses unit zero exclusively, including the two-pass
-    // model renderer. Do not iterate over 28 unused emulation units per draw.
-    GL_MAX_TEXTURE_IMAGE_UNITS:1,
     canvas,gameScreen:"",
     print:(...args)=>writeLog(false,args),printErr:(...args)=>writeLog(true,args),
     setStatus:text=>{if(!stopped){status.textContent=text||"Initializing game";if(!presented)paintBoot();}},

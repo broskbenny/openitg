@@ -757,11 +757,6 @@ void main() { \
 void InitScalingScript()
 {
 	g_bTextureMatrixShader = 0;
-#ifdef __EMSCRIPTEN__
-    // Browser geometry uses the CPU scaled-UV path, not desktop shaders.
-    // The SDK can therefore specialize its fixed-function emulation.
-    return;
-#endif
 
 	if( !GLExt.m_bGL_ARB_shader_objects ||
 		!GLExt.m_bGL_ARB_vertex_shader ||
