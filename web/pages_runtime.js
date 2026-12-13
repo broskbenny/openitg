@@ -413,6 +413,8 @@ function installPrefetch(pages) {
         pinRequest=null;
         pages.streamPack?.cancel();
     };
+    pages.reservationSnapshot=()=>({active:!!pinRequest,dir:pinRequest?.dir??null,
+        fixedSlots:pinRequest?.slots.length??0,warmup:!!courseWarmup});
     // Course look-ahead borrows only unused fixed slots. Do not fetch
     // speculatively while active music/video depends on the rolling reserve.
     // The following native prepareSong call still validates all dependencies.
@@ -680,6 +682,9 @@ function installPrefetch(pages) {
     pages.prioritize=(screen,song)=>{
         cancel();
         if(screen!=="ScreenGameplay")pages.cancelCourseWarmup();
+        // Keep bounded resident bytes available for reuse, but release the
+        // completed stage's logical ownership even for a fully pinned song.
+        if(pinRequest&&screen.startsWith("ScreenEvaluation"))pages.cancelSong();
         if(pinRequest&&(pinRequest.media||!pinRequest.ready)&&screen!=="ScreenStage"&&screen!=="ScreenGameplay"&&screen!=="ScreenBranchStage"&&
             (screen!=="ScreenSelectMusic"||normalize(song||"")!==pinRequest.dir))
             pages.cancelSong();

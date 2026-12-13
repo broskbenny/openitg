@@ -2478,10 +2478,16 @@ void ScreenGameplay::HandleScreenMessage( const ScreenMessage SM )
 	{
 		SongFinished();
 #ifdef __EMSCRIPTEN__
-        if(m_browserMediaFailed)GAMESTATE->RestoreSelectedOptions();
-        else
-#endif
+        // A cancelled stage will never be persisted. Do not synthesize
+        // radar statistics for unplayed course entries: SetupSong loads
+        // their charts and noteskins, which may have just failed delivery.
+        GAMESTATE->RestoreSelectedOptions();
+        m_SongBackground.Unload();
+        m_SongForeground.Unload();
+        BrowserCancelCoursePreparation();
+#else
 		StageFinished( true );
+#endif
 
 		GAMESTATE->CancelStage();
 

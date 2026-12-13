@@ -935,7 +935,7 @@ def run_course(site, output):
     manifest=json.loads((site/"demo-manifest.json").read_text())
     start,size=manifest["files"]["Songs/Browser Verification/Clock Second/second.wav"]
     first_chunk,last_chunk=start//manifest["chunkSize"],(start+size-1)//manifest["chunkSize"]
-    delivery={"armed":False,"until":0.0,"attempts":[]}
+    delivery={"armed":False,"until":0.0,"attempts":[],"blocked":False}
     class CourseHost(SimpleHTTPRequestHandler):
         def do_GET(self):
             path=self.path.split("?",1)[0]
@@ -944,7 +944,7 @@ def run_course(site, output):
                 if delivery["armed"]:
                     delivery["armed"]=False
                     delivery["until"]=time.monotonic()+2
-                if time.monotonic()<delivery["until"]:
+                if delivery["blocked"] or time.monotonic()<delivery["until"]:
                     delivery["attempts"].append(self.path)
                     self.send_error(503,"Course preparation outage")
                     return
@@ -981,7 +981,7 @@ def run_course(site, output):
                     page.wait_for_function("() => openitgMenuState.choice===1",timeout=10000)
                     page.keyboard.press("Enter",delay=80)
                     page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusicCourse' && window.openitgSongChoice && !window.openitgSongChoice.transitioning && window.openitgWheelSelection",timeout=90000)
-                    def play_course(report,round_dir,inject_outage):
+                    def play_course(report,round_dir,inject_outage,cancel_next=False):
                         round_dir.mkdir(parents=True,exist_ok=True)
                         failure_offset=len(delivery["attempts"])
                         for _ in range(256):
@@ -1014,7 +1014,8 @@ def run_course(site, output):
                                 # The next-song warm-up starts after two seconds
                                 # of native playback. Fail actual second-song
                                 # media requests, not first-song assets.
-                                if inject_outage:delivery["armed"]=True
+                                if cancel_next:delivery["blocked"]=True
+                                elif inject_outage:delivery["armed"]=True
                             else:
                                 report["transition_wall_ms"]=round((time.monotonic()-previous_finished)*1000)
                                 for counter in ("missing","sourceUnderruns"):
@@ -1053,6 +1054,34 @@ def run_course(site, output):
                             if number==0:
                                 warm=end["io"].get("courseWarmup",{})
                                 assert warm.get("dir")=="songs/browser verification/clock second",warm
+                                if cancel_next:
+                                    assert not warm.get("ready") and warm.get("failures",0)>0,warm
+                                    page.wait_for_function("""() => {
+                                        const s=openitgPerformance.io.songPreparation;
+                                        return Module.gameScreen==='ScreenGameplay' &&
+                                            s?.dir==='songs/browser verification/clock second' &&
+                                            !s.ready && s.failures>0;
+                                    }""",timeout=90000)
+                                    report["pending_next_song"]=snapshot()
+                                    assert delivery["attempts"][failure_offset:],delivery
+                                    page.keyboard.press("Escape",delay=2000)
+                                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusicCourse'",timeout=60000)
+                                    delivery["blocked"]=False
+                                    page.wait_for_function("""() => openitgSongChoice &&
+                                        !openitgSongChoice.transitioning && !openitgSongChoice.chosen &&
+                                        window.openitgWheelSelection""",timeout=60000)
+                                    report["released"]=page.evaluate("() => openitgPages.reservationSnapshot()")
+                                    assert report["released"]=={"active":False,"dir":None,"fixedSlots":0,"warmup":False},report
+                                    cancelled=snapshot()
+                                    assert cancelled["io"]["mainMisses"]==course_before["io"]["mainMisses"],(course_before,cancelled)
+                                    assert cancelled["shared"]["workerNetworkMisses"]==course_before["shared"]["workerNetworkMisses"],(course_before,cancelled)
+                                    assert page.evaluate("() => openitgDiagnostics.profileCourseRecent")==0
+                                    assert cancelled["heap"]<=256*1024*1024
+                                    report["after_cancel"]=cancelled
+                                    report["failed_delivery_attempts"]=delivery["attempts"][failure_offset:]
+                                    page.locator("#canvas").screenshot(path=str(round_dir/"native-cancelled-next-song.png"))
+                                    report["passed"]=True
+                                    return
                                 assert warm.get("ready"),warm
                                 if inject_outage:
                                     assert warm.get("loadedChunks",0)>0 and warm.get("failures",0)>0,warm
@@ -1078,9 +1107,14 @@ def run_course(site, output):
                         native=page.evaluate("() => ({count:openitgDiagnostics.profileCourseRecent, scores:[openitgDiagnostics.profileCoursePrevious,openitgDiagnostics.profileCourseLast]})")
                         assert sorted(native["scores"])==sorted(engine["scores"]), (native,engine["scores"])
                         report["native_profile"]=native
+                        report["released"]=page.evaluate("() => openitgPages.reservationSnapshot()")
+                        assert report["released"]=={"active":False,"dir":None,"fixedSlots":0,"warmup":False},report
                         report["passed"]=True
                     first={}
                     time_origin=page.evaluate("() => performance.timeOrigin")
+                    interrupted=result["interrupted_next_song"]={}
+                    play_course(interrupted,output/"interrupted-next-song",False,True)
+                    assert page.evaluate("() => performance.timeOrigin")==time_origin
                     play_course(first,output,True)
                     result.update({k:v for k,v in first.items() if k!="passed"})
                     result["repeated_courses"]=[]
@@ -1144,6 +1178,7 @@ def run_course(site, output):
                     page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusicCourse'",timeout=60000)
                     assert page.evaluate("() => openitgDiagnostics.profileCourseRecent")==6
                     assert persisted_course_scores()==saved
+                    assert page.evaluate("() => openitgPages.reservationSnapshot()")=={"active":False,"dir":None,"fixedSlots":0,"warmup":False}
                     result["cancelled_course"]={"native_recent":6,"persisted":saved,
                         "heap":page.evaluate("() => Module.HEAPU8.buffer.byteLength")}
                     assert result["cancelled_course"]["heap"]<=256*1024*1024
