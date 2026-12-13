@@ -585,6 +585,19 @@ def add_oversized_fixture(content):
     chart.write_text(text.replace(old,new).replace("#MUSIC:clock.ogg;","#MUSIC:clock.wav;"))
 
 
+def add_multi_media_fixture(content):
+    """Stream real PCM plus a larger external MPEG4 movie, including a loop."""
+    add_oversized_fixture(content)
+    movie=content/"RandomMovies"/"BrowserVerificationClock.avi"
+    # Roughly 150 KiB/s of changing decoded video, in addition to
+    # 375 KiB/s PCM; both fit the existing 768 KiB/s link envelope.
+    # A 60-second movie loops during the 100+ second chart.
+    subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-f","lavfi",
+                    "-i","testsrc2=size=320x240:rate=15","-t","60","-c:v","mpeg4",
+                    "-q:v","2","-g","15","-pix_fmt","yuv420p","-an",str(movie)],check=True)
+    assert 6*CHUNK_SIZE < movie.stat().st_size < 14*CHUNK_SIZE
+
+
 def add_course_fixture(content):
     """Two genuinely different recordings and native fixed course entries."""
     first = content / "Songs" / "Browser Verification" / "Clock Test"
@@ -605,7 +618,7 @@ def add_course_fixture(content):
 
 
 def prepare(build, assets, output, songs, verification_output=None, native_cache=False,
-            stress_output=None, oversized_output=None, course_output=None):
+            stress_output=None, oversized_output=None, course_output=None, multi_media_output=None):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for directory in ("d4", "game-data", "patch-data"):
@@ -649,6 +662,14 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
             add_oversized_fixture(oversized)
             publish_with_native_cache(build, oversized, oversized_output, screen_ranges=screen_ranges,
                                       song_data_floor=STRESS_SONG_OFFSET)
+        if multi_media_output is not None:
+            if not native_cache:
+                raise ValueError("Multi-media verification requires native caches")
+            multi=tmp/"multi-media"
+            shutil.copytree(tmp/"demo",multi,ignore=shutil.ignore_patterns("Cache"))
+            add_multi_media_fixture(multi)
+            publish_with_native_cache(build,multi,multi_media_output,screen_ranges=screen_ranges,
+                                      song_data_floor=STRESS_SONG_OFFSET)
         if course_output is not None:
             if not native_cache:
                 raise ValueError("Course verification requires native caches")
@@ -673,8 +694,10 @@ if __name__ == "__main__":
                         help="Build a separate 1,000-song native test pack; never publish it")
     parser.add_argument("--oversized-output", type=Path, help="Build separate native streaming test pack")
     parser.add_argument("--course-output", type=Path, help="Build separate native fixed-course verification pack")
+    parser.add_argument("--multi-media-output",type=Path,help="Build native concurrent audio/video streaming pack")
     parser.add_argument("--native-cache", action="store_true",
                         help="Generate and validate native caches in Chromium (run under Xvfb)")
     args = parser.parse_args()
     prepare(args.build, args.assets, args.output, args.songs, args.verification_output,
-            native_cache=args.native_cache, stress_output=args.stress_output, oversized_output=args.oversized_output, course_output=args.course_output)
+            native_cache=args.native_cache, stress_output=args.stress_output, oversized_output=args.oversized_output,
+            course_output=args.course_output,multi_media_output=args.multi_media_output)

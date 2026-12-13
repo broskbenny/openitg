@@ -15,7 +15,7 @@ from gameplay_browser import audio_stall_probe, FIRST_BEAT, TAP_COUNT
 from prepare_pages import confirm_fixture_song, OVERSIZED_TAPS
 
 
-def run(site, output, oversized=False):
+def run(site, output, oversized=False, multi_media=False):
     import time
     tap_count = OVERSIZED_TAPS if oversized else TAP_COUNT
     audio_file = "clock.wav" if oversized else "clock.ogg"
@@ -276,7 +276,11 @@ def run(site, output, oversized=False):
                     assert result["song_preparation"]["reservedRouteChunks"] == result["song_preparation"]["routeChunks"]
                     assert "RandomMovies/BrowserVerificationClock.avi" in result["song_preparation"]["externalFiles"], result["song_preparation"]
                     assert result["song_preparation"]["externalChunks"] > 0
-                    assert result["song_preparation"]["reservedExternalChunks"] == result["song_preparation"]["externalChunks"]
+                    if multi_media:
+                        assert 0<result["song_preparation"]["reservedExternalChunks"]<result["song_preparation"]["externalChunks"]
+                        assert page.evaluate("() => openitgPerformance.io.streamPreparation.files")>=2
+                    else:
+                        assert result["song_preparation"]["reservedExternalChunks"] == result["song_preparation"]["externalChunks"]
                     assert any("Browser video decoder: mpeg4" in record["text"] for record in records), "External native movie decoder not exercised"
                     transition_after = page.evaluate("() => ({...openitgPerformance.io})")
                     result["transition_io"] = {"misses":transition_after["mainMisses"]-transition_before["mainMisses"],
@@ -342,6 +346,15 @@ def run(site, output, oversized=False):
                         assert end["io"]["streamPreparation"]["gameplayChunks"] > 0, end
                         assert end["io"]["streamPreparation"]["failures"] > 0, end
                         assert end["heapBytes"] <= 256*1024*1024, end
+                        if multi_media:
+                            media=end["io"]["streamPreparation"]["media"]
+                            for suffix in ("clock.wav","browserverificationclock.avi"):
+                                row=next(r for r in media if r["path"].casefold().endswith(suffix))
+                                assert row["gameplayChunks"]>0 and row["reads"]>0,row
+                                assert row["peakIndex"]>=row["first"]+3,row
+                            assert any("browserverificationclock.avi" in record["text"].casefold() and
+                                       "looping" in record["text"].casefold() for record in records), "No native external movie loop"
+                            result["concurrent_media"]=media
                     else:
                         assert not result["blocked_pack_attempts"], result["blocked_pack_attempts"]
                     assert end["io"]["mainGameplayMisses"] == baseline["io"]["mainGameplayMisses"], (baseline,end)
@@ -975,6 +988,7 @@ if __name__ == "__main__":
     parser.add_argument("--large-library",action="store_true",help="Exercise the separate 1,000-song native stress pack")
     parser.add_argument("--oversized",action="store_true",help="Verify oversized native PCM playback through real outage")
     parser.add_argument("--course",action="store_true",help="Verify actual two-song native course and delivery retry")
+    parser.add_argument("--multi-media",action="store_true",help="Verify concurrent native PCM and looping external movie")
     args = parser.parse_args()
     if args.course:
         run_course(args.site,args.output)
@@ -983,6 +997,6 @@ if __name__ == "__main__":
     elif args.deployed_url:
         run_deployed(args.site,args.output,args.deployed_url)
     else:
-        run(args.site, args.output, oversized=args.oversized)
-        if args.oversized:
+        run(args.site, args.output, oversized=args.oversized or args.multi_media,multi_media=args.multi_media)
+        if args.oversized and not args.multi_media:
             run_oversized_exhaustion(args.site,args.output/"exhaustion")

@@ -454,6 +454,12 @@ function installPrefetch(pages) {
             const r=q.media[i],state=cursors[i];
             if(!state)continue;
             const cursor=Math.max(r.first,Math.min(r.last,state.index));
+            const row=stats.media[i];
+            row.reads=state.reads;
+            if(playing&&state.reads>0){
+                row.peakIndex=Math.max(row.peakIndex,cursor);
+                if(cursor<r.cursor)row.rewinds++;
+            }
             if(!playing)r.rate=0;
             if(cursor!==r.cursor){
                 // Decoder probes and preview seeks are not sustained
@@ -510,7 +516,12 @@ function installPrefetch(pages) {
                     stats.failures++;ok=false;continue;
                 }
                 stats.loadedChunks++;
-                if(Module.gameScreen==="ScreenGameplay")stats.gameplayChunks++;
+                const active=Module.gameScreen==="ScreenGameplay";
+                if(active)stats.gameplayChunks++;
+                for(const row of stats.media)if(job.index>=row.first&&job.index<=row.last){
+                    row.loadedChunks++;
+                    if(active)row.gameplayChunks++;
+                }
             }
         };
         await Promise.all(Array.from({length:Math.min(3,jobs.length)},run));
@@ -589,14 +600,16 @@ function installPrefetch(pages) {
                 request.media=media.map(p=>{
                     const [start,size]=m.files[p];
                     const first=Math.floor(start/m.chunkSize),last=Math.floor((start+size-1)/m.chunkSize);
-                    return {start,size,first,last,primary:p===audio,audio:p===audio||/\.(ogg|mp3|wav|flac)$/i.test(p),
+                    return {path:p,start,size,first,last,primary:p===audio,audio:p===audio||/\.(ogg|mp3|wav|flac)$/i.test(p),
                         cursor:first,observed:performance.now(),rate:0,reads:0,lastRead:-Infinity};
                 });
                 request.reserved=reserved;
                 request.streamConfigured=false;
                 io.streamPreparation={capacityBytes:16*m.chunkSize,files:request.media.length,
                     omittedFiles:media.length-request.media.length,loadedChunks:0,
-                    gameplayChunks:0,failures:0,ready:false};
+                    gameplayChunks:0,failures:0,ready:false,
+                    media:request.media.map(r=>({path:r.path,first:r.first,last:r.last,reads:0,
+                        peakIndex:r.first,rewinds:0,loadedChunks:0,gameplayChunks:0}))};
             }
             if(!media.length)delete io.streamPreparation;
             io.songPreparation={dir,coverage:full?"complete-directory":"partial",requiredChunks:allKeys.length,
