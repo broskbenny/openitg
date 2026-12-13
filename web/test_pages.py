@@ -465,6 +465,7 @@ def run(site, output, oversized=False, multi_media=False):
                     gameplay = result["performance"]["gameplay"]
                     gl_state = gameplay["glState"]
                     assert gl_state["samples"] > 0 and gl_state["submitted"] > 0 and gl_state["skipped"] > 0, gl_state
+                    assert gl_state["sdkProgramCoalesced"] > 0 and gl_state["sdkAttribCoalesced"] > 0 and gl_state["sdkDraws"] > 0, gl_state
                     result["frame_acceptance"] = {
                         "fps": gameplay["frames"]*1000/gameplay["elapsedMs"],
                         "over50_fraction": gameplay["over50ms"]/gameplay["frames"],

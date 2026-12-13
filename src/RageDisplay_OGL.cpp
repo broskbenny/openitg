@@ -212,6 +212,127 @@ static void BrowserAlphaFunc(GLenum func,GLclampf ref)
     if(same)return;
     glAlphaFunc(func,ref);browserGL.alphaFunc=func;browserGL.alphaRef=ref;browserGL.alphaKnown=true;
 }
+// The SDK's legacy renderer cleans up after every primitive, then immediately
+// re-enables the same attributes and rebinds the same shader. Keep its logical
+// cleanup and ALL attribute-pointer/uniform preparation intact. Only coalesce
+// the redundant physical WebGL transitions between adjacent draws. This is
+// deliberately not GL_UNSAFE_OPTS, which may skip shader preparation.
+EM_JS(void, BrowserInstallGLCommandCoalescing, (), {
+    if(typeof GLImmediate==="undefined" || typeof GLctx==="undefined" ||
+       !GLctx || typeof GLImmediate.createRenderer!=="function")return;
+    const gl=GLctx;
+    if(gl.__openitgCleanupCoalescing)return;
+    const use=gl.useProgram.bind(gl),enable=gl.enableVertexAttribArray.bind(gl),
+        disable=gl.disableVertexAttribArray.bind(gl);
+    const state={preparing:false,cleaning:false,program:null,programKnown:false,
+        nullPending:false,enabled:0,pending:0,programSkips:0,attribSkips:0,draws:0};
+    gl.__openitgCleanupCoalescing=state;
+    const validIndex=i=>Number.isInteger(i)&&i>=0&&i<32;
+    const flushProgram=()=>{
+        if(state.nullPending){
+            use(null);state.program=null;state.programKnown=true;state.nullPending=false;
+        }
+    };
+    state.flush=()=>{
+        flushProgram();
+        let mask=state.pending;
+        while(mask){
+            const bit=mask&-mask,i=31-Math.clz32(bit);
+            disable(i);state.enabled&=~bit;mask&=~bit;
+        }
+        state.pending=0;
+    };
+    gl.useProgram=program=>{
+        if(state.cleaning&&program===null&&state.programKnown&&state.program!==null){
+            state.nullPending=true;return;
+        }
+        if(state.preparing&&state.nullPending&&program!==null){
+            state.nullPending=false;
+            state.programSkips++;
+            if(program===state.program)return;
+        }else flushProgram();
+        use(program);state.program=program;state.programKnown=true;
+    };
+    gl.enableVertexAttribArray=i=>{
+        if(!validIndex(i)){enable(i);return;}
+        const bit=1<<i;
+        if(state.preparing&&(state.pending&bit)){
+            state.pending&=~bit;state.attribSkips++;return;
+        }
+        enable(i);state.enabled|=bit;state.pending&=~bit;
+    };
+    gl.disableVertexAttribArray=i=>{
+        if(!validIndex(i)){disable(i);return;}
+        const bit=1<<i;
+        if(state.cleaning&&(state.enabled&bit)){state.pending|=bit;return;}
+        disable(i);state.enabled&=~bit;state.pending&=~bit;
+    };
+    // A changed shader may not use all of the previous attributes. Apply
+    // any unmatched disables before the draw, not after it.
+    for(const name of ["drawArrays","drawElements","drawRangeElements",
+                       "drawArraysInstanced","drawElementsInstanced"]){
+        if(typeof gl[name]!=="function")continue;
+        const original=gl[name].bind(gl);
+        gl[name]=function(...args){state.flush();state.draws++;return original(...args);};
+    }
+    // Preserve observable state and object lifetime. In particular a
+    // screenshot or diagnostic query must see the SDK's logical cleanup.
+    for(const name of ["getParameter","getVertexAttrib","getVertexAttribOffset",
+                       "getError","readPixels","deleteProgram","linkProgram","deleteBuffer",
+                       "finish","flush"]){
+        if(typeof gl[name]!=="function")continue;
+        const original=gl[name].bind(gl);
+        gl[name]=function(...args){state.flush();return original(...args);};
+    }
+    // A uniform update outside legacy preparation must also observe null
+    // current program when cleanup has requested it.
+    for(const name of ["uniform1f","uniform2f","uniform3f","uniform4f",
+                       "uniform1i","uniform2i","uniform3i","uniform4i",
+                       "uniform1fv","uniform2fv","uniform3fv","uniform4fv",
+                       "uniform1iv","uniform2iv","uniform3iv","uniform4iv",
+                       "uniformMatrix2fv","uniformMatrix3fv","uniformMatrix4fv"]){
+        if(typeof gl[name]!=="function")continue;
+        const original=gl[name].bind(gl);
+        gl[name]=function(...args){flushProgram();return original(...args);};
+    }
+    if(typeof gl.bindVertexArray==="function"){
+        const original=gl.bindVertexArray.bind(gl);
+        gl.bindVertexArray=function(...args){
+            state.flush();state.enabled=0;return original(...args);
+        };
+    }
+    if(!GLImmediate.__openitgCleanupHook){
+        GLImmediate.__openitgCleanupHook=true;
+        const create=GLImmediate.createRenderer;
+        GLImmediate.createRenderer=function(...args){
+            const renderer=create.apply(this,args);
+            const prepare=renderer.prepare,cleanup=renderer.cleanup;
+            renderer.prepare=function(...values){
+                const current=GLctx.__openitgCleanupCoalescing;
+                if(!current)return prepare.apply(this,values);
+                current.preparing=true;
+                try{return prepare.apply(this,values);}
+                finally{current.preparing=false;}
+            };
+            renderer.cleanup=function(...values){
+                const current=GLctx.__openitgCleanupCoalescing;
+                if(!current)return cleanup.apply(this,values);
+                current.cleaning=true;
+                try{return cleanup.apply(this,values);}
+                finally{current.cleaning=false;}
+            };
+            return renderer;
+        };
+    }
+});
+EM_JS(void, BrowserFlushDeferredGL, (), {
+    if(typeof GLctx==="undefined"||!GLctx)return;
+    const state=GLctx.__openitgCleanupCoalescing;
+    if(!state)return;
+    state.flush();
+    state.lastFrame={programSkips:state.programSkips,attribSkips:state.attribSkips,draws:state.draws};
+    state.programSkips=state.attribSkips=state.draws=0;
+});
 EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flushMs,double swapMs,
     unsigned indexUploads,unsigned vertexUploads,unsigned modelDraws,unsigned cachedDraws,unsigned geometryBytes), {
     if(Module.gameScreen!=="ScreenGameplay"||
@@ -225,6 +346,12 @@ EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flu
     stats.modelDraws=(stats.modelDraws||0)+modelDraws;
     stats.cachedModelDraws=(stats.cachedModelDraws||0)+cachedDraws;
     stats.geometryBytes=geometryBytes;
+    const sdk=GLctx.__openitgCleanupCoalescing?.lastFrame;
+    if(sdk){
+        stats.sdkProgramCoalesced=(stats.sdkProgramCoalesced||0)+sdk.programSkips;
+        stats.sdkAttribCoalesced=(stats.sdkAttribCoalesced||0)+sdk.attribSkips;
+        stats.sdkDraws=(stats.sdkDraws||0)+sdk.draws;
+    }
 });
 
 // Keep the desktop GL path and the existing call sites unchanged.
@@ -1440,6 +1567,7 @@ CString RageDisplay_OGL::TryVideoMode( VideoModeParams p, bool &bNewDeviceOut )
         browserGL.reset();
         ++g_browserGeometryGeneration;
         g_browserGeometryBytes=0;
+        BrowserInstallGLCommandCoalescing();
 #endif
 		/* We have a new OpenGL context, so we have to tell our textures that
 		 * their OpenGL texture number is invalid. */
@@ -1498,6 +1626,7 @@ void RageDisplay_OGL::EndFrame()
     // with CPU geometry or state dispatch.
 #ifdef __EMSCRIPTEN__
     const double began=emscripten_get_now();
+    BrowserFlushDeferredGL();
 #endif
 	glFlush();
 #ifdef __EMSCRIPTEN__
