@@ -24,6 +24,9 @@ void Foreground::Unload()
 
 void Foreground::LoadFromSong( const Song *pSong )
 {
+	// Course gameplay reuses this actor for each song. Never retain the
+	// previous song's foreground animations or their movie decoders.
+	Unload();
         /* Song graphics can get very big; never keep them in memory. */
 	RageTextureID::TexPolicy OldPolicy = TEXTUREMAN->GetDefaultTexturePolicy();
 	TEXTUREMAN->SetDefaultTexturePolicy( RageTextureID::TEX_VOLATILE );

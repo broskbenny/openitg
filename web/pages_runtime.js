@@ -188,14 +188,14 @@ function installPrefetch(pages) {
     };
     // Share outstanding requests across startup, catalog and selection.
     // Failed or aborted requests are never treated as completed assets.
-    function loadChunk(key,signal,priority){
+    function loadChunk(key,signal,priority,timeoutMs=45000){
         if(cache.has(key))return Promise.resolve(true);
         if(inFlight.has(key))return inFlight.get(key);
         const request=(async()=>{
             const timeout=new AbortController();
             const abort=()=>timeout.abort();
             signal?.addEventListener("abort",abort,{once:true});
-            const timer=setTimeout(abort,45000);
+            const timer=setTimeout(abort,timeoutMs);
             try{
                 if(signal?.aborted)return false;
                 const r=await fetch(key,{signal:timeout.signal,priority});
@@ -403,21 +403,23 @@ function installPrefetch(pages) {
                 }
                 r.cursor=cursor;r.observed=now;
             }
-            // Keep at least four seconds of estimated audio consumption
-            // ahead, bounded by the shared 16 MiB reserve. Never prefetch an
+            // Prioritize eight chunks of main audio, then adapt to actual
+            // consumption, bounded by the shared 16 MiB reserve. Never prefetch an
             // entire oversized file merely because it was selected.
             const active=state.reads!==r.reads;
             if(active)r.lastRead=now;
             r.reads=state.reads;
             const recent=now-r.lastRead<2000;
-            const target=r.audio?Math.min(16,Math.max(4,Math.ceil(r.rate*6))):recent?4:1;
+            const target=r.primary?Math.min(16,Math.max(8,Math.ceil(r.rate*6))):
+                r.audio?Math.min(4,Math.max(1,Math.ceil(r.rate*4))):recent?4:1;
             let added=0;
             for(let index=cursor;index<=r.last&&added<target;index++){
                 const key=prefix+index+".bin";
                 if(q.reserved.has(key))continue;
-                // Audio owns the first four available slots; remaining
-                // chunks compete on estimated time to consumption.
-                const urgency=(r.audio&&added<4?-1000:0)+(index-cursor)/Math.max(.1,r.rate);
+                // Main music owns its minimum reserve; other audio gets
+                // priority over video. Remaining chunks compete by urgency.
+                const urgency=(r.primary&&added<8?-2000:r.audio&&added<1?-500:0)+
+                    (index-cursor)/Math.max(.1,r.rate);
                 const old=candidates.get(index);
                 if(!old||urgency<old.urgency)candidates.set(index,{index,key,urgency});
                 added++;
@@ -436,7 +438,9 @@ function installPrefetch(pages) {
         const run=async()=>{
             while(!signal.aborted&&pinRequest===q&&next<jobs.length){
                 const job=jobs[next++];
-                const loaded=await loadChunk(job.key,signal,"high");
+                // A hung request must not stall the rolling scheduler for 45s.
+                // Allow a 1 MiB chunk up to 6s on the supported link.
+                const loaded=await loadChunk(job.key,signal,"high",6000);
                 if(signal.aborted||pinRequest!==q)return;
                 const bytes=cache.get(job.key);
                 if(!loaded||!bytes||!pack.pin(job.slot,job.index,bytes)){
@@ -511,7 +515,7 @@ function installPrefetch(pages) {
                 request.media=media.map(p=>{
                     const [start,size]=m.files[p];
                     const first=Math.floor(start/m.chunkSize),last=Math.floor((start+size-1)/m.chunkSize);
-                    return {start,size,first,last,audio:p===audio||/\.(ogg|mp3|wav|flac)$/i.test(p),
+                    return {start,size,first,last,primary:p===audio,audio:p===audio||/\.(ogg|mp3|wav|flac)$/i.test(p),
                         cursor:first,observed:performance.now(),rate:0,reads:0,lastRead:-Infinity};
                 });
                 request.reserved=reserved;

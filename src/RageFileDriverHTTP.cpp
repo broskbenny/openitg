@@ -265,7 +265,7 @@ EM_JS(void, BrowserPagesPersist, (int type, const char *path, const char *target
 });
 
 EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
-                                     double packSize, double start, int count, void *dest, int sharedOnly, double fileStart), {
+                                     double packSize, double start, int count, void *dest, int sharedOnly, double fileStart, int *protectedRead), {
     try {
         const cache = globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks = new Map());
         const prefix = "packs/" + UTF8ToString(version) + "/";
@@ -286,6 +286,8 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
             let bytes = sharedOnly ? null : cache.get(key);
             if(!sharedOnly)pages?.noteChunkRead?.(key,bytes);
             const streamFile=sharedOnly?-1:(stream?.note(fileStart,index)??-1);
+            const protectedNow=streamFile>=0&&stream.active();
+            if(protectedNow&&protectedRead)HEAP32[protectedRead>>2]=1;
             if(!sharedOnly&&(pinned?.read(index,relative,requested,dest+done)||
                 stream?.read(index,relative,requested,dest+done))) {
                 done+=requested;
@@ -300,10 +302,14 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
                     continue;
                 }
                 if(sharedOnly)return -1;
-                if(streamFile>=0&&stream.active()) {
+                if(protectedNow) {
                     stream.fail();
                     return -1;
                 }
+                // A previously protected file may still be read by a
+                // retiring worker after the song reservation changes.
+                // Never restart synchronous network delivery for that handle.
+                if(protectedRead&&HEAP32[protectedRead>>2])return -1;
                 const started = performance.now();
                 const xhr = new XMLHttpRequest();
                 xhr.open("GET", key, false);
@@ -349,7 +355,7 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
 });
 
 int BrowserReadPagesRange(const char *version, int chunkSize, double packSize,
-                          double start, int count, void *dest, int sharedOnly = 0, double fileStart = -1)
+                          double start, int count, void *dest, int sharedOnly = 0, double fileStart = -1, int *protectedRead = NULL)
 {
     if (sharedPackBytes)
         BrowserInitSharedPack(sharedPackControl, sharedPackBytes, SHARED_PACK_SLOTS,
@@ -359,7 +365,7 @@ int BrowserReadPagesRange(const char *version, int chunkSize, double packSize,
         BrowserInitPinnedPack(pinnedPackControl,pinned,PIN_PACK_SLOTS,chunkSize,packSize,0);
     unsigned char *stream=__atomic_load_n(&streamPackBytes,__ATOMIC_ACQUIRE);
     if(stream)BrowserInitPinnedPack(streamPackControl,stream,STREAM_PACK_SLOTS,chunkSize,packSize,STREAM_PACK_FILES);
-    return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly,fileStart);
+    return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly,fileStart,protectedRead);
 }
 
 // Diagnostics-only, bounded actual pthread read. The worker must use the
@@ -777,10 +783,11 @@ class HTTPReadFile : public RageFileObj
     BrowserFilenameDB *m_db;
 	Entry m_entry;
 	int m_pos, m_blockStart;
+	int m_protectedRead;
 	vector<unsigned char> m_block;
 
 public:
-	HTTPReadFile(BrowserFilenameDB *db, const Entry &e): m_db(db), m_entry(e), m_pos(0), m_blockStart(-1) {}
+	HTTPReadFile(BrowserFilenameDB *db, const Entry &e): m_db(db), m_entry(e), m_pos(0), m_blockStart(-1), m_protectedRead(0) {}
 	int GetFileSize() const { return m_entry.size; }
 	CString GetDisplayPath() const { return m_entry.path; }
 	RageFileBasic *Copy() const { return new HTTPReadFile(*this); }
@@ -803,7 +810,7 @@ protected:
                     BrowserTraceNativeRange(m_entry.path.c_str(),start,length);
                 const int read = g_pages ?
                     (m_entry.state ? m_db->ReadPagesState(m_entry.path, start, length, &m_block[0]) :
-                     BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, g_pagesPackSize, m_entry.packOffset + start, length, &m_block[0], 0, m_entry.packOffset)) :
+                     BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, g_pagesPackSize, m_entry.packOffset + start, length, &m_block[0], 0, m_entry.packOffset, &m_protectedRead)) :
                     BrowserReadRange(m_entry.path, m_entry.state, start, length, m_entry.size, &m_block[0]);
                 if (read != length) {
 					m_blockStart = -1;

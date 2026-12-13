@@ -1337,6 +1337,8 @@ void ScreenGameplay::Update( float fDeltaTime )
     if(!m_browserMediaFailed && m_pSoundMusic && BrowserMediaFault()) {
         m_browserMediaFailed=true;
         BackOutFromGameplay();
+        m_SongBackground.Unload();
+        m_SongForeground.Unload();
         BrowserCancelCoursePreparation();
         SCREENMAN->SystemMessage("Media delivery interrupted. Score discarded; select the song to retry.");
     }
@@ -2377,6 +2379,12 @@ void ScreenGameplay::HandleScreenMessage( const ScreenMessage SM )
 	{
 #ifdef __EMSCRIPTEN__
         if(m_DancingState==STATE_OUTRO)return;
+        // The previous song is stopped and the inter-song transition has
+        // completed. Retire its media before preparing a new reservation.
+        if(!m_browserNextSongPending) {
+            m_SongBackground.Unload();
+            m_SongForeground.Unload();
+        }
         Song *next=m_apSongsQueue[(GAMESTATE->GetCourseSongIndex()+1)%m_apSongsQueue.size()];
         if(next&&!next->IsCustomSong()&&next->PrepareBrowserMedia()==0) {
             if(!m_browserNextSongPending)
