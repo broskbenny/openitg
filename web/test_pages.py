@@ -911,87 +911,119 @@ def run_course(site, output):
                     page.wait_for_function("() => openitgMenuState.choice===1",timeout=10000)
                     page.keyboard.press("Enter",delay=80)
                     page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusicCourse' && window.openitgSongChoice && !window.openitgSongChoice.transitioning && window.openitgWheelSelection",timeout=90000)
-                    for _ in range(256):
-                        wheel=page.evaluate("() => openitgWheelSelection")
-                        if wheel.get("course","").lower().endswith("/clock pair.crs"):break
-                        page.keyboard.press("Enter" if wheel["section"].casefold()=="browser verification" else "ArrowRight",delay=80)
-                        page.wait_for_timeout(350)
-                    else:raise RuntimeError("Fixed course not reachable through native wheel")
-                    page.locator("#canvas").screenshot(path=str(output/"native-course-selection.png"))
-                    link.send("Network.emulateNetworkConditions",{"offline":False,"latency":180,
-                        "downloadThroughput":768*1024,"uploadThroughput":256*1024})
-                    page.keyboard.press("Enter",delay=80)
-                    all_presses=[]
-                    result["songs"]=[]
-                    def snapshot():
-                        return page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),pinned:openitgPages.pinnedPack.snapshot(),heap:Module.HEAPU8.buffer.byteLength})")
-                    course_before=None
-                    previous_finished=None
-                    for number,name in enumerate(("clock test","clock second")):
-                        target="songs/browser verification/"+name
-                        page.wait_for_function("""target=>Module.gameScreen==='ScreenGameplay' &&
-                            openitgDiagnostics.songDir.toLowerCase().split('/').filter(Boolean).join('/')===target &&
-                            openitgDiagnostics.music>0.3""",arg=target,timeout=180000)
-                        assert page.evaluate("() => openitgDiagnostics.players.every(Boolean)")
-                        assert page.evaluate("() => openitgDiagnostics.beat")<FIRST_BEAT-0.1
-                        baseline=snapshot()
-                        if course_before is None:
-                            course_before=baseline
-                            # The next-song warm-up starts after two seconds
-                            # of native playback. Fail actual second-song
-                            # media requests, not first-song assets.
-                            delivery["armed"]=True
-                        else:
-                            result["transition_wall_ms"]=round((time.monotonic()-previous_finished)*1000)
-                        assert baseline["io"]["songPreparation"]["ready"],baseline
-                        page.locator("#canvas").screenshot(path=str(output/f"native-course-song-{number+1}.png"))
-                        page.evaluate("() => {window.fixtureKeys=[];window.fixturePresses=[];}")
-                        for beat in range(FIRST_BEAT,FIRST_BEAT+TAP_COUNT):
-                            page.wait_for_function("""beat=>{
-                                const d=openitgDiagnostics;
-                                if(d.screen!=='ScreenGameplay'||d.beat<beat-0.04)return false;
-                                const direction=beat%4,stamp=performance.now();
-                                const emit=(type,code)=>document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}));
-                                for(const code of fixtureKeys)emit("keyup",code);
-                                window.fixtureKeys=[["ArrowLeft","ArrowDown","ArrowUp","ArrowRight"][direction],
-                                    ["Numpad4","Numpad2","Numpad8","Numpad6"][direction]];
-                                for(const code of fixtureKeys)emit("keydown",code);
-                                fixturePresses.push({beat,stamp,observedBeat:d.beat});
-                                return true;
-                            }""",arg=beat,timeout=20000)
-                        page.wait_for_timeout(150)
-                        page.evaluate("() => {for(const code of fixtureKeys)document.dispatchEvent(new KeyboardEvent('keyup',{code,bubbles:true}));}")
-                        presses=page.evaluate("() => fixturePresses")
-                        assert len(presses)==TAP_COUNT
-                        all_presses.extend(presses)
-                        end=snapshot()
-                        d=page.evaluate("() => openitgDiagnostics")
-                        assert d["hits"]==[TAP_COUNT*(number+1)]*2,d
-                        assert end["audio"]["missing"]==baseline["audio"]["missing"],(baseline,end)
-                        assert end["audio"]["sourceUnderruns"]==baseline["audio"]["sourceUnderruns"],(baseline,end)
-                        assert end["io"]["mainGameplayMisses"]==course_before["io"]["mainGameplayMisses"],end
-                        assert end["shared"]["workerNetworkMisses"]==course_before["shared"]["workerNetworkMisses"],end
-                        assert end["heap"]<=256*1024*1024,end
-                        result["songs"].append({"dir":target,"hits":d["hits"],"scores":d["scores"],
-                            "before":baseline,"after":end})
-                        if number==0:
-                            warm=end["io"].get("courseWarmup",{})
-                            assert warm.get("dir")=="songs/browser verification/clock second",warm
-                            assert warm.get("ready") and warm.get("loadedChunks",0)>0 and warm.get("failures",0)>0,warm
-                            result["next_song_warmup"]=warm
-                            previous_finished=time.monotonic()
-                    page.wait_for_function("() => openitgDiagnostics.screen.startsWith('ScreenEvaluation')",timeout=60000)
-                    engine=page.evaluate("() => openitgDiagnostics")
-                    assert engine["hits"]==[2*TAP_COUNT]*2 and min(engine["scores"])>0,engine
-                    result["judgment_latency"]=check_judgments(engine,all_presses,2*TAP_COUNT)
-                    result["exact_scores"]=check_course_scores(engine,all_presses,
-                        [song["scores"] for song in result["songs"]])
-                    result["failed_delivery_attempts"]=delivery["attempts"][:]
-                    assert delivery["attempts"],"No inter-song pack outage was exercised"
-                    # Match the settled native evaluation capture used for single songs.
-                    page.wait_for_timeout(3500)
-                    page.locator("#canvas").screenshot(path=str(output/"native-course-evaluation.png"))
-                    assert not errors,errors
+                    def play_course(report,round_dir,inject_outage):
+                        round_dir.mkdir(parents=True,exist_ok=True)
+                        failure_offset=len(delivery["attempts"])
+                        for _ in range(256):
+                            wheel=page.evaluate("() => openitgWheelSelection")
+                            if wheel.get("course","").lower().endswith("/clock pair.crs"):break
+                            page.keyboard.press("Enter" if wheel["section"].casefold()=="browser verification" else "ArrowRight",delay=80)
+                            page.wait_for_timeout(350)
+                        else:raise RuntimeError("Fixed course not reachable through native wheel")
+                        page.locator("#canvas").screenshot(path=str(round_dir/"native-course-selection.png"))
+                        link.send("Network.emulateNetworkConditions",{"offline":False,"latency":180,
+                            "downloadThroughput":768*1024,"uploadThroughput":256*1024})
+                        page.keyboard.press("Enter",delay=80)
+                        all_presses=[]
+                        report["songs"]=[]
+                        def snapshot():
+                            return page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),pinned:openitgPages.pinnedPack.snapshot(),heap:Module.HEAPU8.buffer.byteLength})")
+                        course_before=None
+                        previous_finished=None
+                        for number,name in enumerate(("clock test","clock second")):
+                            target="songs/browser verification/"+name
+                            page.wait_for_function("""target=>Module.gameScreen==='ScreenGameplay' &&
+                                openitgDiagnostics.songDir.toLowerCase().split('/').filter(Boolean).join('/')===target &&
+                                openitgDiagnostics.music>0.3""",arg=target,timeout=180000)
+                            assert page.evaluate("() => openitgDiagnostics.players.every(Boolean)")
+                            assert page.evaluate("() => openitgDiagnostics.beat")<FIRST_BEAT-0.1
+                            baseline=snapshot()
+                            if course_before is None:
+                                course_before=baseline
+                                # The next-song warm-up starts after two seconds
+                                # of native playback. Fail actual second-song
+                                # media requests, not first-song assets.
+                                if inject_outage:delivery["armed"]=True
+                            else:
+                                report["transition_wall_ms"]=round((time.monotonic()-previous_finished)*1000)
+                            assert baseline["io"]["songPreparation"]["ready"],baseline
+                            page.locator("#canvas").screenshot(path=str(round_dir/f"native-course-song-{number+1}.png"))
+                            page.evaluate("() => {window.fixtureKeys=[];window.fixturePresses=[];}")
+                            for beat in range(FIRST_BEAT,FIRST_BEAT+TAP_COUNT):
+                                page.wait_for_function("""beat=>{
+                                    const d=openitgDiagnostics;
+                                    if(d.screen!=='ScreenGameplay'||d.beat<beat-0.04)return false;
+                                    const direction=beat%4,stamp=performance.now();
+                                    const emit=(type,code)=>document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}));
+                                    for(const code of fixtureKeys)emit("keyup",code);
+                                    window.fixtureKeys=[["ArrowLeft","ArrowDown","ArrowUp","ArrowRight"][direction],
+                                        ["Numpad4","Numpad2","Numpad8","Numpad6"][direction]];
+                                    for(const code of fixtureKeys)emit("keydown",code);
+                                    fixturePresses.push({beat,stamp,observedBeat:d.beat});
+                                    return true;
+                                }""",arg=beat,timeout=20000)
+                            page.wait_for_timeout(150)
+                            page.evaluate("() => {for(const code of fixtureKeys)document.dispatchEvent(new KeyboardEvent('keyup',{code,bubbles:true}));}")
+                            presses=page.evaluate("() => fixturePresses")
+                            assert len(presses)==TAP_COUNT
+                            all_presses.extend(presses)
+                            end=snapshot()
+                            d=page.evaluate("() => openitgDiagnostics")
+                            assert d["hits"]==[TAP_COUNT*(number+1)]*2,d
+                            assert end["audio"]["missing"]==baseline["audio"]["missing"],(baseline,end)
+                            assert end["audio"]["sourceUnderruns"]==baseline["audio"]["sourceUnderruns"],(baseline,end)
+                            assert end["io"]["mainGameplayMisses"]==course_before["io"]["mainGameplayMisses"],end
+                            assert end["shared"]["workerNetworkMisses"]==course_before["shared"]["workerNetworkMisses"],end
+                            assert end["heap"]<=256*1024*1024,end
+                            report["songs"].append({"dir":target,"hits":d["hits"],"scores":d["scores"],
+                                "before":baseline,"after":end})
+                            if number==0:
+                                warm=end["io"].get("courseWarmup",{})
+                                assert warm.get("dir")=="songs/browser verification/clock second",warm
+                                assert warm.get("ready"),warm
+                                if inject_outage:
+                                    assert warm.get("loadedChunks",0)>0 and warm.get("failures",0)>0,warm
+                                else:
+                                    assert warm.get("loadedChunks",0)+warm.get("reusedChunks",0)>0,warm
+                                report["next_song_warmup"]=warm
+                                previous_finished=time.monotonic()
+                        page.wait_for_function("() => openitgDiagnostics.screen.startsWith('ScreenEvaluation')",timeout=60000)
+                        engine=page.evaluate("() => openitgDiagnostics")
+                        assert engine["hits"]==[2*TAP_COUNT]*2 and min(engine["scores"])>0,engine
+                        report["judgment_latency"]=check_judgments(engine,all_presses,2*TAP_COUNT)
+                        report["exact_scores"]=check_course_scores(engine,all_presses,
+                            [song["scores"] for song in report["songs"]])
+                        report["failed_delivery_attempts"]=delivery["attempts"][failure_offset:]
+                        if inject_outage:assert report["failed_delivery_attempts"],"No inter-song pack outage was exercised"
+                        # Match the settled native evaluation capture used for single songs.
+                        page.wait_for_timeout(3500)
+                        page.locator("#canvas").screenshot(path=str(round_dir/"native-course-evaluation.png"))
+                        assert not errors,errors
+                        report["evaluation_heap_bytes"]=page.evaluate("() => Module.HEAPU8.buffer.byteLength")
+                        assert report["evaluation_heap_bytes"]<=256*1024*1024,report["evaluation_heap_bytes"]
+                        report["passed"]=True
+                    first={}
+                    time_origin=page.evaluate("() => performance.timeOrigin")
+                    play_course(first,output,True)
+                    result.update({k:v for k,v in first.items() if k!="passed"})
+                    result["repeated_courses"]=[]
+                    # In native Event Mode, evaluation returns directly to
+                    # the course wheel. Repeat without page navigation,
+                    # cache clearing, debug setters or new Wasm instances.
+                    for attempt in (2,3):
+                        page.keyboard.press("Enter",delay=80)
+                        page.wait_for_function("""() => Module.gameScreen==='ScreenSelectMusicCourse' &&
+                            window.openitgSongChoice && !window.openitgSongChoice.transitioning &&
+                            !window.openitgSongChoice.chosen && window.openitgWheelSelection""",timeout=60000)
+                        assert page.evaluate("() => performance.timeOrigin")==time_origin
+                        repeat={"attempt":attempt}
+                        result["repeated_courses"].append(repeat)
+                        play_course(repeat,output/f"repeat-{attempt}",False)
+                        assert repeat["evaluation_heap_bytes"]<=first["evaluation_heap_bytes"]+16*1024*1024,repeat["evaluation_heap_bytes"]
+                        print("Repeated native course:",json.dumps({"attempt":attempt,"scores":repeat["exact_scores"],
+                            "heap":repeat["evaluation_heap_bytes"],"transition_ms":repeat["transition_wall_ms"],
+                            "warmup":repeat["next_song_warmup"]}),flush=True)
+                    result["same_session"]=True
                     result["passed"]=True
                     print("Native course acceptance:",json.dumps(result),flush=True)
                 finally:
