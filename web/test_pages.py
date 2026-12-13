@@ -765,10 +765,15 @@ def run_deployed(site, output, url, expected_songs=None):
 def run_course(site, output):
     """Use actual native menus, course wheel, transition and score handlers."""
     output.mkdir(parents=True,exist_ok=True)
+    manifest=json.loads((site/"demo-manifest.json").read_text())
+    start,size=manifest["files"]["Songs/Browser Verification/Clock Second/second.wav"]
+    first,last=start//manifest["chunkSize"],(start+size-1)//manifest["chunkSize"]
     delivery={"armed":False,"until":0.0,"attempts":[]}
     class CourseHost(SimpleHTTPRequestHandler):
         def do_GET(self):
-            if "/packs/" in self.path:
+            path=self.path.split("?",1)[0]
+            key=path.rsplit("/",1)[-1][:-4]
+            if "/packs/" in path and path.endswith(".bin") and key.isdigit() and first<=int(key)<=last:
                 if delivery["armed"]:
                     delivery["armed"]=False
                     delivery["until"]=time.monotonic()+2
@@ -824,6 +829,7 @@ def run_course(site, output):
                     def snapshot():
                         return page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),pinned:openitgPages.pinnedPack.snapshot(),heap:Module.HEAPU8.buffer.byteLength})")
                     course_before=None
+                    previous_finished=None
                     for number,name in enumerate(("clock test","clock second")):
                         target="songs/browser verification/"+name
                         page.wait_for_function("""target=>Module.gameScreen==='ScreenGameplay' &&
@@ -832,7 +838,14 @@ def run_course(site, output):
                         assert page.evaluate("() => openitgDiagnostics.players.every(Boolean)")
                         assert page.evaluate("() => openitgDiagnostics.beat")<FIRST_BEAT-0.1
                         baseline=snapshot()
-                        if course_before is None:course_before=baseline
+                        if course_before is None:
+                            course_before=baseline
+                            # The next-song warm-up starts after two seconds
+                            # of native playback. Fail actual second-song
+                            # media requests, not first-song assets.
+                            delivery["armed"]=True
+                        else:
+                            result["transition_wall_ms"]=round((time.monotonic()-previous_finished)*1000)
                         assert baseline["io"]["songPreparation"]["ready"],baseline
                         page.locator("#canvas").screenshot(path=str(output/f"native-course-song-{number+1}.png"))
                         page.evaluate("() => {window.fixtureKeys=[];window.fixturePresses=[];}")
@@ -864,9 +877,11 @@ def run_course(site, output):
                         assert end["heap"]<=256*1024*1024,end
                         result["songs"].append({"dir":target,"hits":d["hits"],"before":baseline,"after":end})
                         if number==0:
-                            # Fail the first new pack request during actual
-                            # second-song preparation and allow retry.
-                            delivery["armed"]=True
+                            warm=end["io"].get("courseWarmup",{})
+                            assert warm.get("dir")=="songs/browser verification/clock second",warm
+                            assert warm.get("ready") and warm.get("loadedChunks",0)>0 and warm.get("failures",0)>0,warm
+                            result["next_song_warmup"]=warm
+                            previous_finished=time.monotonic()
                     page.wait_for_function("() => openitgDiagnostics.screen.startsWith('ScreenEvaluation')",timeout=60000)
                     engine=page.evaluate("() => openitgDiagnostics")
                     assert engine["hits"]==[2*TAP_COUNT]*2 and min(engine["scores"])>0,engine

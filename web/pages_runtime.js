@@ -317,7 +317,7 @@ function installPrefetch(pages) {
     // Reserve only a confirmed song, never a library sweep. Song assets
     // use an independently bounded non-evictable shared Wasm reservation.
     // Requests share the same in-flight table as the ordinary cache.
-    let pinRequest=null, screenRequest=null;
+    let pinRequest=null, screenRequest=null, courseWarmup=null;
     const residentSlots=Array(32).fill(null);
     const screenPlan=m.screenChunks||{};
     const screenKeys=name=>Array.isArray(screenPlan[name])?
@@ -374,13 +374,70 @@ function installPrefetch(pages) {
         return files;
     };
     pages.hasSongPlan=song=>pinRequest?.dir===normalize(song);
+    pages.cancelCourseWarmup=()=>{
+        if(courseWarmup)courseWarmup.controller.abort();
+        courseWarmup=null;
+    };
     pages.cancelSong=()=>{
+        pages.cancelCourseWarmup();
         if(pinRequest){
             pinRequest.controller.abort();
             clearTimeout(pinRequest.streamTimer);
         }
         pinRequest=null;
         pages.streamPack?.cancel();
+    };
+    // Course look-ahead borrows only unused fixed slots. Do not fetch
+    // speculatively while active music/video depends on the rolling reserve.
+    // The following native prepareSong call still validates all dependencies.
+    pages.warmCourseNext=(song,music,chart)=>{
+        const current=pinRequest,dir=normalize(song),pack=pages.pinnedPack;
+        if(!current?.ready||!current.full||current.media||!pack||!dir||
+           dir===current.dir||Module.gameScreen!=="ScreenGameplay")return;
+        if(courseWarmup?.dir===dir)return;
+        pages.cancelCourseWarmup();
+        const occupied=new Set(current.slots),currentKeys=new Set(current.keys);
+        const spare=residentSlots.map((key,slot)=>({key,slot})).filter(s=>!occupied.has(s.slot));
+        const graphics=findFiles(song).filter(p=>/\.(png|jpe?g|gif|bmp)$/i.test(p));
+        const keys=[...new Set([...indices(findFiles(chart),2),
+            ...indices(findFiles(music),8),...indices(graphics,2)])]
+            .filter(key=>!currentKeys.has(key)).slice(0,Math.min(8,spare.length));
+        if(!keys.length)return;
+        // Assign existing matching slots first, then unused slots. Never
+        // overwrite a slot assigned to another chunk of this warm-up.
+        const jobs=keys.map(key=>({key,slot:spare.find(s=>s.key===key)?.slot??-1}));
+        const assigned=new Set(jobs.filter(j=>j.slot>=0).map(j=>j.slot));
+        for(const job of jobs)if(job.slot<0){
+            job.slot=spare.find(s=>!assigned.has(s.slot)).slot;
+            assigned.add(job.slot);
+        }
+        const q=courseWarmup={dir,controller:new AbortController()};
+        const signal=q.controller.signal,started=performance.now();
+        const row=io.courseWarmup={dir,requiredChunks:jobs.length,loadedChunks:0,
+            reusedChunks:0,failures:0,ready:false,elapsedMs:0};
+        const valid=()=>!signal.aborted&&courseWarmup===q&&pinRequest===current&&
+            Module.gameScreen==="ScreenGameplay";
+        (async()=>{
+            for(const job of jobs){
+                const index=Number(job.key.slice(prefix.length,-4));
+                if(!valid())return;
+                if(pack.has(job.slot,index)){row.reusedChunks++;continue;}
+                while(valid()){
+                    const loaded=await loadChunk(job.key,signal,"low",6000);
+                    if(!valid())return;
+                    const bytes=cache.get(job.key);
+                    if(loaded&&bytes&&pack.pin(job.slot,index,bytes)){
+                        residentSlots[job.slot]=job.key;
+                        row.loadedChunks++;
+                        break;
+                    }
+                    row.failures++;
+                    await new Promise(resolve=>setTimeout(resolve,500));
+                }
+                if(!valid())return;
+            }
+            row.ready=true;row.elapsedMs=performance.now()-started;
+        })().catch(error=>console.warn("Course warm-up failed",error));
     };
     // Shared rolling slots follow actual read cursors. Reserve audio first;
     // inactive video gets a small startup allowance, not a fixed partition.
@@ -579,6 +636,7 @@ function installPrefetch(pages) {
     };
     pages.prioritize=(screen,song)=>{
         cancel();
+        if(screen!=="ScreenGameplay")pages.cancelCourseWarmup();
         if(pinRequest&&(pinRequest.media||!pinRequest.ready)&&screen!=="ScreenStage"&&screen!=="ScreenGameplay"&&screen!=="ScreenBranchStage"&&
             (screen!=="ScreenSelectMusic"||normalize(song||"")!==pinRequest.dir))
             pages.cancelSong();

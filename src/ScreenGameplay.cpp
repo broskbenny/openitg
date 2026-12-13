@@ -35,6 +35,10 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 EM_JS(void, BrowserCancelCoursePreparation, (), { globalThis.openitgPages?.cancelSong?.(); });
+EM_JS(void, BrowserCancelCourseWarmup, (), { globalThis.openitgPages?.cancelCourseWarmup?.(); });
+EM_JS(void, BrowserWarmCourseNext, (const char *dir, const char *music, const char *chart), {
+    globalThis.openitgPages?.warmCourseNext?.(UTF8ToString(dir),UTF8ToString(music),UTF8ToString(chart));
+});
 EM_JS(int, BrowserMediaFault, (), { return globalThis.openitgPages?.streamPack?.fault()?1:0; });
 #endif
 
@@ -1442,6 +1446,21 @@ void ScreenGameplay::Update( float fDeltaTime )
 		return;
 
 #ifdef __EMSCRIPTEN__
+    // Prepare the resolved next course entry without changing the active
+    // song or native score/timing state. JS admits this only when all
+    // active media is protected and spare fixed slots are available.
+    if(!m_browserNextSongPending && !m_bPaused && m_DancingState==STATE_DANCING &&
+       GAMESTATE->IsCourseMode() && !IsLastSong() && !m_apSongsQueue.empty() &&
+       GAMESTATE->m_fMusicSeconds>=2.0f) {
+        const int index=GAMESTATE->GetCourseSongIndex()+1;
+        if(index!=m_browserNextWarmIndex) {
+            m_browserNextWarmIndex=index;
+            Song *next=m_apSongsQueue[index%m_apSongsQueue.size()];
+            if(next&&!next->IsCustomSong())
+                BrowserWarmCourseNext(next->GetSongDir().c_str(),next->GetMusicPath().c_str(),
+                    next->GetCacheFilePath().c_str());
+        }
+    }
     if(m_browserNextSongPending) {
         // Old music has already stopped. Keep native transitions/input alive,
         // but do not count the download interval as played or survived time.
@@ -1970,6 +1989,7 @@ void ScreenGameplay::SendCrossedMessages()
 void ScreenGameplay::BackOutFromGameplay()
 {
 #ifdef __EMSCRIPTEN__
+    BrowserCancelCourseWarmup();
     if(m_browserNextSongPending) {
         m_browserNextSongPending=false;
         BrowserCancelCoursePreparation();
