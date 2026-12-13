@@ -392,15 +392,21 @@ function installPrefetch(pages) {
             q.streamConfigured=true;
         }
         const now=performance.now(),cursors=pack.cursors(),candidates=new Map();
+        const playing=Module.gameScreen==="ScreenGameplay";
         for(let i=0;i<q.media.length;i++){
             const r=q.media[i],state=cursors[i];
             if(!state)continue;
             const cursor=Math.max(r.first,Math.min(r.last,state.index));
+            if(!playing)r.rate=0;
             if(cursor!==r.cursor){
-                if(cursor>r.cursor){
-                    const rate=(cursor-r.cursor)/Math.max(.05,(now-r.observed)/1000);
+                // Decoder probes and preview seeks are not sustained
+                // consumption. A seek updates location but must not
+                // inflate the next read-ahead window.
+                const interval=(now-r.observed)/1000;
+                if(playing&&cursor===r.cursor+1&&interval>=.1){
+                    const rate=1/interval;
                     r.rate=r.rate?0.7*r.rate+0.3*rate:rate;
-                }
+                }else if(cursor!==r.cursor+1)r.rate=0;
                 r.cursor=cursor;r.observed=now;
             }
             // Prioritize eight chunks of main audio, then adapt to actual
@@ -483,11 +489,19 @@ function installPrefetch(pages) {
             // possible. Larger songs must not evict their own stage assets.
             // Reserve route, chart, decoder headers/tails and non-streamed
             // explicit references before filling remaining slots with media.
-            const keys=union.length<=32?union:unique([
-                ...routeKeys,...chartKeys,...headTail(audioKeys,8),
-                ...indices(referenceFiles.filter(p=>!streamed(p)),2049),
-                ...referenceFiles.filter(streamed).flatMap(p=>headTail(indices([p],2049),3)),
-                ...allKeys]).slice(0,32);
+            // Do not fill spare fixed slots with an oversized file's
+            // body. The rolling reservation owns that data. Keep every
+            // non-media dependency and decoder-critical head/tail chunks.
+            const mediaFiles=unique([audio,...referenceFiles.filter(streamed),...songFiles.filter(streamed)]);
+            const staticFiles=unique([...referenceFiles,...songFiles]).filter(p=>!streamed(p)&&p!==audio);
+            const fixed=unique([...routeKeys,...chartKeys,...indices(staticFiles,2049),
+                ...headTail(audioKeys,8),
+                ...mediaFiles.filter(p=>p!==audio).flatMap(p=>headTail(indices([p],2049),3))]);
+            if(union.length>32&&fixed.length>32){
+                console.error("Selected media and static dependencies exceed fixed reservation");
+                return -1;
+            }
+            const keys=union.length<=32?union:fixed;
             const reserved=new Set(keys);
             const full=allKeys.every(key=>reserved.has(key));
             // Retain shared dependencies and prefer unused slots. A normal
@@ -502,8 +516,7 @@ function installPrefetch(pages) {
             const request=pinRequest={dir,keys,slots,full,ready:false,running:false,retry:0,
                 controller:new AbortController(),started:performance.now(),
                 fetched:0,reused:0,failures:0,streamTimer:null};
-            const media=unique([audio,...referenceFiles.filter(streamed),...songFiles.filter(streamed)])
-                .filter(p=>indices([p],2049).some(key=>!reserved.has(key)));
+            const media=mediaFiles.filter(p=>indices([p],2049).some(key=>!reserved.has(key)));
             if(media.length){
                 if(!Module._OpenITGPrepareStreamPack?.()||!pages.streamPack){
                     pages.cancelSong();return -1;

@@ -18,6 +18,9 @@ struct lua_State;
 #include "Difficulty.h"
 #include "Course.h"
 #include "ThemeMetric.h"
+#ifdef __EMSCRIPTEN__
+#include <map>
+#endif
 
 class SongManager
 {
@@ -123,6 +126,12 @@ protected:
             kind(k), path(p), group(g) {}
     };
     vector<BrowserLibraryTask> m_browserLibraryTasks;
+    struct BrowserGroupLess {
+        bool operator()(const CString &a, const CString &b) const { return a.CompareNoCase(b)<0; }
+    };
+    // Only used while reading the fixed courses, after all song folders
+    // and group symlinks are loaded. Preserve the native first-match order.
+    std::map<CString, vector<Song*>, BrowserGroupLess> m_browserCourseGroups;
     unsigned m_browserLibraryNext, m_browserGroupStart;
     bool m_browserLibraryPending;
 #endif

@@ -89,6 +89,7 @@ void SongManager::BeginBrowserLibrary()
 {
     ASSERT(m_pSongs.empty() && m_pCourses.empty());
     m_browserLibraryTasks.clear();
+    m_browserCourseGroups.clear();
     m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::Discover));
     m_browserLibraryNext=m_browserGroupStart=0;
     m_browserLibraryPending=true;
@@ -145,6 +146,14 @@ bool SongManager::AdvanceBrowserLibrary()
         m_browserGroupStart=m_pSongs.size();
         break;
     case BrowserLibraryTask::DiscoverCourses: {
+        // The catalog has finished loading its songs. Most fixed CRS
+        // entries specify a group, often absent from this user's library.
+        // Index actual songs rather than repeatedly scanning all 1000+
+        // songs for each missing entry. Use the same case comparison and
+        // insertion order as Song::Matches.
+        m_browserCourseGroups.clear();
+        for(unsigned i=0;i<m_pSongs.size();++i)
+            m_browserCourseGroups[m_pSongs[i]->m_sGroupName].push_back(m_pSongs[i]);
         m_sCourseGroupNames.clear();
         CStringArray courses;
         GetDirListing(COURSES_DIR+"*.crs",courses,false,true);
@@ -171,6 +180,7 @@ bool SongManager::AdvanceBrowserLibrary()
     }
     case BrowserLibraryTask::Autogen:
         InitAutogenCourses();
+        m_browserCourseGroups.clear();
         break;
     }
     BrowserCatalogTaskEnd();
@@ -615,6 +625,9 @@ void SongManager::PreloadSongImages()
 void SongManager::FreeSongs()
 {
 	LOG->Trace( "SongManager::FreeSongs" );
+#ifdef __EMSCRIPTEN__
+    m_browserCourseGroups.clear();
+#endif
 
 	m_sSongGroupNames.clear();
 	m_sSongGroupBannerPaths.clear();
@@ -1437,6 +1450,16 @@ Song *SongManager::FindSong( CString sPath )
 
 Song *SongManager::FindSong( CString sGroup, CString sSong )
 {
+#ifdef __EMSCRIPTEN__
+    if(!sGroup.empty() && !m_browserCourseGroups.empty()) {
+        const auto group=m_browserCourseGroups.find(sGroup);
+        if(group==m_browserCourseGroups.end())return NULL;
+        const vector<Song*> &songs=group->second;
+        for(unsigned i=0;i<songs.size();++i)
+            if(songs[i]->Matches(sGroup,sSong))return songs[i];
+        return NULL;
+    }
+#endif
 	// foreach song
 	for( unsigned i = 0; i < m_pSongs.size(); i++ )
 	{

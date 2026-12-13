@@ -472,7 +472,18 @@ def run_oversized_exhaustion(site, output):
                     # Keep the music playing without a synthetic fault or
                     # clearing any cache. Native reserve depletion must
                     # trigger the existing cancellation path before EOF.
-                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=90000)
+                    try:
+                        page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=90000)
+                    except Exception:
+                        result["exhaustion_failure"]=page.evaluate("""() => ({
+                            screen:Module.gameScreen,music:window.openitgDiagnostics?.music,
+                            cursor:openitgPages.streamPack?.cursors(),tags:openitgPages.streamPack?.tags(),
+                            fault:openitgPages.streamPack?.fault(),io:openitgPerformance.io,
+                            audio:openitgAudio.snapshot(),heap:Module.HEAPU8.buffer.byteLength})""")
+                        result["blocked_requests"]=delivery["attempts"][:]
+                        page.locator("#canvas").screenshot(path=str(output/"failure.png"),timeout=5000)
+                        print("Oversized exhaustion failure:",json.dumps(result),flush=True)
+                        raise
                     result["abort_ms"]=round((time.monotonic()-started)*1000)
                     result["blocked_requests"]=delivery["attempts"][:]
                     result["after"]=page.evaluate("() => ({recent:openitgDiagnostics.profileRecent,heap:Module.HEAPU8.buffer.byteLength,io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),screens:openitgDiagnostics.screens})")
