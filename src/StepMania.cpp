@@ -1708,11 +1708,13 @@ EM_JS(void, BrowserDiagnosticsFrame, (const char *name, int p1, int p2, double m
     d.songDir = UTF8ToString(songDir);
     d.frames++;
 });
-EM_JS(void, BrowserDiagnosticsJudgment, (int player, int hits, double stamp, double age), {
+EM_JS(void, BrowserDiagnosticsJudgment, (int player, int hits, double stamp, double age,
+    const char *grade, int score, int roundTo, int marvelous, int courseIndex), {
     const d=globalThis.openitgDiagnostics;
     if(!d)return;
     const rows=d.judgments||(d.judgments=[]);
-    rows.push({player,hits,stamp,age});
+    rows.push({player,hits,stamp,age,grade:UTF8ToString(grade),score,roundTo,
+        marvelous:!!marvelous,courseIndex});
     if(rows.length>512)rows.shift();
 });
 static int BrowserJudgedHits(PlayerNumber player)
@@ -1824,13 +1826,30 @@ static void HandleInputEvents(float fDeltaTime)
             StyleI.IsValid()&&SCREENMAN->GetTopScreen()&&
             SCREENMAN->GetTopScreen()->GetName()=="ScreenGameplay";
         const int before=measure?BrowserJudgedHits(StyleI.player):0;
+        int previousGrades[TNS_MARVELOUS+1];
+        if(measure) {
+            const PlayerStageStats &stats=STATSMAN->m_CurStageStats.m_player[StyleI.player];
+            for(int j=TNS_GOOD;j<=TNS_MARVELOUS;++j)previousGrades[j]=stats.iTapNoteScores[j];
+        }
 #endif
 		SCREENMAN->Input( DeviceI, type, GameI, MenuI, StyleI );
 #ifdef __EMSCRIPTEN__
         if(measure) {
             const int delta=BrowserJudgedHits(StyleI.player)-before;
-            if(delta>0)BrowserDiagnosticsJudgment(int(StyleI.player),delta,
-                DeviceI.ts.m_secs*1000.0+DeviceI.ts.m_us/1000.0,DeviceI.ts.Ago()*1000.0);
+            if(delta>0) {
+                const PlayerStageStats &stats=STATSMAN->m_CurStageStats.m_player[StyleI.player];
+                const char *grade="multiple";
+                if(delta==1) {
+                    if(stats.iTapNoteScores[TNS_MARVELOUS]>previousGrades[TNS_MARVELOUS])grade="marvelous";
+                    else if(stats.iTapNoteScores[TNS_PERFECT]>previousGrades[TNS_PERFECT])grade="perfect";
+                    else if(stats.iTapNoteScores[TNS_GREAT]>previousGrades[TNS_GREAT])grade="great";
+                    else grade="good";
+                }
+                BrowserDiagnosticsJudgment(int(StyleI.player),delta,
+                    DeviceI.ts.m_secs*1000.0+DeviceI.ts.m_us/1000.0,DeviceI.ts.Ago()*1000.0,
+                    grade,stats.iScore,PREFSMAN->m_ScoringType==PrefsManager::SCORING_5TH?5:1,
+                    GAMESTATE->ShowMarvelous(),GAMESTATE->IsCourseMode()?GAMESTATE->GetCourseSongIndex():-1);
+            }
         }
 #endif
 	}

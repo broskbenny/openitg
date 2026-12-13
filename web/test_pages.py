@@ -528,6 +528,48 @@ def check_judgments(engine, presses, tap_count=TAP_COUNT):
             "scope":"synthetic input timestamp to native scoring handler completion"}
 
 
+def check_course_scores(engine, presses, intermediate):
+    """Independently reproduce MAX2/5th Nonstop integer scoring from native grades.
+
+    The two fixed charts have exactly TAP_COUNT single-note rows each,
+    no holds or mines. Check every score update, not merely a positive total.
+    """
+    rows=[r for r in engine["judgments"] if r["stamp"]>=presses[0]["stamp"]-1]
+    expected_total=100_000_000
+    denominator=TAP_COUNT*(TAP_COUNT+1)//2
+    checks=[]
+    for player in (0,1):
+        score=remainder=0
+        actual=[r for r in rows if r["player"]==player]
+        assert len(actual)==2*TAP_COUNT,actual
+        for song_index in (0,1):
+            # Two songs have relative weights 1:2; integer division leaves
+            # one final point to reconcile at the final perfect/marvelous.
+            maximum=expected_total*(song_index+1)//3
+            base=maximum//10
+            bonus=maximum
+            grades=actual[song_index*TAP_COUNT:(song_index+1)*TAP_COUNT]
+            for note,row in enumerate(grades,1):
+                assert row["hits"]==1 and row["courseIndex"]==song_index,row
+                assert row["roundTo"] in (1,5),row
+                grade=row["grade"]
+                points={"marvelous":10,"perfect":9 if row["marvelous"] else 10,
+                        "great":5,"good":0}[grade]
+                score+=points*base*note//denominator
+                bonus-=10*base*note//denominator
+                if note==TAP_COUNT and grade in ("marvelous","perfect"):
+                    score+=bonus
+                    if song_index==1:score+=expected_total-expected_total//3-expected_total*2//3
+                score+=remainder
+                remainder=score%row["roundTo"]
+                score-=remainder
+                assert score==row["score"],(player,song_index,note,score,row)
+            assert score==intermediate[song_index][player],(song_index,score,intermediate)
+        assert score==engine["scores"][player],(player,score,engine["scores"])
+        checks.append({"player":player,"score":score,"judged_rows":len(actual)})
+    return checks
+
+
 def run_deployed(site, output, url, expected_songs=None):
     """Test the exact HTTPS Pages release, not a local imitation of it.
 
@@ -875,7 +917,8 @@ def run_course(site, output):
                         assert end["io"]["mainGameplayMisses"]==course_before["io"]["mainGameplayMisses"],end
                         assert end["shared"]["workerNetworkMisses"]==course_before["shared"]["workerNetworkMisses"],end
                         assert end["heap"]<=256*1024*1024,end
-                        result["songs"].append({"dir":target,"hits":d["hits"],"before":baseline,"after":end})
+                        result["songs"].append({"dir":target,"hits":d["hits"],"scores":d["scores"],
+                            "before":baseline,"after":end})
                         if number==0:
                             warm=end["io"].get("courseWarmup",{})
                             assert warm.get("dir")=="songs/browser verification/clock second",warm
@@ -886,8 +929,12 @@ def run_course(site, output):
                     engine=page.evaluate("() => openitgDiagnostics")
                     assert engine["hits"]==[2*TAP_COUNT]*2 and min(engine["scores"])>0,engine
                     result["judgment_latency"]=check_judgments(engine,all_presses,2*TAP_COUNT)
+                    result["exact_scores"]=check_course_scores(engine,all_presses,
+                        [song["scores"] for song in result["songs"]])
                     result["failed_delivery_attempts"]=delivery["attempts"][:]
                     assert delivery["attempts"],"No inter-song pack outage was exercised"
+                    # Match the settled native evaluation capture used for single songs.
+                    page.wait_for_timeout(3500)
                     page.locator("#canvas").screenshot(path=str(output/"native-course-evaluation.png"))
                     assert not errors,errors
                     result["passed"]=True
