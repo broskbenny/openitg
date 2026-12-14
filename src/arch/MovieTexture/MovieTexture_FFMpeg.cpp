@@ -452,7 +452,7 @@ void MovieTexture_FFMpeg::DecoderThread()
 			m_BufferFinished.Wait( false );
 
 			/* If the frame wasn't used, then we must be shutting down. */
-			ASSERT_M( m_ImageWaiting == FRAME_NONE || m_State == DECODER_QUIT, ssprintf("%i, %i", m_ImageWaiting, int(m_State)) );
+			ASSERT_M( m_ImageWaiting == FRAME_NONE || m_State == DECODER_QUIT, ssprintf("%i, %i", int(m_ImageWaiting), int(m_State)) );
 		}
 	}
 	//CHECKPOINT;
