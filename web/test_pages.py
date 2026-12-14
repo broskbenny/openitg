@@ -791,7 +791,8 @@ def run_deployed(site, output, url, expected_songs=None):
                     shared:openitgPages.sharedPack.snapshot(),
                     windowChunks:openitgStaticChunks.size,
                     frames:window.openitgCatalogFrameProbe,
-                    tasks:openitgPages.catalogTaskTimings
+                    tasks:openitgPages.catalogTaskTimings,
+                    rendering:openitgPerformance.catalogRendering
                 })""")
                 gaps=sorted(catalog["frames"].pop("gaps"))
                 assert gaps, "No native catalog presentation samples"

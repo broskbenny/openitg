@@ -89,6 +89,7 @@ static size_t g_browserGeometryBytes=0;
 static const size_t BROWSER_GEOMETRY_BUDGET=16*1024*1024;
 static unsigned g_browserModelIndexUploads=0,g_browserModelVertexUploads=0;
 static unsigned g_browserModelDraws=0,g_browserCachedModelDraws=0;
+static unsigned g_browserCollapsedModelDraws=0;
 // Remember each texture's requested minification mode even when an actor
 // temporarily selects point sampling. Update mipmaps on dynamic uploads.
 static std::map<unsigned,GLint> g_BrowserTextureMinFilter;
@@ -334,7 +335,13 @@ EM_JS(void, BrowserFlushDeferredGL, (), {
     state.programSkips=state.attribSkips=state.draws=0;
 });
 EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flushMs,double swapMs,
-    unsigned indexUploads,unsigned vertexUploads,unsigned modelDraws,unsigned cachedDraws,unsigned geometryBytes), {
+    unsigned indexUploads,unsigned vertexUploads,unsigned modelDraws,unsigned cachedDraws,unsigned geometryBytes,
+    unsigned collapsedDraws), {
+    if(Module.libraryReady===false && globalThis.openitgPerformance){
+        const c=globalThis.openitgPerformance.catalogRendering||
+            (globalThis.openitgPerformance.catalogRendering={frames:0,modelDraws:0,collapsedModelDraws:0});
+        c.frames++;c.modelDraws+=modelDraws;c.collapsedModelDraws+=collapsedDraws;
+    }
     if(Module.gameScreen!=="ScreenGameplay"||
        !new URLSearchParams(location.search).has("diagnostics"))return;
     const g=globalThis.openitgPerformance.gameplay;
@@ -1226,6 +1233,21 @@ CString RageDisplay_OGL::Init( VideoModeParams p, bool bAllowUnacceleratedRender
         const bool materialAlphaOK=pixel(left,32,64,96) && pixel(right,0,0,0);
         LOG->Trace("Browser model alpha: %i",materialAlphaOK);
 
+        // The style menu scales complete actor subtrees to zero after a
+        // choice. A filled triangle with a constant homogeneous position
+        // cannot cover a pixel. Verify the optimization both by output and
+        // by proving that the collapsed submission actually was skipped.
+        BeginFrame();
+        SetZWrite(false);
+        const unsigned collapsedBefore=g_browserCollapsedModelDraws;
+        PushMatrix();
+        Scale(0,0,0);
+        DrawCompiledGeometryInternal(geometry,1);
+        PopMatrix();
+        ASSERT_M(g_browserCollapsedModelDraws==collapsedBefore+1 &&
+            pixel(left,0,0,0) && pixel(right,0,0,0),
+            "Collapsed filled model must not submit or cover pixels");
+
         // A genuine polygon-line draw must leave the interior empty,
         // cover the requested four framebuffer pixels, honor face culling,
         // and restore fill drawing afterward. WebGL's no-op glPolygonMode
@@ -1637,9 +1659,10 @@ void RageDisplay_OGL::EndFrame()
     const double swapped=emscripten_get_now();
     BrowserGLFrameStats(browserGL.submitted,browserGL.skipped,flushed-began,swapped-flushed,
         g_browserModelIndexUploads,g_browserModelVertexUploads,g_browserModelDraws,
-        g_browserCachedModelDraws,unsigned(g_browserGeometryBytes));
+        g_browserCachedModelDraws,unsigned(g_browserGeometryBytes),g_browserCollapsedModelDraws);
     browserGL.submitted=browserGL.skipped=0;
     g_browserModelIndexUploads=g_browserModelVertexUploads=g_browserModelDraws=g_browserCachedModelDraws=0;
+    g_browserCollapsedModelDraws=0;
 #endif
 	ProcessStatsOnFlip();
 }
@@ -2649,6 +2672,22 @@ void RageDisplay_OGL::DrawTrianglesInternal( const RageSpriteVertex v[], int iNu
 
 void RageDisplay_OGL::DrawCompiledGeometryInternal( const RageCompiledGeometry *p, int iMeshIndex )
 {
+#ifdef __EMSCRIPTEN__
+    // Nested ActorFrames may reach exactly zero zoom while their children
+    // retain normal local scales. In this case every model vertex has the
+    // same homogeneous position, regardless of material or local vertex.
+    // Avoid submitting those degenerate filled triangles to SwiftShader.
+    // Keep all nonzero scales, including tiny or negative ones, and keep
+    // the polygon-line emulation (which can expand a degenerate edge).
+    if(g_BrowserPolygonMode==POLYGON_FILL){
+        const RageMatrix &world=*GetWorldTop();
+        bool collapsed=true;
+        for(int i=0;i<3 && collapsed;++i)
+            for(int j=0;j<4;++j)
+                if(world.m[i][j]!=0.0f){collapsed=false;break;}
+        if(collapsed){++g_browserCollapsedModelDraws;return;}
+    }
+#endif
 	TurnOffHardwareVBO();
 	SendCurrentMatrices();
 
