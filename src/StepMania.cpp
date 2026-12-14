@@ -2069,7 +2069,7 @@ EM_JS(void, BrowserScheduleCatalogTask, (), {
     const end=performance.now()+60;
     const advance=deadline=>{
         const remaining=end-performance.now();
-        if(!deadline.didTimeout&&deadline.timeRemaining()<4&&remaining>0){
+        if(!deadline.didTimeout&&deadline.timeRemaining()<8&&remaining>0){
             requestIdleCallback(advance,{timeout:Math.max(1,Math.ceil(remaining))});
             return;
         }

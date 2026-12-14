@@ -36,6 +36,9 @@ public:
 	ScreenGameplay( CString sName );
 	virtual void Init();
 	virtual ~ScreenGameplay();
+#ifdef __EMSCRIPTEN__
+    bool BrowserAdvanceInitialization();
+#endif
 
 	virtual void Update( float fDeltaTime );
 	virtual void Input( const DeviceInput& DeviceI, const InputEventType type, const GameInput &GameI, const MenuInput &MenuI, const StyleInput &StyleI );
@@ -57,6 +60,9 @@ protected:
 	ThemeMetric<bool> USE_FORCED_MODIFIERS_IN_BEGINNER;
 	ThemeMetric<CString> FORCED_MODIFIERS_IN_BEGINNER;
 
+	void InitGameplayHUD();
+	void InitGameplayPlayers();
+	void FinishGameplayInit();
 	void TweenOnScreen();
 	void TweenOffScreen();
 
@@ -89,6 +95,7 @@ protected:
 	} m_DancingState;
 	bool				m_bPaused;
 #ifdef __EMSCRIPTEN__
+    int m_browserInitPhase=0;
     bool m_browserNextSongPending=false;
     bool m_browserMediaFailed=false;
     int m_browserNextWarmIndex=-1;

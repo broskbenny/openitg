@@ -353,6 +353,19 @@ void ScreenGameplay::Init()
 		break;
 	}
 
+#ifdef __EMSCRIPTEN__
+    if(SCREENMAN->BrowserDefersGameplayInit()) {
+        m_browserInitPhase=1;
+        return;
+    }
+#endif
+    InitGameplayHUD();
+    InitGameplayPlayers();
+    FinishGameplayInit();
+}
+
+void ScreenGameplay::InitGameplayHUD()
+{
 	m_ShowScoreboard=false;
 
 	//the following is only used in SMLAN/SMOnline
@@ -609,6 +622,10 @@ void ScreenGameplay::Init()
 		}
 	}
 	
+}
+
+void ScreenGameplay::InitGameplayPlayers()
+{
 	m_SongBackground.Init();
 
 	if( !GAMESTATE->m_bDemonstrationOrJukebox )	// only load if we're going to use it
@@ -653,6 +670,10 @@ void ScreenGameplay::Init()
 			m_pSecondaryScoreKeeper[pn]->Load( m_apSongsQueue, m_vpStepsQueue[pn], m_asModifiersQueue[pn] );
 	}
 
+}
+
+void ScreenGameplay::FinishGameplayInit()
+{
 	/* LoadNextSong first, since that positions some elements which need to be
 	 * positioned before we TweenOnScreen. */
 	LoadNextSong();
@@ -667,6 +688,31 @@ void ScreenGameplay::Init()
 	// We can't do this in the constructor because ScreenGameplay is constructed 
 	// in the middle of ScreenStage.
 }
+
+#ifdef __EMSCRIPTEN__
+// ScreenStage owns an inactive prepared screen. Advance exactly one
+// dependency-ordered phase per presented frame; never update or draw
+// partially initialized gameplay actors.
+bool ScreenGameplay::BrowserAdvanceInitialization()
+{
+    switch(m_browserInitPhase) {
+    case 1:
+        InitGameplayHUD();
+        m_browserInitPhase=2;
+        return false;
+    case 2:
+        InitGameplayPlayers();
+        m_browserInitPhase=3;
+        return false;
+    case 3:
+        FinishGameplayInit();
+        m_browserInitPhase=0;
+        return true;
+    default:
+        return true;
+    }
+}
+#endif
 
 //
 // fill in m_apSongsQueue, m_vpStepsQueue, m_asModifiersQueue

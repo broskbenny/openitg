@@ -108,7 +108,7 @@ bool SongManager::AdvanceBrowserLibrary()
     while (m_browserLibraryNext < m_browserLibraryTasks.size()) {
     const BrowserLibraryTask task=m_browserLibraryTasks[m_browserLibraryNext];
     if(completed && (task.kind!=BrowserLibraryTask::SongFile ||
-                     completed>=32 || budget.Ago()>=0.003f))return false;
+                     completed>=32 || budget.Ago()>=0.002f))return false;
     const CString key=ssprintf("%d:%s:%s",int(task.kind),task.group.c_str(),task.path.c_str());
     if (!BrowserCatalogTaskReady(key.c_str())) return false;
     BrowserCatalogTaskBegin(key.c_str());

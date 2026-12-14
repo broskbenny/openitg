@@ -101,6 +101,7 @@ void ScreenStage::HandleScreenMessage( const ScreenMessage SM )
 	if( SM == SM_PrepScreen )
 	{
 #ifdef __EMSCRIPTEN__
+        if(!SCREENMAN->BrowserGameplayPreparationInProgress()) {
         // Use the same resolved trail that native gameplay consumes, including
         // portal choices and course difficulty changes made in player options.
         Song *song=GAMESTATE->m_pCurSong;
@@ -121,11 +122,18 @@ void ScreenStage::HandleScreenMessage( const ScreenMessage SM )
             m_browserPrepPending=true;
             return;
         }
+        }
+        float fScreenLoadSeconds=0;
+        if(!SCREENMAN->BrowserPrepareScreen(NEXT_SCREEN,fScreenLoadSeconds)) {
+            m_browserPrepPending=true;
+            return;
+        }
         m_browserPrepPending=false;
-#endif
+#else
 		RageTimer length;
 		SCREENMAN->PrepareScreen( NEXT_SCREEN );
 		float fScreenLoadSeconds = length.GetDeltaTime();
+#endif
 
 		/* The screen load took fScreenLoadSeconds.  Move on to the next screen after
 		 * no less than MINIMUM_DELAY seconds. */
@@ -159,9 +167,14 @@ void ScreenStage::Update( float fDeltaTime )
 		fDeltaTime = 0;
 	}
 
+#ifdef __EMSCRIPTEN__
+    const bool wasPending=m_browserPrepPending;
+#endif
 	Screen::Update( fDeltaTime );
 #ifdef __EMSCRIPTEN__
-    if(m_browserPrepPending)
+    // A message handled during Screen::Update can start preparation.
+    // Do not execute a second construction phase in that same frame.
+    if(wasPending && m_browserPrepPending)
         HandleScreenMessage(SM_PrepScreen);
 #endif
 }

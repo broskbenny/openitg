@@ -55,6 +55,9 @@ public:
 	void DeletePreparedScreens();
 #ifdef __EMSCRIPTEN__
     bool BrowserScreenReady(const CString &name);
+    bool BrowserPrepareScreen(const CString &name,float &elapsed);
+    bool BrowserDefersGameplayInit() const { return m_browserDeferringGameplayInit; }
+    bool BrowserGameplayPreparationInProgress() const { return !m_browserPreparingScreen.empty(); }
 #endif
 	
 	void SetNewScreen( const CString &sName );
@@ -119,6 +122,11 @@ private:
 	CString				m_sSystemMessage;
 	CString				m_sOverlayMessage;
 	vector<Screen*>		m_vPreparedScreens;
+#ifdef __EMSCRIPTEN__
+    CString m_browserPreparingScreen;
+    bool m_browserDeferringGameplayInit=false;
+    float m_browserPrepareSeconds=0;
+#endif
 	vector<Screen*>		m_vScreensToDelete;
 	
 	// Set this to true anywhere we create of delete objects.  These 

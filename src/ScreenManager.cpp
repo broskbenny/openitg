@@ -41,6 +41,9 @@ struct BrowserScreenTrace {
 #include "SongManager.h"
 #include "RageTextureManager.h"
 #include "Screen.h"
+#ifdef __EMSCRIPTEN__
+#include "ScreenGameplay.h"
+#endif
 #include "ActorUtil.h"
 
 ScreenManager*	SCREENMAN = NULL;	// global and accessable from anywhere in our program
@@ -388,6 +391,46 @@ bool ScreenManager::BrowserScreenReady(const CString &name)
     return BrowserScreenDependenciesReady(name.c_str())!=0 &&
         TEXTUREMAN->BrowserPrepareScreenTextures(name);
 }
+
+// Keep the ordinary native PrepareScreen path for every other class.
+// For the concrete gameplay class, retain the inactive screen in the
+// existing prepared-screen owner until all initialization phases finish.
+bool ScreenManager::BrowserPrepareScreen(const CString &name,float &elapsed)
+{
+    RageTimer length;
+    if(THEME->GetMetric(name,"Class")!="ScreenGameplay") {
+        PrepareScreen(name);
+        elapsed=length.GetDeltaTime();
+        return true;
+    }
+    if(m_browserPreparingScreen.empty()) {
+        m_browserPreparingScreen=name;
+        m_browserDeferringGameplayInit=true;
+        PrepareScreen(name);
+        m_browserDeferringGameplayInit=false;
+        m_browserPrepareSeconds=length.GetDeltaTime();
+        return false;
+    }
+    ASSERT(m_browserPreparingScreen==name);
+    bool complete=false;
+    bool found=false;
+    {
+        BrowserScreenTrace trace(name,"construct");
+        FOREACH(Screen*,m_vPreparedScreens,s) {
+            if((*s)->GetName()!=name)continue;
+            found=true;
+            complete=static_cast<ScreenGameplay*>(*s)->BrowserAdvanceInitialization();
+            break;
+        }
+    }
+    ASSERT(found);
+    m_browserPrepareSeconds+=length.GetDeltaTime();
+    if(!complete)return false;
+    elapsed=m_browserPrepareSeconds;
+    m_browserPreparingScreen="";
+    m_browserPrepareSeconds=0;
+    return true;
+}
 #endif
 
 void ScreenManager::PrepareScreen( const CString &sScreenName )
@@ -412,6 +455,10 @@ void ScreenManager::PrepareScreen( const CString &sScreenName )
 void ScreenManager::DeletePreparedScreens()
 {
 	m_bZeroNextUpdate = true;
+#ifdef __EMSCRIPTEN__
+    m_browserPreparingScreen="";
+    m_browserPrepareSeconds=0;
+#endif
 
 	FOREACH( Screen*, m_vPreparedScreens, s )
 		SAFE_DELETE( *s );
