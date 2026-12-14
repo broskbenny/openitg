@@ -126,6 +126,33 @@ async function isolate() {
 
 // Bounded low-priority asset fetches warm the Window LRU and the native
 // shared chunk exchange. No speculative requests during gameplay.
+// Count complete media coverage without enumerating arbitrarily large ranges.
+function mediaChunkCoverage(manifest,paths){
+    const spans=[];
+    for(const path of paths){
+        const file=manifest.files[path];
+        if(!file||!file[1])continue;
+        spans.push([Math.floor(file[0]/manifest.chunkSize),
+            Math.floor((file[0]+file[1]-1)/manifest.chunkSize)]);
+    }
+    spans.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+    const ranges=[];
+    let count=0;
+    for(const span of spans){
+        const previous=ranges[ranges.length-1];
+        if(previous&&span[0]<=previous[1]+1){
+            if(span[1]>previous[1]){count+=span[1]-previous[1];previous[1]=span[1];}
+        }else{ranges.push(span);count+=span[1]-span[0]+1;}
+    }
+    return {ranges,count,contains:index=>{
+        let lo=0,hi=ranges.length;
+        while(lo<hi){
+            const mid=(lo+hi)>>>1;
+            if(ranges[mid][1]<index)lo=mid+1;else hi=mid;
+        }
+        return lo<ranges.length&&ranges[lo][0]<=index;
+    }};
+}
 function installPrefetch(pages) {
     const m=pages.manifest,prefix="packs/"+m.version+"/";
     const cache=globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks=new Map());
@@ -620,14 +647,24 @@ function installPrefetch(pages) {
             if(!audio||!Module._OpenITGPreparePinnedPack?.()||!pages.pinnedPack)return -1;
             const referenceFiles=unique(refs.flatMap(findFiles));
             const externalFiles=referenceFiles.filter(p=>!normalize(p).startsWith(dir+"/"));
-            const audioKeys=indices([audio],2049);
-            const chartKeys=indices([cachedChart,...songFiles.filter(p=>/\.(sm|dwi|ssc|ksf|bms)$/i.test(p))].filter(Boolean),2049);
-            const externalKeys=indices(externalFiles,2049);
-            const allKeys=unique([...audioKeys,...chartKeys,...indices(referenceFiles,2049),...indices(songFiles,2049)]);
+            const chartFiles=[cachedChart,...songFiles.filter(p=>/\.(sm|dwi|ssc|ksf|bms)$/i.test(p))].filter(Boolean);
+            const chartKeys=indices(chartFiles,33);
+            const allFiles=unique([audio,...chartFiles,...referenceFiles,...songFiles]);
+            const coverage=mediaChunkCoverage(m,allFiles);
+            const externalCoverage=mediaChunkCoverage(m,externalFiles);
+            const allKeys=coverage.count<=32?indices(allFiles,32):[];
             const routeKeys=unique([...screenKeys("ScreenBranchStage"),
                 ...screenKeys("ScreenStage"),...screenKeys("ScreenGameplay")]);
-            const union=unique([...allKeys,...routeKeys]);
-            const headTail=(keys,n)=>keys.length<=n?keys:unique([...keys.slice(0,n-1),keys[keys.length-1]]);
+            const union=coverage.count<=32?unique([...allKeys,...routeKeys]):null;
+            const headTail=(path,n)=>{
+                const file=m.files[path];
+                if(!file||!file[1])return [];
+                const first=Math.floor(file[0]/m.chunkSize),last=Math.floor((file[0]+file[1]-1)/m.chunkSize);
+                const count=last-first+1;
+                const keys=Array.from({length:Math.min(count,n)},(_,i)=>prefix+(first+i)+".bin");
+                if(count>n)keys[n-1]=prefix+last+".bin";
+                return keys;
+            };
             const streamed=p=>/\.(ogg|mp3|wav|flac|avi|mpg|mpeg|mp4|webm|mov|mkv)$/i.test(p);
             // Complete reservations protect every selected dependency when
             // possible. Larger songs must not evict their own stage assets.
@@ -638,20 +675,21 @@ function installPrefetch(pages) {
             // non-media dependency and decoder-critical head/tail chunks.
             const mediaFiles=unique([audio,...referenceFiles.filter(streamed),...songFiles.filter(streamed)]);
             const staticFiles=unique([...referenceFiles,...songFiles]).filter(p=>!streamed(p)&&p!==audio);
-            const mandatory=unique([...routeKeys,...chartKeys,...indices(staticFiles,2049),
-                ...headTail(audioKeys,2)]);
-            if(union.length>32&&mandatory.length>32){
+            const mandatory=unique([...routeKeys,...chartKeys,...indices(staticFiles,33),
+                ...headTail(audio,2)]);
+            if(mandatory.length>32){
                 console.error("Selected static dependencies exceed fixed reservation");
                 return -1;
             }
             // Optional decoder head/tail pins must not impose a new fixed
             // media-count restriction. Remaining ranges stay in the shared
             // rolling scheduler, whose capacity is independent of file count.
-            const fixed=unique([...mandatory,...headTail(audioKeys,8),
-                ...mediaFiles.filter(p=>p!==audio).flatMap(p=>headTail(indices([p],2049),3))]).slice(0,32);
-            const keys=union.length<=32?union:fixed;
+            const fixed=unique([...mandatory,...headTail(audio,8),
+                ...mediaFiles.filter(p=>p!==audio).flatMap(p=>headTail(p,3))]).slice(0,32);
+            const keys=union&&union.length<=32?union:fixed;
             const reserved=new Set(keys);
-            const full=allKeys.every(key=>reserved.has(key));
+            const reservedIndexes=keys.map(key=>Number(key.slice(prefix.length,-4)));
+            const full=coverage.count<=32&&allKeys.every(key=>reserved.has(key));
             // Retain shared dependencies and prefer unused slots. A normal
             // course can keep both songs resident when their union fits.
             const slots=keys.map(key=>residentSlots.indexOf(key));
@@ -664,7 +702,12 @@ function installPrefetch(pages) {
             const request=pinRequest={dir,keys,slots,full,ready:false,running:false,retry:0,
                 controller:new AbortController(),started:performance.now(),
                 fetched:0,reused:0,failures:0,streamTimer:null};
-            const media=mediaFiles.filter(p=>indices([p],2049).some(key=>!reserved.has(key)));
+            const media=mediaFiles.filter(p=>{
+                const file=m.files[p];
+                if(!file||!file[1])return false;
+                const first=Math.floor(file[0]/m.chunkSize),last=Math.floor((file[0]+file[1]-1)/m.chunkSize);
+                return reservedIndexes.filter(i=>i>=first&&i<=last).length!==last-first+1;
+            });
             if(media.length){
                 if(!Module._OpenITGPrepareStreamPack?.()||!pages.streamPack){
                     pages.cancelSong();return -1;
@@ -688,11 +731,11 @@ function installPrefetch(pages) {
                         peakIndex:r.first,rewinds:0,loadedChunks:0,gameplayChunks:0}))};
             }
             if(!media.length)delete io.streamPreparation;
-            io.songPreparation={dir,coverage:full?"complete-directory":"partial",requiredChunks:allKeys.length,
+            io.songPreparation={dir,coverage:full?"complete-directory":"partial",requiredChunks:coverage.count,
                 reservedChunks:keys.length,routeChunks:routeKeys.length,
                 reservedRouteChunks:routeKeys.filter(k=>reserved.has(k)).length,
-                externalFiles:externalFiles.slice(0,256),externalChunks:externalKeys.length,
-                reservedExternalChunks:externalKeys.filter(k=>reserved.has(k)).length,
+                externalFiles:externalFiles.slice(0,256),externalChunks:externalCoverage.count,
+                reservedExternalChunks:reservedIndexes.filter(i=>externalCoverage.contains(i)).length,
                 ready:false,bytes:0,reusedChunks:0,failures:0};
         }
         const q=pinRequest;

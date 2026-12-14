@@ -48,14 +48,21 @@ private:
 	FFMpeg_Helper *decoder;
 
 	/* The time the movie is actually at: */
-	float m_Rate;
-	enum {
+	enum FrameState {
 		FRAME_NONE, /* no frame available; call GetFrame to get one */
 		FRAME_DECODED, /* frame decoded; call ConvertFrame */
 		FRAME_WAITING /* frame converted and waiting to be uploaded */
-	} m_ImageWaiting;
-	bool m_bLoop;
-	bool m_bWantRewind;
+	};
+#ifdef __EMSCRIPTEN__
+	// FRAME_WAITING publishes the decoded surface to the render thread.
+	std::atomic<FrameState> m_ImageWaiting;
+	std::atomic<float> m_Rate;
+	std::atomic<bool> m_bLoop, m_bWantRewind;
+#else
+	FrameState m_ImageWaiting;
+	float m_Rate;
+	bool m_bLoop, m_bWantRewind;
+#endif
 	bool m_bThreaded;
 
 	/*
@@ -74,6 +81,7 @@ private:
 	std::atomic<State> m_State;
 	std::atomic<bool> m_browserDecoderExited;
 	bool m_browserStartPending;
+	bool m_browserRetirementQueued;
 	void BrowserTryStartThread();
 #else
 	State m_State;
@@ -87,7 +95,11 @@ private:
 	RageSemaphore m_BufferFinished;
 
 	RageTimer m_Timer;
+#ifdef __EMSCRIPTEN__
+	std::atomic<float> m_Clock;
+#else
 	float m_Clock;
+#endif
 	bool m_FrameSkipMode;
 
 	static int DecoderThread_start(void *p) { ((MovieTexture_FFMpeg *)(p))->DecoderThread(); return 0; }

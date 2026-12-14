@@ -71,6 +71,17 @@ class BrowserFrameTrace:
                 for key,row in ranked]}
 
 
+def check_movie_release(page):
+    # Check actual pthread reaping, not just removal of media reservations.
+    page.wait_for_function("""() => {
+        const s=openitgPerformance.movieWorkers;
+        return s && s.retiring===0 && !Object.keys(s.live).some(p=>p.endsWith('/browserverificationclock.avi'));
+    }""",timeout=15000)
+    s=page.evaluate("() => openitgPerformance.movieWorkers")
+    assert s["started"]>0 and s["joined"]>0 and s["blockingJoins"]==0 and s["peak"]<=8 and s["active"]==s["started"]-s["joined"],s
+    return s
+
+
 def run(site, output, oversized=False, multi_media=False):
     import time
     tap_count = OVERSIZED_TAPS if oversized else TAP_COUNT
@@ -171,6 +182,12 @@ def run(site, output, oversized=False, multi_media=False):
                     assert page.evaluate("() => new URL(location.href).pathname.endsWith('/openitg/')")
                     assert page.evaluate("() => document.querySelector('#boot').hidden && !document.querySelector('header')")
                     assert page.evaluate("() => document.querySelector('#stage').getBoundingClientRect().height === innerHeight")
+                    result["coverage_regression"] = page.evaluate("""() => {
+                        const mb=1048576,m={chunkSize:mb,files:{a:[2049*mb+10,1800*mb],b:[3000*mb,1800*mb],c:[8000*mb,2*mb],empty:[0,0]}};
+                        const c=mediaChunkCoverage(m,["a","b","a","c","empty"]);
+                        return {ranges:c.ranges,count:c.count,checks:[2048,2049,4799,4800,7999,8000,8001,8002].map(n=>c.contains(n))};
+                    }""")
+                    assert result["coverage_regression"]=={"ranges":[[2049,4799],[8000,8001]],"count":2753,"checks":[False,True,True,False,False,True,True,False]}
                     result["cold_title_wall_ms"] = round((time.monotonic()-cold_start)*1000)
                     assert page.evaluate("() => Module.libraryReady === false"), "Native title did not precede catalog readiness"
                     page.locator("#canvas").screenshot(path=str(output / "progressive-title.png"))
@@ -447,6 +464,7 @@ def run(site, output, oversized=False, multi_media=False):
                     result["dispatch_offsets_ms"] = [(e["observedBeat"]-e["beat"])*500 for e in result["chart_presses"]]
                     result["judgment_latency"] = check_judgments(result["engine"],result["chart_presses"],tap_count)
                     page.locator("#canvas").screenshot(path=str(output / "evaluation.png"))
+                    result["decoder_release"]=check_movie_release(page)
                     if frame_trace is not None:
                         try:
                             result["browser_trace"] = frame_trace.finish(page,output)
@@ -1094,6 +1112,7 @@ def run_course(site, output):
                                         window.openitgWheelSelection""",timeout=60000)
                                     report["released"]=page.evaluate("() => openitgPages.reservationSnapshot()")
                                     assert report["released"]=={"active":False,"dir":None,"fixedSlots":0,"warmup":False},report
+                                    report["decoder_release"]=check_movie_release(page)
                                     cancelled=snapshot()
                                     report["after_cancel"]=cancelled
                                     assert cancelled["io"]["mainMisses"]==course_before["io"]["mainMisses"],(course_before,cancelled)
@@ -1132,6 +1151,7 @@ def run_course(site, output):
                         report["native_profile"]=native
                         report["released"]=page.evaluate("() => openitgPages.reservationSnapshot()")
                         assert report["released"]=={"active":False,"dir":None,"fixedSlots":0,"warmup":False},report
+                        report["decoder_release"]=check_movie_release(page)
                         report["passed"]=True
                     first={}
                     time_origin=page.evaluate("() => performance.timeOrigin")
@@ -1204,6 +1224,7 @@ def run_course(site, output):
                     assert page.evaluate("() => openitgPages.reservationSnapshot()")=={"active":False,"dir":None,"fixedSlots":0,"warmup":False}
                     result["cancelled_course"]={"native_recent":6,"persisted":saved,
                         "heap":page.evaluate("() => Module.HEAPU8.buffer.byteLength")}
+                    result["cancelled_course"]["decoder_release"]=check_movie_release(page)
                     assert result["cancelled_course"]["heap"]<=256*1024*1024
                     page.locator("#canvas").screenshot(path=str(output/"native-course-cancelled.png"))
                     # Read the saved course records through native profile

@@ -25,15 +25,41 @@
 #endif
 
 #ifdef __EMSCRIPTEN__
+#include <emscripten.h>
 // Main-thread owned admission counter includes active and retiring workers.
 // Excess movies retain their first frame until a worker slot is free.
 static const unsigned BROWSER_MOVIE_WORKERS = 8;
 static unsigned g_browserMovieWorkers = 0;
+EM_JS(void, BrowserMovieWorkerEvent, (int event, unsigned active, const char* filename, int queued), {
+    const perf=globalThis.openitgPerformance;
+    if(!perf)return;
+    const s=perf.movieWorkers||(perf.movieWorkers={active:0,peak:0,started:0,joined:0,retiring:0,blockingJoins:0,live:{}});
+    const path=UTF8ToString(filename).replace(/\\/g,"/").replace(/^\/+/,"").toLowerCase();
+    s.active=active;
+    s.peak=Math.max(s.peak,active);
+    if(event===0){s.started++;s.live[path]=(s.live[path]||0)+1;}
+    else if(event===1)s.retiring++;
+    else {
+        s.joined++;
+        if(queued)s.retiring--;
+        if(event===3)s.blockingJoins++;
+        if(s.live[path]>1)s.live[path]--;else delete s.live[path];
+    }
+});
+EM_JS(void, BrowserMovieInitialCost, (const char* filename, double decodeMs, double uploadMs), {
+    const perf=globalThis.openitgPerformance;
+    if(!perf)return;
+    const s=perf.movieInitialization||(perf.movieInitialization={count:0,maxMs:0,slowest:[]});
+    const ms=decodeMs+uploadMs;
+    s.count++;s.maxMs=Math.max(s.maxMs,ms);
+    s.slowest.push({path:UTF8ToString(filename),ms,decodeMs,uploadMs});
+    s.slowest.sort((a,b)=>b.ms-a.ms);s.slowest.length=Math.min(8,s.slowest.length);
+});
 #endif
 
 void MovieTexture_FFMpeg::ConvertFrame()
 {
-	ASSERT_M( m_ImageWaiting == FRAME_DECODED, ssprintf("%i", m_ImageWaiting ) );
+	ASSERT_M( m_ImageWaiting == FRAME_DECODED, ssprintf("%i", int(m_ImageWaiting) ) );
 
 #ifdef __EMSCRIPTEN__
 	decoder->RenderFrame(m_img, m_AVTexfmt, m_iImageWidth, m_iImageHeight);
@@ -57,6 +83,7 @@ MovieTexture_FFMpeg::MovieTexture_FFMpeg( RageTextureID ID ):
 #ifdef __EMSCRIPTEN__
 	m_browserDecoderExited = true;
 	m_browserStartPending = false;
+	m_browserRetirementQueued = false;
 #endif
 	m_img = NULL;
 	m_ImageWaiting = FRAME_NONE;
@@ -64,12 +91,20 @@ MovieTexture_FFMpeg::MovieTexture_FFMpeg( RageTextureID ID ):
 	m_bWantRewind = false;
 	m_Clock = 0;
 	m_FrameSkipMode = false;
+#ifdef __EMSCRIPTEN__
+	// Never decode successive video frames on the browser render thread.
+	m_bThreaded = true;
+#else
 	m_bThreaded = PREFSMAN->m_bThreadedMovieDecode.Get();
+#endif
 	decoder = NULL;
 }
 
 CString MovieTexture_FFMpeg::Init()
 {
+#ifdef __EMSCRIPTEN__
+    const double initStart=emscripten_get_now();
+#endif
 	CString sError = CreateDecoder();
 	if( sError != "" )
 		return sError;
@@ -85,6 +120,9 @@ CString MovieTexture_FFMpeg::Init()
 	}
 
 	m_ImageWaiting = FRAME_DECODED;
+#ifdef __EMSCRIPTEN__
+    const double decodedAt=emscripten_get_now();
+#endif
 
 	CreateTexture();
 	LOG->Trace( "Resolution: %ix%i (%ix%i, %ix%i)",
@@ -96,6 +134,9 @@ CString MovieTexture_FFMpeg::Init()
 
 	ConvertFrame();
 	UpdateFrame();
+#ifdef __EMSCRIPTEN__
+    BrowserMovieInitialCost(GetID().filename.c_str(),decodedAt-initStart,emscripten_get_now()-decodedAt);
+#endif
 
 	//CHECKPOINT;
 
@@ -233,7 +274,7 @@ void MovieTexture_FFMpeg::CreateTexture()
  * (due to pause, EOF, etc).  If true is returned, we'll be in FRAME_DECODED. */
 bool MovieTexture_FFMpeg::DecodeFrame()
 {
-	ASSERT_M( m_ImageWaiting == FRAME_NONE, ssprintf("%i", m_ImageWaiting) );
+	ASSERT_M( m_ImageWaiting == FRAME_NONE, ssprintf("%i", int(m_ImageWaiting)) );
 
 	if( m_State == DECODER_QUIT )
 		return false;
@@ -261,9 +302,14 @@ bool MovieTexture_FFMpeg::DecodeFrame()
 		m_bWantRewind = true;
 	}
 
+#ifdef __EMSCRIPTEN__
+	if( m_bWantRewind.exchange(false) )
+	{
+#else
 	if( m_bWantRewind )
 	{
 		m_bWantRewind = false;
+#endif
 
 		/* When resetting the clock, set it back by the length of the last frame,
 		 * so it has a proper delay. */
@@ -294,12 +340,13 @@ bool MovieTexture_FFMpeg::DecodeFrame()
  */
 float MovieTexture_FFMpeg::CheckFrameTime()
 {
-	ASSERT_M( m_ImageWaiting == FRAME_DECODED, ssprintf("%i", m_ImageWaiting) );
+	ASSERT_M( m_ImageWaiting == FRAME_DECODED, ssprintf("%i", int(m_ImageWaiting)) );
 
-	if( m_Rate == 0 )
+	const float rate=m_Rate;
+	if( rate == 0 )
 		return 1;	// "a long time until the next frame"
 
-	const float Offset = (decoder->GetTimestamp() - m_Clock) / m_Rate;
+	const float Offset = (decoder->GetTimestamp() - float(m_Clock)) / rate;
 
 	/* If we're ahead, we're decoding too fast; delay. */
 	if( Offset > 0.00001f )
@@ -335,7 +382,7 @@ float MovieTexture_FFMpeg::CheckFrameTime()
 	if( -Offset >= FrameSkipThreshold && !m_FrameSkipMode )
 	{
 		LOG->Trace( "(%s) Time is %f, and the movie is at %f.  Entering frame skip mode.",
-			GetID().filename.c_str(), m_Clock, decoder->GetTimestamp());
+			GetID().filename.c_str(), float(m_Clock), decoder->GetTimestamp());
 		m_FrameSkipMode = true;
 	}
 
@@ -347,7 +394,7 @@ float MovieTexture_FFMpeg::CheckFrameTime()
 
 void MovieTexture_FFMpeg::DiscardFrame()
 {
-	ASSERT_M( m_ImageWaiting == FRAME_DECODED, ssprintf("%i", m_ImageWaiting) );
+	ASSERT_M( m_ImageWaiting == FRAME_DECODED, ssprintf("%i", int(m_ImageWaiting)) );
 	m_ImageWaiting = FRAME_NONE;
 }
 
@@ -465,7 +512,7 @@ void MovieTexture_FFMpeg::Update(float fDeltaTime)
  * texture.  Sets FRAME_NONE.  Does not signal m_BufferFinished. */
 void MovieTexture_FFMpeg::UpdateFrame()
 {
-	ASSERT_M( m_ImageWaiting == FRAME_WAITING, ssprintf("%i", m_ImageWaiting) );
+	ASSERT_M( m_ImageWaiting == FRAME_WAITING, ssprintf("%i", int(m_ImageWaiting)) );
 
     /* Just in case we were invalidated: */
     CreateTexture();
@@ -510,6 +557,7 @@ void MovieTexture_FFMpeg::BrowserTryStartThread()
     m_browserDecoderExited.store(false);
     ++g_browserMovieWorkers;
     m_DecoderThread.Create(DecoderThread_start,this);
+    BrowserMovieWorkerEvent(0,g_browserMovieWorkers,GetID().filename.c_str(),0);
 }
 
 bool MovieTexture_FFMpeg::BrowserRetireReady()
@@ -520,6 +568,7 @@ bool MovieTexture_FFMpeg::BrowserRetireReady()
     if(!m_DecoderThread.TryWait()) return false;
     ASSERT(g_browserMovieWorkers > 0);
     --g_browserMovieWorkers;
+    BrowserMovieWorkerEvent(2,g_browserMovieWorkers,GetID().filename.c_str(),1);
     return true;
 }
 
@@ -530,6 +579,8 @@ bool MovieTexture_FFMpeg::BrowserBeginRetire()
 	m_BufferFinished.Post();
 	// The worker owns CPU frame data, never the GL texture handle.
 	if (m_uTexHandle) { DISPLAY->DeleteTexture(m_uTexHandle); m_uTexHandle = 0; }
+	m_browserRetirementQueued=true;
+	BrowserMovieWorkerEvent(1,g_browserMovieWorkers,GetID().filename.c_str(),1);
 	LOG->Trace("Browser movie retirement queued: %s", GetID().filename.c_str());
 	return true;
 }
@@ -553,6 +604,7 @@ void MovieTexture_FFMpeg::StopThread()
 #ifdef __EMSCRIPTEN__
     ASSERT(g_browserMovieWorkers > 0);
     --g_browserMovieWorkers;
+    BrowserMovieWorkerEvent(3,g_browserMovieWorkers,GetID().filename.c_str(),m_browserRetirementQueued);
 #endif
 	//CHECKPOINT;
 	
@@ -584,7 +636,13 @@ void MovieTexture_FFMpeg::SetPosition( float fSeconds )
 /* This is used to decode data. */
 void MovieTexture_FFMpeg::DecodeSeconds( float fSeconds )
 {
+#ifdef __EMSCRIPTEN__
+	const float delta=fSeconds*float(m_Rate);
+	float old=m_Clock.load();
+	while(!m_Clock.compare_exchange_weak(old,old+delta)){}
+#else
 	m_Clock += fSeconds * m_Rate;
+#endif
 
 	/* If we're not threaded, we want to be sure to decode any new frames now,
 	 * and not on the next frame.  Update() may have already been called for this
