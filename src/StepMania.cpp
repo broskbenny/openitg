@@ -2049,7 +2049,7 @@ static void BrowserAdvanceLibrary()
 // mutations still execute on the engine thread; no parallel engine access.
 static bool g_browserCatalogTaskPending=false;
 static double g_browserLastCatalogMs=0;
-static void BrowserCatalogTask(void *)
+extern "C" EMSCRIPTEN_KEEPALIVE void OpenITGCatalogTask()
 {
     g_browserCatalogTaskPending=false;
     if(g_bQuitting || BrowserPageDismissing() || !g_browserDeferredLibrary)return;
@@ -2058,6 +2058,25 @@ static void BrowserCatalogTask(void *)
     g_browserLastCatalogMs=cost.GetDeltaTime()*1000.0;
     FlushBrowserPagesState();
 }
+
+// Prefer an idle period after the compositor has received the native
+// frame. Do not start a new catalog slice immediately before its next
+// deadline. A bounded timeout keeps forward progress when the browser
+// reports no idle time (including software-only rendering).
+EM_JS(void, BrowserScheduleCatalogTask, (), {
+    const run=()=>Module._OpenITGCatalogTask();
+    if(typeof requestIdleCallback!=="function"){setTimeout(run,0);return;}
+    const end=performance.now()+60;
+    const advance=deadline=>{
+        const remaining=end-performance.now();
+        if(!deadline.didTimeout&&deadline.timeRemaining()<4&&remaining>0){
+            requestIdleCallback(advance,{timeout:Math.max(1,Math.ceil(remaining))});
+            return;
+        }
+        run();
+    };
+    requestIdleCallback(advance,{timeout:60});
+});
 static void BrowserGameFrame( void *pTimer )
 {
     // Browser disposal releases Wasm memory, workers and audio. Native
@@ -2078,7 +2097,7 @@ static void BrowserGameFrame( void *pTimer )
         static bool corePresented=false;
         if(corePresented && !g_bQuitting && g_browserDeferredLibrary && !g_browserCatalogTaskPending) {
             g_browserCatalogTaskPending=true;
-            emscripten_async_call(BrowserCatalogTask,NULL,0);
+            BrowserScheduleCatalogTask();
         }
         corePresented=true;
         FlushBrowserPagesState();

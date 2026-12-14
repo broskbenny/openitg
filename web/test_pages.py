@@ -706,6 +706,15 @@ def run_deployed(site, output, url, expected_songs=None):
                     "requests":len(rows),"uniqueUrls":len(counts),
                     "repeatedRequests":sum(n-1 for n in counts.values()),
                     "encodedBytes":sum(row["encodedBytes"] for row in rows)}
+        # A pacing failure must block deployment, but should not prevent
+        # collecting the rest of the cold/warm native route. Keep every
+        # original threshold and report all violations at the end.
+        acceptance_failures=[]
+        def require_pacing(condition,phase,metric,measured):
+            if not condition:
+                failure={"phase":phase,"metric":metric,"measured":measured}
+                acceptance_failures.append(failure)
+                print("Native acceptance violation:",json.dumps(failure),flush=True)
         def play_round(report,round_dir,start,require_pending):
             round_dir.mkdir(parents=True,exist_ok=True)
             if expected_songs is not None:
@@ -778,8 +787,8 @@ def run_deployed(site, output, url, expected_songs=None):
                 # Explicit test budget for 1,000 small charts, not a claim
                 # about every user library or arbitrary full-size media.
                 assert catalog["heapBytes"]<=256*1024*1024,catalog
-                assert catalog["frames"]["p95Ms"]<=50,catalog
-                assert catalog["frames"]["maxMs"]<=250,catalog
+                require_pacing(catalog["frames"]["p95Ms"]<=50,round_dir.name,"catalog p95 <= 50ms",catalog["frames"]["p95Ms"])
+                require_pacing(catalog["frames"]["maxMs"]<=250,round_dir.name,"catalog max <= 250ms",catalog["frames"]["maxMs"])
             # The public pack includes user songs. Use the actual music wheel,
             # never a debug setter, to find the deterministic fixture.
             target="songs/browser verification/clock test"
@@ -842,7 +851,7 @@ def run_deployed(site, output, url, expected_songs=None):
             fps=1000*g["frames"]/g["elapsedMs"]
             over50=g["over50ms"]/g["frames"]
             report["gameplay_pacing"]={"fps":fps,"over50_fraction":over50,"max_ms":g["maxGapMs"]}
-            assert fps>=28 and over50<0.02,report["gameplay_pacing"]
+            require_pacing(fps>=28 and over50<0.02,round_dir.name,"gameplay >=28fps and <2% over 50ms",report["gameplay_pacing"])
             report["final_io"]=page.evaluate("() => ({...openitgPerformance.io})")
             report["final_heap_bytes"]=page.evaluate("() => Module.HEAPU8.buffer.byteLength")
             assert report["final_heap_bytes"]<=256*1024*1024,report["final_heap_bytes"]
@@ -855,9 +864,10 @@ def run_deployed(site, output, url, expected_songs=None):
                 print("Full native large-library round:",json.dumps({"phase":round_dir.name,
                     "frames":full,"gameplay":report["gameplay_pacing"],"io":report["final_io"],
                     "heap":report["final_heap_bytes"]}),flush=True)
-                assert full["p95Ms"]<=50 and full["maxMs"]<=250,full
+                require_pacing(full["p95Ms"]<=50,round_dir.name,"complete-path p95 <= 50ms",full["p95Ms"])
+                require_pacing(full["maxMs"]<=250,round_dir.name,"complete-path max <= 250ms",full["maxMs"])
                 assert full["maxHeapBytes"]<=256*1024*1024,full
-                assert report["final_io"]["mainMisses"]==0,report["final_io"]
+                require_pacing(report["final_io"]["mainMisses"]==0,round_dir.name,"zero main synchronous misses",report["final_io"])
         try:
             # Pages/CDN propagation is asynchronous. Require the exact
             # published manifests before testing, never a previous release.
@@ -915,6 +925,8 @@ def run_deployed(site, output, url, expected_songs=None):
                 assert page.evaluate("() => [openitgPerformance.library.songs,openitgPerformance.library.courses]")==[expected_songs,108]
                 result["warm_heap_bytes"]=warm["large_catalog"]["heapBytes"]
                 assert result["warm_heap_bytes"]<=256*1024*1024
+            result["acceptance_failures"]=acceptance_failures
+            assert not acceptance_failures,acceptance_failures
             assert not errors, errors
             result["passed"]=True
             print("Exact deployed native verification:",json.dumps(result),flush=True)
