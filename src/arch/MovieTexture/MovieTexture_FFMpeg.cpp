@@ -34,7 +34,9 @@ EM_JS(void, BrowserMovieWorkerEvent, (int event, unsigned active, const char* fi
     const perf=globalThis.openitgPerformance;
     if(!perf)return;
     const s=perf.movieWorkers||(perf.movieWorkers={active:0,peak:0,started:0,joined:0,retiring:0,blockingJoins:0,live:{}});
-    const path=UTF8ToString(filename).replace(/\\/g,"/").replace(/^\/+/,"").toLowerCase();
+    // Avoid backslash regex literals: EM_JS passes source through C stringization.
+    let path=UTF8ToString(filename).split(String.fromCharCode(92)).join("/").toLowerCase();
+    while(path.startsWith("/"))path=path.slice(1);
     s.active=active;
     s.peak=Math.max(s.peak,active);
     if(event===0){s.started++;s.live[path]=(s.live[path]||0)+1;}
