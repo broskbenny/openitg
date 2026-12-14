@@ -90,6 +90,7 @@ static const size_t BROWSER_GEOMETRY_BUDGET=16*1024*1024;
 static unsigned g_browserModelIndexUploads=0,g_browserModelVertexUploads=0;
 static unsigned g_browserModelDraws=0,g_browserCachedModelDraws=0;
 static unsigned g_browserCollapsedModelDraws=0;
+static unsigned g_browserUVHits=0,g_browserUVUploads=0;
 // Remember each texture's requested minification mode even when an actor
 // temporarily selects point sampling. Update mipmaps on dynamic uploads.
 static std::map<unsigned,GLint> g_BrowserTextureMinFilter;
@@ -336,11 +337,14 @@ EM_JS(void, BrowserFlushDeferredGL, (), {
 });
 EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flushMs,double swapMs,
     unsigned indexUploads,unsigned vertexUploads,unsigned modelDraws,unsigned cachedDraws,unsigned geometryBytes,
-    unsigned collapsedDraws), {
+    unsigned collapsedDraws,unsigned uvHits,unsigned uvUploads), {
     if(Module.libraryReady===false && globalThis.openitgPerformance){
         const c=globalThis.openitgPerformance.catalogRendering||
             (globalThis.openitgPerformance.catalogRendering={frames:0,modelDraws:0,collapsedModelDraws:0});
         c.frames++;c.modelDraws+=modelDraws;c.collapsedModelDraws+=collapsedDraws;
+        c.uvBufferHits=(c.uvBufferHits||0)+uvHits;
+        c.uvBufferUploads=(c.uvBufferUploads||0)+uvUploads;
+        c.geometryBytes=geometryBytes;
     }
     if(Module.gameScreen!=="ScreenGameplay"||
        !new URLSearchParams(location.search).has("diagnostics"))return;
@@ -353,6 +357,8 @@ EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flu
     stats.modelDraws=(stats.modelDraws||0)+modelDraws;
     stats.cachedModelDraws=(stats.cachedModelDraws||0)+cachedDraws;
     stats.geometryBytes=geometryBytes;
+    stats.uvBufferHits=(stats.uvBufferHits||0)+uvHits;
+    stats.uvBufferUploads=(stats.uvBufferUploads||0)+uvUploads;
     const sdk=GLctx.__openitgCleanupCoalescing?.lastFrame;
     if(sdk){
         stats.sdkProgramCoalesced=(stats.sdkProgramCoalesced||0)+sdk.programSkips;
@@ -1248,6 +1254,29 @@ CString RageDisplay_OGL::Init( VideoModeParams p, bool bAllowUnacceleratedRender
             pixel(left,0,0,0) && pixel(right,0,0,0),
             "Collapsed filled model must not submit or cover pixels");
 
+        // A reflected mesh must use the same positions and material
+        // after a cache hit, then miss on a distinct model-view transform.
+        SetSphereEnvironmentMapping(true);
+        BeginFrame();
+        SetZWrite(false);
+        const unsigned uvUploadsBefore=g_browserUVUploads,uvHitsBefore=g_browserUVHits;
+        DrawCompiledGeometryInternal(geometry,1);
+        ASSERT_M(pixel(left,32,64,96),"UV buffer initial draw");
+        BeginFrame();
+        SetZWrite(false);
+        DrawCompiledGeometryInternal(geometry,1);
+        ASSERT_M(pixel(left,32,64,96)&&g_browserUVHits==uvHitsBefore+1 &&
+            g_browserUVUploads==uvUploadsBefore+1,"UV buffer reuse");
+        BeginFrame();
+        SetZWrite(false);
+        PushMatrix();
+        Scale(0.99f,1,1);
+        DrawCompiledGeometryInternal(geometry,1);
+        PopMatrix();
+        ASSERT_M(g_browserUVUploads==uvUploadsBefore+2 && glGetError()==GL_NO_ERROR,
+            "UV buffer model-view invalidation");
+        SetSphereEnvironmentMapping(false);
+
         // A genuine polygon-line draw must leave the interior empty,
         // cover the requested four framebuffer pixels, honor face culling,
         // and restore fill drawing afterward. WebGL's no-op glPolygonMode
@@ -1659,10 +1688,12 @@ void RageDisplay_OGL::EndFrame()
     const double swapped=emscripten_get_now();
     BrowserGLFrameStats(browserGL.submitted,browserGL.skipped,flushed-began,swapped-flushed,
         g_browserModelIndexUploads,g_browserModelVertexUploads,g_browserModelDraws,
-        g_browserCachedModelDraws,unsigned(g_browserGeometryBytes),g_browserCollapsedModelDraws);
+        g_browserCachedModelDraws,unsigned(g_browserGeometryBytes),g_browserCollapsedModelDraws,
+        g_browserUVHits,g_browserUVUploads);
     browserGL.submitted=browserGL.skipped=0;
     g_browserModelIndexUploads=g_browserModelVertexUploads=g_browserModelDraws=g_browserCachedModelDraws=0;
     g_browserCollapsedModelDraws=0;
+    g_browserUVHits=g_browserUVUploads=0;
 #endif
 	ProcessStatsOnFlip();
 }
@@ -2063,6 +2094,12 @@ public:
 	}
 	void Change( const vector<msMesh> &vMeshes )
 	{
+#ifdef __EMSCRIPTEN__
+        // A skinning or geometry update invalidates every transformed UV
+        // entry, even when only the texture-matrix scale has changed.
+        for(auto &slots:m_browserUVBuffers)
+            for(auto &slot:slots)slot.valid=false;
+#endif
 		for( unsigned i=0; i<vMeshes.size(); i++ )
 		{
 			const MeshInfo& meshInfo = m_vMeshInfo[i];
@@ -2121,7 +2158,22 @@ public:
         const BrowserModelVertex *vertices=&m_vBrowserVertices[meshInfo.iVertexStart];
         static vector<BrowserModelVertex> transformed;
         const bool scaled=meshInfo.bNeedsTextureMatrixScale;
-        if (g_bBrowserSphereMap || scaled)
+        const bool adjusted=g_bBrowserSphereMap||scaled;
+        const bool filled=g_BrowserPolygonMode!=POLYGON_LINE;
+        const bool indexed=filled && meshInfo.iVertexCount>1 && BrowserBindIndices();
+        // Keep the exact existing CPU-generated sphere/scroll coordinates
+        // in mesh-local WebGL buffers. Static menu models otherwise copy
+        // their reflection vertices into the SDK's shared temporary buffer
+        // every frame, interrupting the software renderer's pending draws.
+        bool uvHit=false;
+        BrowserUVBuffer *uvSlot=indexed&&adjusted?BrowserUVSlot(iMeshIndex,scaled,uvHit):nullptr;
+        bool resident=false;
+        if(uvHit){
+            glBindBuffer(GL_ARRAY_BUFFER,uvSlot->name);
+            ++g_browserUVHits;
+            resident=true;
+        }
+        if (adjusted && !uvHit)
         {
             transformed.assign(vertices,vertices+meshInfo.iVertexCount);
             static bool loggedScaled=false;
@@ -2144,16 +2196,25 @@ public:
                 }
             }
             vertices=transformed.data();
+            if(uvSlot){
+                bool dirty=true;
+                uvSlot->valid=false;
+                if(BrowserBindBuffer(GL_ARRAY_BUFFER,uvSlot->name,uvSlot->bytes,dirty,
+                    vertices,meshInfo.iVertexCount*sizeof(BrowserModelVertex),g_browserUVUploads)){
+                    uvSlot->sphere=g_bBrowserSphereMap;
+                    uvSlot->scaled=scaled;
+                    uvSlot->view=g_BrowserModelView;
+                    uvSlot->texture=g_BrowserTextureMatrix;
+                    uvSlot->valid=true;
+                    resident=true;
+                }
+            }
         }
-        // SwiftShader/ANGLE previously uploaded the same mesh indices and
-        // vertices on every note draw; the single temporary index buffer
-        // caused render-pass interruptions. Keep immutable mesh data resident,
-        // retaining the native CPU UV/outline path where it is required.
-        const bool filled=g_BrowserPolygonMode!=POLYGON_LINE;
-        const bool indexed=filled && meshInfo.iVertexCount>1 && BrowserBindIndices();
-        const bool resident=indexed && !scaled && !g_bBrowserSphereMap && BrowserBindVertices();
+        // Ordinary geometry uses the existing immutable vertex/index
+        // buffers; adjusted meshes use a mesh-local vertex base of zero.
+        if(indexed&&!adjusted)resident=BrowserBindVertices();
         const uintptr_t vertexBase=resident?
-            size_t(meshInfo.iVertexStart)*sizeof(BrowserModelVertex):
+            (adjusted?0:size_t(meshInfo.iVertexStart)*sizeof(BrowserModelVertex)):
             reinterpret_cast<uintptr_t>(vertices);
         glEnableClientState(GL_VERTEX_ARRAY);
         glVertexPointer(3,GL_FLOAT,sizeof(BrowserModelVertex),
@@ -2224,13 +2285,57 @@ protected:
     mutable size_t m_browserVertexBytes=0,m_browserIndexBytes=0;
     mutable bool m_browserVertexDirty=true,m_browserIndexDirty=true;
 
+    struct BrowserUVBuffer {
+        GLuint name=0;
+        size_t bytes=0;
+        uint64_t age=0;
+        bool valid=false,sphere=false,scaled=false;
+        RageMatrix view,texture;
+    };
+    // A small LRU per mesh keeps distinct instances of shared geometry
+    // resident without unbounded growth. All GPU bytes share the existing
+    // 16 MiB geometry budget, including these UV-adjusted buffers.
+    mutable vector<vector<BrowserUVBuffer> > m_browserUVBuffers;
+    mutable uint64_t m_browserUVAge=0;
+
+    BrowserUVBuffer *BrowserUVSlot(int mesh,bool scaled,bool &hit) const
+    {
+        if(m_browserUVBuffers.empty())m_browserUVBuffers.resize(m_vMeshInfo.size());
+        auto &slots=m_browserUVBuffers[mesh];
+        BrowserUVBuffer *oldest=nullptr;
+        for(auto &slot:slots){
+            if(slot.valid && slot.sphere==g_bBrowserSphereMap && slot.scaled==scaled &&
+                (!slot.sphere||memcmp(&slot.view,&g_BrowserModelView,sizeof(RageMatrix))==0) &&
+                (!scaled||memcmp(&slot.texture,&g_BrowserTextureMatrix,sizeof(RageMatrix))==0)){
+                slot.age=++m_browserUVAge;
+                hit=true;
+                return &slot;
+            }
+            if(!oldest || (!slot.valid&&oldest->valid) ||
+                (slot.valid==oldest->valid&&slot.age<oldest->age))oldest=&slot;
+        }
+        if((!oldest||oldest->valid)&&slots.size()<8){
+            slots.emplace_back();
+            oldest=&slots.back();
+        }
+        oldest->age=++m_browserUVAge;
+        return oldest;
+    }
+
     void BrowserReleaseBuffers() const
     {
         if(m_browserGeneration==g_browserGeometryGeneration){
             if(m_browserVertices)glDeleteBuffers(1,&m_browserVertices);
             if(m_browserIndices)glDeleteBuffers(1,&m_browserIndices);
             g_browserGeometryBytes-=m_browserVertexBytes+m_browserIndexBytes;
+            for(auto &slots:m_browserUVBuffers)
+                for(auto &slot:slots){
+                    if(slot.name)glDeleteBuffers(1,&slot.name);
+                    g_browserGeometryBytes-=slot.bytes;
+                }
         }
+        m_browserUVBuffers.clear();
+        m_browserUVAge=0;
         m_browserVertices=m_browserIndices=0;
         m_browserVertexBytes=m_browserIndexBytes=0;
         m_browserVertexDirty=m_browserIndexDirty=true;
