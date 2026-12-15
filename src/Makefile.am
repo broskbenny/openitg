@@ -7,7 +7,16 @@ noinst_PROGRAMS = $(TESTS)
 endif
 
 AM_LDFLAGS = $(LDFLAGS)
+# Automake passes AM_CXXFLAGS to the final C++ link as well as compilation.
+# Do not force the browser's whole-program Wasm/JS link to -O0: the
+# Emscripten optimizer is needed for release performance, especially on
+# software-rendered hosts. Retain debugging information and the configured
+# optimization level (no fast-math or assertion changes).
+if WEB_BUILD
+AM_CXXFLAGS = $(CXXFLAGS) -g3
+else
 AM_CXXFLAGS = $(CXXFLAGS) -O0 -g3
+endif
 AM_CFLAGS = $(CFLAGS)
 
 # Relax inlining; the default of 600 takes way too long to compile and
