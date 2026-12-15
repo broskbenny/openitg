@@ -7,10 +7,9 @@
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:#ddd}
-#stage{position:fixed;inset:0;display:grid;grid-template-rows:minmax(0,1fr);place-items:center;overflow:hidden;background:#000}
+#stage{position:fixed;inset:0;display:grid;place-items:center;overflow:hidden;background:#000}
 #stage.controls-visible{grid-template-rows:minmax(0,1fr) auto}
-#controls-toggle{position:absolute;z-index:3;top:max(6px,env(safe-area-inset-top));right:max(6px,env(safe-area-inset-right));opacity:.8;padding:6px 9px;font-size:12px}
-#controls-toggle:hover,#controls-toggle:focus-visible{opacity:1}
+#controls-toggle{position:absolute;z-index:3;top:max(6px,env(safe-area-inset-top));right:max(6px,env(safe-area-inset-right));padding:6px 9px;font-size:12px}
 #controls{width:100%;padding:5px max(6px,env(safe-area-inset-right)) max(5px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));background:#111;border-top:1px solid #444;color:#eee;font:13px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
 #controls button,#controls-toggle{border:1px solid #777;border-radius:6px;background:#272727;color:#fff;font-family:system-ui,sans-serif;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent}
 #controls button:focus-visible,#controls-toggle:focus-visible{outline:2px solid #fff;outline-offset:2px}
@@ -24,7 +23,8 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
 #controls button[data-held="true"]{background:#e8e8e8;color:#101010;border-color:#fff}
 @media (max-width:580px){#control-pads{flex-wrap:wrap}.control-pad{width:100%}.control-pad button{min-height:clamp(40px,7vh,65px)}}
 @media (max-height:420px) and (orientation:landscape){#controls{padding-top:2px;padding-bottom:2px}#controls-toolbar{margin-bottom:2px}.control-pad button{min-height:32px}.control-pad .menu-control{min-height:25px}#controls-toolbar button{min-height:25px}}
-#canvas{display:block;width:100%!important;height:100%!important;min-width:0;min-height:0;object-fit:contain;outline:none;background:#000;touch-action:none}
+#canvas{display:block;width:100%!important;height:100%!important;object-fit:contain;outline:none;background:#000}
+#stage.controls-visible #canvas{min-width:0;min-height:0;touch-action:none}
 #boot{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #diagnostics{position:absolute;z-index:2;inset:12px 12px auto;max-height:65%;margin:0;padding:12px;background:#111;color:#ddd;border:1px solid #555;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}
@@ -148,6 +148,7 @@ function setControls(show){
     controls.hidden=!show;stage.classList.toggle("controls-visible",show);
     controlsToggle.setAttribute("aria-expanded",String(show));
     controlsToggle.textContent=show?"Hide controls":"Controls";
+    controlsToggle.hidden=stopped||!presented||(!show&&Module.gameScreen==="ScreenGameplay");
 }
 controlsToggle.addEventListener("click",()=>{setControls(controls.hidden);focusGame();});
 secondToggle.addEventListener("click",()=>{
@@ -177,13 +178,17 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)releasePoin
 const shellKeys=new Set();
 document.addEventListener("keydown",e=>{
     const debugChord=e.ctrlKey&&e.shiftKey&&!e.altKey&&e.code==="F8";
-    if((e.altKey&&!e.ctrlKey&&e.code==="Enter")||debugChord||shellKeys.has(e.code)){
+    const padChord=e.ctrlKey&&e.shiftKey&&!e.altKey&&e.code==="F9";
+    if((e.altKey&&!e.ctrlKey&&e.code==="Enter")||debugChord||padChord||shellKeys.has(e.code)){
         shellKeys.add(e.code);
         e.preventDefault();e.stopImmediatePropagation();
         if(e.repeat)return;
         if(e.code==="F8"){
             logPanel.hidden=!logPanel.hidden;
             if(!logPanel.hidden)logPanel.textContent=logs.join("\n");else focusGame();
+        }else if(e.code==="F9"){
+            if(presented&&!stopped)setControls(controls.hidden);
+            focusGame();
         }else fullscreen();
     }
 },true);
@@ -281,7 +286,13 @@ var Module={
             focusGame();globalThis.openitgPages?.finishStartup?.();
         }
         const prior=Module.gameScreen;
-        if(screen!==null){Module.gameScreen=screen;globalThis.openitgPages?.prioritize?.(screen,song);}
+        if(screen!==null){
+            Module.gameScreen=screen;
+            // Keep the full-size native desktop canvas unobstructed during
+            // gameplay when the optional pointer controls are not in use.
+            if(screen!==prior)controlsToggle.hidden=screen==="ScreenGameplay"&&controls.hidden;
+            globalThis.openitgPages?.prioritize?.(screen,song);
+        }
         if(Module.gameScreen==="ScreenTitleMenu"&&metrics.startup.titleMs===undefined)metrics.startup.titleMs=now;
         if(diagnostics&&Module.gameScreen==="ScreenGameplay"&&prior==="ScreenGameplay"&&previousFrame&&!document.hidden){
             const gap=now-previousFrame,g=metrics.gameplay;

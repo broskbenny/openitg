@@ -176,10 +176,14 @@ def run(site, output, oversized=False, multi_media=False):
                     cdp.send("Network.emulateNetworkConditions", link)
                     cold_start = time.monotonic()
                     page.goto(base + "?diagnostics=1", wait_until="commit")
-                    page.wait_for_function("() => typeof bootLogo!=='undefined' && bootLogo.complete && bootLogo.naturalWidth>0",timeout=30000)
+                    # The initial static Pages document reloads once after
+                    # service-worker isolation. Inspect/capture only the
+                    # isolated document that actually loads the engine.
+                    page.wait_for_function("""() => crossOriginIsolated &&
+                        typeof bootLogo!=='undefined' && bootLogo.complete &&
+                        bootLogo.naturalWidth>0 && !document.querySelector('#boot').hidden""",timeout=60000)
                     assert page.evaluate("() => bootLogo.src.startsWith('data:image/png;base64,')"), "Missing original boot artwork"
-                    if page.locator("#boot").is_visible():
-                        page.locator("#boot").screenshot(path=str(output / "openitg-splash.png"))
+                    page.locator("#boot").screenshot(path=str(output / "openitg-splash.png"))
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu' || window.openitgPagesError", timeout=180000)
                     assert not page.evaluate("() => window.openitgPagesError || null"), records[-20:]
                     assert page.evaluate("() => crossOriginIsolated")
@@ -559,8 +563,14 @@ def run(site, output, oversized=False, multi_media=False):
                         page.wait_for_function("() => openitgDiagnostics.screen==='ScreenSelectMusic'",timeout=60000)
                         page.wait_for_timeout(1200)
                         assert page.evaluate("() => openitgDiagnostics.players")==[True,True]
-                        page.locator("#controls-p2").click()
-                        assert page.locator("#control-pad-p2").is_visible()
+                        # Use actual touch for the toolbar as well: CDP
+                        # emulation may suppress synthetic mouse events.
+                        box=page.locator("#controls-p2").bounding_box()
+                        assert box
+                        touch.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[
+                            {"x":box["x"]+box["width"]/2,"y":box["y"]+box["height"]/2,"id":1}]})
+                        touch_up()
+                        page.locator("#control-pad-p2").wait_for(state="visible")
                         confirm_fixture_song(page)
                         page.wait_for_function("() => openitgDiagnostics.screen==='ScreenGameplay' && openitgDiagnostics.music>0.3",timeout=90000)
                         page.screenshot(path=str(output / "touch-controls.png"))
