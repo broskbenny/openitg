@@ -14,7 +14,7 @@
 #include <cstring>
 
 EM_JS(void, BrowserInputOpen, (), {
-    const state = {keys: [], held: new Set(), pads: [], scheduled:false,
+    const state = {keys: [], held: new Set(), sources:new Map(), pads: [], scheduled:false,
         hasPads:false,pendingDebounce:false,padChanged:false,poll:null};
     const diagnostics=new URLSearchParams(location.search).has("diagnostics");
     const canPump=()=>globalThis.openitgInput===state&&!document.hidden&&
@@ -61,11 +61,31 @@ EM_JS(void, BrowserInputOpen, (), {
         queueMicrotask(()=>{state.scheduled=false;pump("event");});
     };
     const timestamp = e => {
-        let t = e.timeStamp;
+        let t = e?.timeStamp;
         const now = performance.now();
         if (t > now + 1000) t -= performance.timeOrigin;
         return Number.isFinite(t) && t >= 0 ? Math.min(t, now) : now;
     };
+    // Multiple fingers and hardware keys can hold the same native button.
+    // Send only the first press and final release; never release another
+    // input source's hold or turn a repeated down into a new judgment.
+    const setKey=(code,source,down,time)=>{
+        let sources=state.sources.get(code);
+        if(down){
+            if(!sources){sources=new Set();state.sources.set(code,sources);}
+            if(sources.has(source))return;
+            sources.add(source);
+            if(sources.size!==1)return;
+            state.held.add(code);
+        }else{
+            if(!sources||!sources.delete(source))return;
+            if(sources.size)return;
+            state.sources.delete(code);state.held.delete(code);
+        }
+        state.keys.push({code,down,time});
+        schedule();
+    };
+    state.virtualKey=(code,id,down,event)=>setKey(code,"pointer:"+id,down,timestamp(event));
     state.key = e => {
         if (!e.code || e.code === "Unidentified") return;
         // Don't capture browser chrome shortcuts, but keep gameplay keys in the game.
@@ -73,16 +93,12 @@ EM_JS(void, BrowserInputOpen, (), {
             (/^(Arrow|Numpad|Key|Digit|F[0-9])/.test(e.code) ||
              ["Space","Tab","Enter","Escape","Backspace"].includes(e.code)))
             e.preventDefault();
-        const down = e.type === "keydown";
-        if (down === state.held.has(e.code)) return;
-        if (down) state.held.add(e.code); else state.held.delete(e.code);
-        state.keys.push({code: e.code, down, time: timestamp(e)});
-        schedule();
+        setKey(e.code,"keyboard",e.type==="keydown",timestamp(e));
     };
     state.blur = () => {
         const time = performance.now();
         for (const code of state.held) state.keys.push({code, down: false, time});
-        state.held.clear();
+        state.held.clear();state.sources.clear();
         schedule();
     };
     document.addEventListener("keydown", state.key, true);
@@ -92,7 +108,8 @@ EM_JS(void, BrowserInputOpen, (), {
     window.addEventListener("gamepadconnected",state.padChange);
     window.addEventListener("gamepaddisconnected",state.padChange);
     globalThis.openitgInput = state;
-    document.addEventListener("visibilitychange",state.syncPoll);
+    state.visibility=()=>{if(document.hidden)state.blur();state.syncPoll();};
+    document.addEventListener("visibilitychange",state.visibility);
     // Initial/frame scans and hotplug microtasks discover pads. Keyboard
     // edges still dispatch through their immediate event microtask.
 });
@@ -102,7 +119,7 @@ EM_JS(void, BrowserInputClose, (), {
     if (!state) return;
     if(state.poll!==null)clearInterval(state.poll);
     state.poll=null;
-    document.removeEventListener("visibilitychange",state.syncPoll);
+    document.removeEventListener("visibilitychange",state.visibility);
     document.removeEventListener("keydown", state.key, true);
     document.removeEventListener("keyup", state.key, true);
     window.removeEventListener("blur", state.blur);

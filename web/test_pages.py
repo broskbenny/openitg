@@ -176,6 +176,10 @@ def run(site, output, oversized=False, multi_media=False):
                     cdp.send("Network.emulateNetworkConditions", link)
                     cold_start = time.monotonic()
                     page.goto(base + "?diagnostics=1", wait_until="commit")
+                    page.wait_for_function("() => typeof bootLogo!=='undefined' && bootLogo.complete && bootLogo.naturalWidth>0",timeout=30000)
+                    assert page.evaluate("() => bootLogo.src.startsWith('data:image/png;base64,')"), "Missing original boot artwork"
+                    if page.locator("#boot").is_visible():
+                        page.locator("#boot").screenshot(path=str(output / "openitg-splash.png"))
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenTitleMenu' || window.openitgPagesError", timeout=180000)
                     assert not page.evaluate("() => window.openitgPagesError || null"), records[-20:]
                     assert page.evaluate("() => crossOriginIsolated")
@@ -525,6 +529,56 @@ def run(site, output, oversized=False, multi_media=False):
                         openitgPages.stateRows.some(r => r[1] === 'Data/BrowserCacheProbe.bin')"""), "Cache release migration damaged state or retained stale entries"
                     result["native_cache_migration"] = True
                     result["native_restart"] = True
+                    # Keep every existing keyboard/outage/performance assertion.
+                    # Exercise real mouse and multi-finger CDP input in a
+                    # separate native round after the normal verification.
+                    if not oversized and not multi_media:
+                        page.wait_for_function("() => Module.libraryReady && openitgMenuState?.screen==='ScreenTitleMenu' && openitgMenuState.ready",timeout=180000)
+                        page.locator("#controls-toggle").click()
+                        assert page.locator("#controls").is_visible()
+                        page.locator('[data-code="Enter"]').click(delay=80)
+                        page.wait_for_function("() => openitgDiagnostics.screen==='ScreenSelectStyle2' && openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.ready",timeout=60000)
+                        touch=page.context.new_cdp_session(page)
+                        touch.send("Emulation.setTouchEmulationEnabled",{"enabled":True,"maxTouchPoints":5})
+                        def touch_down(codes):
+                            points=[]
+                            for i,code in enumerate(codes):
+                                box=page.locator('[data-code="'+code+'"]').bounding_box()
+                                assert box and box["width"]>0 and box["height"]>0,code
+                                points.append({"x":box["x"]+box["width"]/2,"y":box["y"]+box["height"]/2,"id":i+1})
+                            touch.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":points})
+                        def touch_up(cancel=False):
+                            touch.send("Input.dispatchTouchEvent",{"type":"touchCancel" if cancel else "touchEnd","touchPoints":[]})
+                        touch_down(["ArrowRight"])
+                        page.wait_for_timeout(80)
+                        touch_up()
+                        page.wait_for_function("() => openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.choice===1 && openitgMenuState.ready",timeout=10000)
+                        touch_down(["Enter"])
+                        page.wait_for_timeout(80)
+                        touch_up()
+                        page.wait_for_function("() => openitgDiagnostics.screen==='ScreenSelectMusic'",timeout=60000)
+                        page.wait_for_timeout(1200)
+                        assert page.evaluate("() => openitgDiagnostics.players")==[True,True]
+                        page.locator("#controls-p2").click()
+                        assert page.locator("#control-pad-p2").is_visible()
+                        confirm_fixture_song(page)
+                        page.wait_for_function("() => openitgDiagnostics.screen==='ScreenGameplay' && openitgDiagnostics.music>0.3",timeout=90000)
+                        page.screenshot(path=str(output / "touch-controls.png"))
+                        p1=["ArrowLeft","ArrowDown","ArrowUp","ArrowRight"]
+                        p2=["Numpad4","Numpad2","Numpad8","Numpad6"]
+                        for beat in range(FIRST_BEAT,FIRST_BEAT+4):
+                            codes=[p1[beat%4],p2[beat%4]]
+                            page.wait_for_function("beat=>openitgDiagnostics.beat>=beat-0.07",arg=beat,timeout=20000)
+                            touch_down(codes)
+                            page.wait_for_timeout(80)
+                            touch_up(cancel=beat==FIRST_BEAT+3)
+                            page.wait_for_function("codes=>codes.every(code=>!openitgInput.held.has(code))",arg=codes,timeout=5000)
+                        page.wait_for_function("() => openitgDiagnostics.hits.every(h=>h>=4)",timeout=10000)
+                        assert page.evaluate("() => openitgDiagnostics.hits")==[4,4]
+                        assert page.evaluate("() => openitgInput.held.size===0 && activePointers.size===0"),"Stuck touch input"
+                        touch.detach()
+                        result["pointer_controls"]={"mouse_start":True,"touch_menu":True,"two_player_hits":[4,4],"cancel_released":True}
+                        assert not errors,errors
                     result["passed"] = True
                     browser.close()
             finally:
