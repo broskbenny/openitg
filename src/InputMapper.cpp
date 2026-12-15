@@ -577,13 +577,15 @@ void InputMapper::SaveMappingsToDisk()
 
 void InputMapper::SetInputMap( DeviceInput DeviceI, GameInput GameI, int iSlotIndex )
 {
-	// remove the old input
-	ClearFromInputMap( DeviceI );
-	ClearFromInputMap( GameI, iSlotIndex );
-
+	// Remove old bindings and publish the completed forward/reverse
+	// mapping together. Rebuilding the reverse table between mutations
+	// was redundant, particularly for automatic gamepad hot-plug.
+	for( int p=0; p<MAX_GAME_CONTROLLERS; p++ )
+		for( int b=0; b<MAX_GAME_BUTTONS; b++ )
+			for( int slot=0; slot<NUM_GAME_TO_DEVICE_SLOTS; slot++ )
+				if( m_GItoDI[p][b][slot] == DeviceI )
+					m_GItoDI[p][b][slot].MakeInvalid();
 	m_GItoDI[GameI.controller][GameI.button][iSlotIndex] = DeviceI;
-
-
 	UpdateTempDItoGI();
 }
 

@@ -756,6 +756,29 @@ public:
 			if (!Lookup(m_state, oldPath, e)) return false;
 		}
         const CString target = CanonicalPath(newPath);
+        if (e.path == target) return true;
+        // Atomic state-file replacement is the common native INI/profile
+        // save path. A successful rename preserves the file's metadata;
+        // update only its two directory entries instead of transferring
+        // and rebuilding the entire content manifest on the input thread.
+        // Keep the existing directory-move handling for subtree moves.
+        if (e.size >= 0) {
+            if (g_pages) {
+                PageFiles::iterator source = m_pagesFiles.find(e.path);
+                if (source == m_pagesFiles.end()) return false;
+                m_pagesFiles[target].swap(source->second);
+                m_pagesFiles.erase(source);
+                m_pending.push_back(PageMutation(2, e.path, target));
+            } else if (!BrowserMoveState(e.path, target)) return false;
+            {
+                LockMut(m_metadata);
+                m_state[Key(Dirname(e.path))].erase(Key(Basename(e.path)));
+                e.path = target;
+                AddEntry(m_state, e);
+            }
+            FlushDirCache();
+            return true;
+        }
         if (g_pages) {
             if (e.path == target) return true;
             const CString prefix = e.path + "/";

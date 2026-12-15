@@ -256,6 +256,7 @@ public:
         }
         int standardIndex = 0;
         bool mappingsChanged = false;
+        double mappingMs = 0;
         for (int i = 0; i < NUM_JOYSTICKS; ++i) {
             float buttons[32], axes[8];
             float levels[NUM_JOYSTICK_BUTTONS] = {};
@@ -263,8 +264,11 @@ public:
             const int padType = BrowserReadPad(i, buttons, axes, &stamp);
             if (padType == 2) {
                 if (!m_seen[i] && game && INPUTMAPPER && PREFSMAN) {
-                    if (PREFSMAN->m_bAutoMapOnJoyChange && !strcmp(game->m_szName, "dance"))
+                    if (PREFSMAN->m_bAutoMapOnJoyChange && !strcmp(game->m_szName, "dance")) {
+                        const double began=emscripten_get_now();
                         mappingsChanged = MapStandardPad(InputDevice(DEVICE_JOY1+i), standardIndex) || mappingsChanged;
+                        mappingMs+=emscripten_get_now()-began;
+                    }
                     m_seen[i] = true;
                 }
                 ++standardIndex;
@@ -290,7 +294,12 @@ public:
             }
         }
         // Persist both hot-plug mappings in one write, not at page dismissal.
-        if (mappingsChanged) INPUTMAPPER->SaveMappingsToDisk();
+        if (mappingsChanged) {
+            const double began=emscripten_get_now();
+            INPUTMAPPER->SaveMappingsToDisk();
+            LOG->Trace("Browser pad hotplug costs: map=%.3f ms persist=%.3f ms",
+                mappingMs,emscripten_get_now()-began);
+        }
         UpdateTimer();
     }
 
