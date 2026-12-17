@@ -148,7 +148,7 @@ function setControls(show){
     controls.hidden=!show;stage.classList.toggle("controls-visible",show);
     controlsToggle.setAttribute("aria-expanded",String(show));
     controlsToggle.textContent=show?"Hide controls":"Controls";
-    controlsToggle.hidden=stopped||!presented||(!show&&Module.gameScreen==="ScreenGameplay");
+    controlsToggle.hidden=stopped||!presented;
 }
 controlsToggle.addEventListener("click",()=>{setControls(controls.hidden);focusGame();});
 secondToggle.addEventListener("click",()=>{
@@ -290,7 +290,7 @@ var Module={
             Module.gameScreen=screen;
             // Keep the full-size native desktop canvas unobstructed during
             // gameplay when the optional pointer controls are not in use.
-            if(screen!==prior)controlsToggle.hidden=screen==="ScreenGameplay"&&controls.hidden;
+            if(screen!==prior)controlsToggle.hidden=stopped||!presented;
             globalThis.openitgPages?.prioritize?.(screen,song);
         }
         if(Module.gameScreen==="ScreenTitleMenu"&&metrics.startup.titleMs===undefined)metrics.startup.titleMs=now;
