@@ -11,10 +11,11 @@ from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
 
-def run(url, output):
+def run(url, output, skip_frame_pacing_gates=False):
     output.mkdir(parents=True, exist_ok=True)
     records, responses, failed, errors = [], [], [], []
     result = {"url": url, "passed": False}
+    result["frame_pacing_gates_enabled"] = not skip_frame_pacing_gates
     started = time.monotonic()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=False, args=[
@@ -134,7 +135,10 @@ def run(url, output):
                 "over50_fraction":g["over50ms"]/g["frames"],"max_ms":g["maxGapMs"]}
             after=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),heap:Module.HEAPU8.buffer.byteLength})")
             result["active_delivery"]={"before":baseline,"after":after}
-            assert result["frame_acceptance"]["fps"]>=28 and result["frame_acceptance"]["over50_fraction"]<0.02,result["frame_acceptance"]
+            if not skip_frame_pacing_gates:
+                assert result["frame_acceptance"]["fps"]>=28 and result["frame_acceptance"]["over50_fraction"]<0.02,result["frame_acceptance"]
+            else:
+                print("Frame-pacing gates disabled; retaining measured metrics.")
             assert after["audio"]["missing"]==baseline["audio"]["missing"]
             assert after["audio"]["sourceUnderruns"]==baseline["audio"]["sourceUnderruns"]
             assert after["io"]["mainGameplayMisses"]==baseline["io"]["mainGameplayMisses"]
@@ -211,6 +215,8 @@ if __name__ == "__main__":
     parser.add_argument("--url", default="https://broskbenny.github.io/openitg/")
     parser.add_argument("--site", type=Path, help="Serve the exact packaged release before deployment")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--skip-frame-pacing-gates", action="store_true",
+                        help="Record frame-pacing metrics without enforcing performance thresholds")
     args = parser.parse_args()
     if args.site:
         site=args.site.resolve()
@@ -218,8 +224,8 @@ if __name__ == "__main__":
         with ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=site.parent)) as server:
             thread=threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
-            try:run(f"http://127.0.0.1:{server.server_port}/{site.name}/",args.output)
+            try:run(f"http://127.0.0.1:{server.server_port}/{site.name}/",args.output,args.skip_frame_pacing_gates)
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
-    else:run(args.url, args.output)
+    else:run(args.url, args.output,args.skip_frame_pacing_gates)

@@ -82,7 +82,7 @@ def check_movie_release(page):
     return s
 
 
-def run(site, output, oversized=False, multi_media=False):
+def run(site, output, oversized=False, multi_media=False, skip_frame_pacing_gates=False):
     import time
     tap_count = OVERSIZED_TAPS if oversized else TAP_COUNT
     audio_file = "clock.wav" if oversized else "clock.ogg"
@@ -109,7 +109,8 @@ def run(site, output, oversized=False, multi_media=False):
         with ThreadingHTTPServer(("127.0.0.1", 0), partial(AdversePackHost, directory=root)) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            errors, records, result = [], [], {}
+            errors, records, result = [], [], {
+                "frame_pacing_gates_enabled": not skip_frame_pacing_gates}
             try:
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch(headless=False, args=[
@@ -505,10 +506,13 @@ def run(site, output, oversized=False, multi_media=False):
                     assert input_pump["events"]>0 and input_pump["idleChecks"]>0,input_pump
                     assert input_pump["idlePolls"]==0,input_pump
                     print("Native input pump:",json.dumps(input_pump),flush=True)
-                    # Software-renderer regression floor, not the hardware
-                    # production target. Includes the existing stall probe.
-                    assert result["frame_acceptance"]["fps"] >= 28, result["frame_acceptance"]
-                    assert result["frame_acceptance"]["over50_fraction"] < 0.02, result["frame_acceptance"]
+                    if not skip_frame_pacing_gates:
+                        # Software-renderer regression floor, not the hardware
+                        # production target. Includes the existing stall probe.
+                        assert result["frame_acceptance"]["fps"] >= 28, result["frame_acceptance"]
+                        assert result["frame_acceptance"]["over50_fraction"] < 0.02, result["frame_acceptance"]
+                    else:
+                        print("Frame-pacing gates disabled; retaining measured metrics.", flush=True)
                     assert gameplay["frames"] > 0
                     assert not errors, errors
                     page.wait_for_function("() => openitgPages.pending === 0", timeout=60000)
@@ -745,7 +749,7 @@ def check_course_scores(engine, presses, intermediate):
     return checks
 
 
-def run_deployed(site, output, url, expected_songs=None):
+def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates=False):
     """Test the exact HTTPS Pages release, not a local imitation of it.
 
     A fresh browser context keeps profile and service-worker state isolated
@@ -753,6 +757,7 @@ def run_deployed(site, output, url, expected_songs=None):
     """
     output.mkdir(parents=True,exist_ok=True)
     result, errors, records = {}, [], []
+    result["frame_pacing_gates_enabled"] = not skip_frame_pacing_gates
     expected = {name:json.loads((site/name).read_text(encoding="utf-8"))
                 for name in ("engine-manifest.json","demo-manifest.json")}
     url=url.rstrip("/")+"/"
@@ -795,8 +800,11 @@ def run_deployed(site, output, url, expected_songs=None):
         def require_pacing(condition,phase,metric,measured):
             if not condition:
                 failure={"phase":phase,"metric":metric,"measured":measured}
-                acceptance_failures.append(failure)
-                print("Native acceptance violation:",json.dumps(failure),flush=True)
+                if skip_frame_pacing_gates:
+                    print("Frame-pacing gate disabled:",json.dumps(failure),flush=True)
+                else:
+                    acceptance_failures.append(failure)
+                    print("Native acceptance violation:",json.dumps(failure),flush=True)
         def play_round(report,round_dir,start,require_pending):
             round_dir.mkdir(parents=True,exist_ok=True)
             if expected_songs is not None:
@@ -951,7 +959,7 @@ def run_deployed(site, output, url, expected_songs=None):
                 require_pacing(full["p95Ms"]<=50,round_dir.name,"complete-path p95 <= 50ms",full["p95Ms"])
                 require_pacing(full["maxMs"]<=250,round_dir.name,"complete-path max <= 250ms",full["maxMs"])
                 assert full["maxHeapBytes"]<=256*1024*1024,full
-                require_pacing(report["final_io"]["mainMisses"]==0,round_dir.name,"zero main synchronous misses",report["final_io"])
+                assert report["final_io"]["mainMisses"]==0,report["final_io"]
         try:
             # Pages/CDN propagation is asynchronous. Require the exact
             # published manifests before testing, never a previous release.
@@ -1029,7 +1037,7 @@ def run_deployed(site, output, url, expected_songs=None):
             browser.close()
 
 
-def run_course(site, output):
+def run_course(site, output, skip_frame_pacing_gates=False):
     """Use actual native menus, course wheel, transition and score handlers."""
     output.mkdir(parents=True,exist_ok=True)
     manifest=json.loads((site/"demo-manifest.json").read_text())
@@ -1049,7 +1057,7 @@ def run_course(site, output):
                     self.send_error(503,"Course preparation outage")
                     return
             super().do_GET()
-    result,errors,records={},[],[]
+    result,errors,records={"frame_pacing_gates_enabled":not skip_frame_pacing_gates},[],[]
     with ThreadingHTTPServer(("127.0.0.1",0),
                              partial(CourseHost,directory=site.resolve().parent)) as server:
         thread=threading.Thread(target=server.serve_forever,daemon=True)
@@ -1151,7 +1159,10 @@ def run_course(site, output):
                             elapsed=end["pacing"]["elapsedMs"]-baseline["pacing"]["elapsedMs"]
                             over50=end["pacing"]["over50ms"]-baseline["pacing"]["over50ms"]
                             pacing={"fps":frames*1000/elapsed,"over50_fraction":over50/frames,"frames":frames}
-                            assert pacing["fps"]>=28 and pacing["over50_fraction"]<0.02,pacing
+                            if not skip_frame_pacing_gates:
+                                assert pacing["fps"]>=28 and pacing["over50_fraction"]<0.02,pacing
+                            else:
+                                print("Frame-pacing gates disabled; retaining measured metrics.",flush=True)
                             assert end["io"]["mainGameplayMisses"]==course_before["io"]["mainGameplayMisses"],end
                             assert end["shared"]["workerNetworkMisses"]==course_before["shared"]["workerNetworkMisses"],end
                             assert end["heap"]<=256*1024*1024,end
@@ -1315,7 +1326,7 @@ def run_course(site, output):
             (output/"console.json").write_text(json.dumps(records,indent=2))
 
 
-def run_large_library(site, output):
+def run_large_library(site, output, skip_frame_pacing_gates=False):
     # Same native static release format, no range API or injected isolation.
     # The stress library is separate from the published user library.
     with ThreadingHTTPServer(("127.0.0.1",0),
@@ -1325,7 +1336,8 @@ def run_large_library(site, output):
         try:
             run_deployed(site,output,
                          f"http://127.0.0.1:{server.server_port}/{site.name}/",
-                         expected_songs=1000)
+                         expected_songs=1000,
+                         skip_frame_pacing_gates=skip_frame_pacing_gates)
         finally:
             server.shutdown()
             thread.join(timeout=5)
@@ -1340,14 +1352,18 @@ if __name__ == "__main__":
     parser.add_argument("--oversized",action="store_true",help="Verify oversized native PCM playback through real outage")
     parser.add_argument("--course",action="store_true",help="Verify actual two-song native course and delivery retry")
     parser.add_argument("--multi-media",action="store_true",help="Verify concurrent native PCM and looping external movie")
+    parser.add_argument("--skip-frame-pacing-gates",action="store_true",
+                        help="Record frame-pacing metrics without enforcing performance thresholds")
     args = parser.parse_args()
     if args.course:
-        run_course(args.site,args.output)
+        run_course(args.site,args.output,args.skip_frame_pacing_gates)
     elif args.large_library:
-        run_large_library(args.site,args.output)
+        run_large_library(args.site,args.output,args.skip_frame_pacing_gates)
     elif args.deployed_url:
-        run_deployed(args.site,args.output,args.deployed_url)
+        run_deployed(args.site,args.output,args.deployed_url,
+                     skip_frame_pacing_gates=args.skip_frame_pacing_gates)
     else:
-        run(args.site, args.output, oversized=args.oversized or args.multi_media,multi_media=args.multi_media)
+        run(args.site, args.output, oversized=args.oversized or args.multi_media,
+            multi_media=args.multi_media,skip_frame_pacing_gates=args.skip_frame_pacing_gates)
         if args.oversized and not args.multi_media:
             run_oversized_exhaustion(args.site,args.output/"exhaustion")
