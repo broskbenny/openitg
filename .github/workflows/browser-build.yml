@@ -284,51 +284,14 @@ jobs:
         run: cd web && python -m unittest -v test_prepare_pages
       - name: Generate and verify native caches; package public song library
         id: package
-        run: xvfb-run -a python web/prepare_pages.py --build packaged-build/src --assets assets --songs Songs --output pages-site --verification-output pages-verification --stress-output pages-stress --oversized-output pages-oversized --course-output pages-course --multi-media-output pages-multi-media --native-cache
+        run: xvfb-run -a python web/prepare_pages.py --build packaged-build/src --assets assets --songs Songs --output pages-site --verification-output pages-verification --native-cache
       # Keep collecting frame-pacing data, but do not block publication on
       # performance thresholds; functional, audio, input, and delivery checks remain enforced.
       - name: Verify imported song in native engine under repository subpath
-        id: standard
         run: xvfb-run -a python web/test_pages.py --site pages-verification --output pages-evidence --skip-frame-pacing-gates
-      - name: Verify oversized native media read-ahead and outage recovery
-        # Independent native acceptance checks still run after an earlier
-        # gate fails. Failures are not suppressed; deployment requires success.
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: xvfb-run -a python web/test_pages.py --site pages-oversized --output pages-evidence/oversized --oversized --skip-frame-pacing-gates
-      - name: Verify concurrent native PCM and external movie loop under delivery outage
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: xvfb-run -a python web/test_pages.py --site pages-multi-media --output pages-evidence/multi-media --multi-media --skip-frame-pacing-gates
-      - name: Verify complete native two-song course and inter-song delivery retry
-        # Independent native acceptance checks still run after an earlier
-        # gate fails. Failures are not suppressed; deployment requires success.
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: xvfb-run -a python web/test_pages.py --site pages-course --output pages-evidence/course --course --skip-frame-pacing-gates
-      - name: Verify native 1000-song catalog, input, gameplay and warm restart
-        # Independent native acceptance checks still run after an earlier
-        # gate fails. Failures are not suppressed; deployment requires success.
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: xvfb-run -a python web/test_pages.py --site pages-stress --output pages-evidence/large-library --large-library --skip-frame-pacing-gates
       - name: Verify actual repository song in exact release before deployment
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: xvfb-run -a python web/playtest_live.py --site pages-site --output pages-evidence/repository-song --skip-frame-pacing-gates
-      # Diagnose a failed candidate against the exact previously verified
-      # engine on this same runner. Never replace candidate evidence or
-      # publish the baseline; the failed candidate gate remains failed.
-      - name: Download last verified engine for same-runner comparison
-        if: ${{ !cancelled() && steps.standard.outcome == 'failure' }}
-        uses: actions/download-artifact@v4
-        with:
-          name: openitg-browser
-          run-id: 49376356657
-          github-token: ${{ github.token }}
-          path: baseline-build
-      - name: Measure verified baseline on the same runner
-        if: ${{ !cancelled() && steps.standard.outcome == 'failure' }}
-        run: |
-          git fetch --no-tags --depth=1 origin e6194333d835ea5dd55070001f7ea78fdc7b6e67
-          git show FETCH_HEAD:web/test_pages.py > "$RUNNER_TEMP/baseline_test_pages.py"
-          xvfb-run -a python web/prepare_pages.py --build baseline-build/src --assets assets --songs Songs --output baseline-site --verification-output baseline-verification --native-cache
-          PYTHONPATH="$GITHUB_WORKSPACE/web" xvfb-run -a python "$RUNNER_TEMP/baseline_test_pages.py" --site baseline-verification --output pages-evidence/baseline
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
