@@ -604,8 +604,6 @@ void ScreenSelectMusic::TweenOnScreen()
 
 void ScreenSelectMusic::TweenOffScreen()
 {	
-	ScreenWithMenuElements::TweenOffScreen();
-
 	switch( GAMESTATE->m_SortOrder )
 	{
 	case SORT_ALL_COURSES:
