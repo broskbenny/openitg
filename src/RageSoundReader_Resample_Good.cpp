@@ -178,7 +178,7 @@ int RageSoundReader_Resample_Good::Read(char *bufp, unsigned len)
 						r.inbuf, BufSamples,
 						eof,
 						&samples_used,
-						outbuf, len/channels);
+						outbuf, min(unsigned(BUFSIZE), len/channels));
 				if( samples_output == -1 )
 					RageException::Throw( "Unexpected resample_process return value: -1" );
 
