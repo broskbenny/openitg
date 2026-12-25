@@ -1,0 +1,16 @@
+<ActorFrame><children>
+	<Layer
+		File="frame"
+		InitCommand="@'x,30;y,0;diffuse,'..MultiPlayerColor(ThisGameCommand:GetMultiPlayer())"
+	/>
+	<Layer
+		File="@PROFILEMAN:GetLocalProfileFromIndex(ThisGameCommand:GetMultiPlayer()):GetCharacter():GetIconPath()"
+		InitCommand="x,-158;y,0;zoom,0.7;croptop,0.15;cropbottom,0.15"
+	/>
+	<Layer
+		Type="BitmapText"
+		Font="_xenotron normal" 
+		Text="@'p'..ThisGameCommand:GetMultiPlayer()+1"
+		InitCommand="x,-188;y,-3;zoom,0.6;shadowlength,0;rotationz,-90"
+	/>
+</children></ActorFrame>

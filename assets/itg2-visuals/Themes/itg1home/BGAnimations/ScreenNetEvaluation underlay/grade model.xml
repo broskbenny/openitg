@@ -1,0 +1,4 @@
+<ActorFrame Condition="GradeToShow == Grade and GAMESTATE:GetPlayMode() ~= PLAY_MODE_RAVE and GAMESTATE:GetPlayMode() ~= PLAY_MODE_ONI">
+<children>
+	<Layer File="@THEME:GetPathG('','_grade models/' .. GradeToString(Grade) .. '.xml')" />
+</children></ActorFrame>

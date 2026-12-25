@@ -1,0 +1,14 @@
+<ActorFrame><children>
+   <ActorFrame InitCommand="rotationx,18" ><children>
+      <AutoActor Name="1" File="square1" InitCommand="z,-1150" />
+   </children></ActorFrame>
+   <ActorFrame InitCommand="rotationx,6" ><children>
+      <AutoActor File="square1" InitCommand="z,-1150" />
+   </children></ActorFrame>
+   <ActorFrame InitCommand="rotationx,-6" ><children>
+      <AutoActor File="square1" InitCommand="z,-1150" />
+   </children></ActorFrame>
+   <ActorFrame InitCommand="rotationx,-18" ><children>
+      <AutoActor File="square1" InitCommand="z,-1150" />
+   </children></ActorFrame>
+</children></ActorFrame>

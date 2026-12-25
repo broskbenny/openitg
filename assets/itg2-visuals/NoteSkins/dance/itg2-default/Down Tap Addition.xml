@@ -1,0 +1,5 @@
+<Model
+	Meshes="@NOTESKIN:GetPath('_down','tap addition meshes')"
+	Materials="@NOTESKIN:GetPath('_down','tap note materials')"
+	Bones="@NOTESKIN:GetPath('_down','tap bones')"
+/>

@@ -1,0 +1,14 @@
+<ActorFrame><children> <!-- note: origs are 6&18 -->
+   <ActorFrame InitCommand="rotationx,14.4" ><children>
+      <AutoActor File="square4" InitCommand="z,-1150" />
+   </children></ActorFrame>
+   <ActorFrame InitCommand="rotationx,4.8" ><children>
+      <AutoActor File="square4" InitCommand="z,-1150" />
+   </children></ActorFrame>
+   <ActorFrame InitCommand="rotationx,-4.8" ><children>
+      <AutoActor File="square4" InitCommand="z,-1150" />
+   </children></ActorFrame>
+   <ActorFrame InitCommand="rotationx,-14.4" ><children>
+      <AutoActor File="square4" InitCommand="z,-1150" />
+   </children></ActorFrame>
+</children></ActorFrame>

@@ -1,0 +1,295 @@
+<ActorFrame><children>
+	<Layer
+		Type="ActorFrame"
+		OnCommand="fov,60;x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;z,300"
+	>
+		<Param 
+			Name="UpdateVisibleBox"
+			Value="
+				function(self) 
+					local child = self:GetChild('1')
+					local roty = child:GetRotationY()
+					roty = math.mod( roty, 360 )
+					if roty &lt; 150 or roty &gt; 210 then 
+						child:visible(1) 
+					else 
+						child:visible(0) 
+					end 
+				end"
+		/>
+		<Param 
+			Name="UpdateVisiblePoints"
+			Value="
+				function(self) 
+					local child = self:GetChild('1')
+					local roty = child:GetRotationY()
+					roty = math.mod( roty, 360 )
+					if roty &lt; 110 or roty &gt; 250 then 
+						child:visible(1) 
+					else 
+						child:visible(0) 
+					end 
+				end"
+		/>
+		<children>
+			<Layer Type="ActorFrame" OnCommand="spin;EffectMagnitude,0,20,0" ><children>
+				<AutoActor
+					File="ball.txt"
+					OnCommand="diffuse,#FF4E00;diffusealpha,0.4;zbuffer,0;zoom,3;cullmode,none"
+				/>
+				<AutoActor
+					File="grid diffuse"
+					InitCommand="y,60;diffuse,#FFFFFF;rotationx,90;zoom,0.7"
+				/>
+				<AutoActor
+					File="grid flare"
+					InitCommand="y,59.5;diffuseshift;effectcolor1,#FFFFFF;effectcolor2,#000000;blend,add;rotationx,90;zoom,0.7"
+				/>
+			</children></Layer>
+		
+			<Layer Type="ActorFrame" >
+				<Param Name="ColorDiffuseDimA"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightA"	Value="'#3AA0D2'" />
+				<Param Name="ColorAddDimA"			Value="'#000000'" />
+				<Param Name="ColorAddBrightA"		Value="'#3AA0D2'" />
+				<Param Name="ColorDiffuseDimB"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightB"	Value="'#3AD26C'" />
+				<Param Name="ColorAddDimB"			Value="'#000000'" />
+				<Param Name="ColorAddBrightB"		Value="'#3AD26C'" />
+				<Param Name="ColorDiffuseDimC"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightC"	Value="'#8D5AD2'" />
+				<Param Name="ColorAddDimC"			Value="'#000000'" />
+				<Param Name="ColorAddBrightC"		Value="'#8D5AD2'" />
+				<Param Name="TimingA" Value="'0.2,0,1.8,0'" />
+				<Param Name="OffsetA" Value="-0.7" />
+				<Param Name="TimingB" Value="'0.2,0,1.8,0'" />
+				<Param Name="OffsetB" Value="-0.7" />
+				<Param Name="TimingC" Value="'0.2,0,3.8,0'" />
+				<Param Name="OffsetC" Value="-0.7" />
+				<children>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisibleBox" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*0;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="box array" InitCommand="z,-200;rotationx,30" />
+						</children></Layer>
+					</children></Layer>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisibleBox" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*2;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="box array" InitCommand="z,-200;rotationx,30" />
+						</children></Layer>
+					</children></Layer>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisibleBox" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*4;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="box array" InitCommand="z,-200;rotationx,30" />
+						</children></Layer>
+					</children></Layer>
+				</children>
+			</Layer>
+			<Layer Type="ActorFrame" >
+				<Param Name="ColorDiffuseDimA"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightA"	Value="'#E2D249'" />
+				<Param Name="ColorAddDimA"			Value="'#000000'" />
+				<Param Name="ColorAddBrightA"		Value="'#E2D249'" />
+				<Param Name="ColorDiffuseDimB"		Value="'#E2E049'" />
+				<Param Name="ColorDiffuseBrightB"	Value="'#E26249'" />
+				<Param Name="ColorAddDimB"			Value="'#E2E049'" />
+				<Param Name="ColorAddBrightB"		Value="'#E26249'" />
+				<Param Name="ColorDiffuseDimC"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightC"	Value="'#5A73D2'" />
+				<Param Name="ColorAddDimC"			Value="'#000000'" />
+				<Param Name="ColorAddBrightC"		Value="'#5A73D2'" />
+				<Param Name="TimingA" Value="'0.2,0,3.8,0'" />
+				<Param Name="OffsetA" Value="-0.7" />
+				<Param Name="TimingB" Value="'0.2,1.8,0.2,1.8'" />
+				<Param Name="OffsetB" Value="-0.7" />
+				<Param Name="TimingC" Value="'0.2,0,3.8,0'" />
+				<Param Name="OffsetC" Value="-2.7" />
+				<children>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisibleBox" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*1;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="box array" InitCommand="z,-200;rotationx,30" />
+						</children></Layer>
+					</children></Layer>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisibleBox" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*3;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="box array" InitCommand="z,-200;rotationx,30" />
+						</children></Layer>
+					</children></Layer>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisibleBox" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*5;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="box array" InitCommand="z,-200;rotationx,30" />
+						</children></Layer>
+					</children></Layer>
+				</children>
+			</Layer>
+			
+
+
+			<Layer Type="ActorFrame" >
+				<Param Name="ColorDiffuseDimA"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightA"	Value="'#3AA0D2'" />
+				<Param Name="ColorAddDimA"			Value="'#000000'" />
+				<Param Name="ColorAddBrightA"		Value="'#3AA0D2'" />
+				<Param Name="ColorDiffuseDimB"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightB"	Value="'#3AA0D2'" />
+				<Param Name="ColorAddDimB"			Value="'#000000'" />
+				<Param Name="ColorAddBrightB"		Value="'#3AA0D2'" />
+				<Param Name="ColorDiffuseDimC"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightC"	Value="'#3AA0D2'" />
+				<Param Name="ColorAddDimC"			Value="'#000000'" />
+				<Param Name="ColorAddBrightC"		Value="'#3AA0D2'" />
+				<Param Name="TimingA" Value="'0.2,0,1.8,0'" />
+				<Param Name="OffsetA" Value="-0.7" />
+				<Param Name="TimingB" Value="'0.2,0,1.8,0'" />
+				<Param Name="OffsetB" Value="-0.7" />
+				<Param Name="TimingC" Value="'0.2,0,3.8,0'" />
+				<Param Name="OffsetC" Value="-0.7" />
+				<children>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisiblePoints" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*0;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="point array" InitCommand="zoom,0.25" />
+						</children></Layer>
+					</children></Layer>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisiblePoints" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*4;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="point array" InitCommand="zoom,0.25" />
+						</children></Layer>
+					</children></Layer>
+				</children>
+			</Layer>
+			<Layer Type="ActorFrame" >
+				<Param Name="ColorDiffuseDimA"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightA"	Value="'#E2D249'" />
+				<Param Name="ColorAddDimA"			Value="'#000000'" />
+				<Param Name="ColorAddBrightA"		Value="'#E2D249'" />
+				<Param Name="ColorDiffuseDimB"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightB"	Value="'#E2D249'" />
+				<Param Name="ColorAddDimB"			Value="'#000000'" />
+				<Param Name="ColorAddBrightB"		Value="'#E2D249'" />
+				<Param Name="ColorDiffuseDimC"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightC"	Value="'#E2D249'" />
+				<Param Name="ColorAddDimC"			Value="'#000000'" />
+				<Param Name="ColorAddBrightC"		Value="'#E2D249'" />
+				<Param Name="TimingA" Value="'0.2,0,1.8,0'" />
+				<Param Name="OffsetA" Value="-0.7" />
+				<Param Name="TimingB" Value="'0.2,0,1.8,0'" />
+				<Param Name="OffsetB" Value="-0.7" />
+				<Param Name="TimingC" Value="'0.2,0,3.8,0'" />
+				<Param Name="OffsetC" Value="-0.7" />
+				<children>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisiblePoints" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*1;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="point array" InitCommand="zoom,0.25" />
+						</children></Layer>
+					</children></Layer>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisiblePoints" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*5;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="point array" InitCommand="zoom,0.25" />
+						</children></Layer>
+					</children></Layer>
+				</children>
+			</Layer>
+			<Layer Type="ActorFrame" >
+				<Param Name="ColorDiffuseDimA"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightA"	Value="'#5BD83D'" />
+				<Param Name="ColorAddDimA"			Value="'#000000'" />
+				<Param Name="ColorAddBrightA"		Value="'#5BD83D'" />
+				<Param Name="ColorDiffuseDimB"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightB"	Value="'#5BD83D'" />
+				<Param Name="ColorAddDimB"			Value="'#000000'" />
+				<Param Name="ColorAddBrightB"		Value="'#5BD83D'" />
+				<Param Name="ColorDiffuseDimC"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightC"	Value="'#5BD83D'" />
+				<Param Name="ColorAddDimC"			Value="'#000000'" />
+				<Param Name="ColorAddBrightC"		Value="'#5BD83D'" />
+				<Param Name="TimingA" Value="'0.2,0,1.8,0'" />
+				<Param Name="OffsetA" Value="-0.7" />
+				<Param Name="TimingB" Value="'0.2,0,1.8,0'" />
+				<Param Name="OffsetB" Value="-0.7" />
+				<Param Name="TimingC" Value="'0.2,0,3.8,0'" />
+				<Param Name="OffsetC" Value="-0.7" />
+				<children>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisiblePoints" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*2;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="point array" InitCommand="zoom,0.25" />
+						</children></Layer>
+					</children></Layer>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisiblePoints" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*6;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="point array" InitCommand="zoom,0.25" />
+						</children></Layer>
+					</children></Layer>
+				</children>
+			</Layer>
+			<Layer Type="ActorFrame" >
+				<Param Name="ColorDiffuseDimA"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightA"	Value="'#D83D3D'" />
+				<Param Name="ColorAddDimA"			Value="'#000000'" />
+				<Param Name="ColorAddBrightA"		Value="'#D83D3D'" />
+				<Param Name="ColorDiffuseDimB"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightB"	Value="'#D83D3D'" />
+				<Param Name="ColorAddDimB"			Value="'#000000'" />
+				<Param Name="ColorAddBrightB"		Value="'#D83D3D'" />
+				<Param Name="ColorDiffuseDimC"		Value="'#303030'" />
+				<Param Name="ColorDiffuseBrightC"	Value="'#D83D3D'" />
+				<Param Name="ColorAddDimC"			Value="'#000000'" />
+				<Param Name="ColorAddBrightC"		Value="'#D83D3D'" />
+				<Param Name="TimingA" Value="'0.2,0,1.8,0'" />
+				<Param Name="OffsetA" Value="-0.7" />
+				<Param Name="TimingB" Value="'0.2,0,1.8,0'" />
+				<Param Name="OffsetB" Value="-0.7" />
+				<Param Name="TimingC" Value="'0.2,0,3.8,0'" />
+				<Param Name="OffsetC" Value="-0.7" />
+				<children>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisiblePoints" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*3;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="point array" InitCommand="zoom,0.25" />
+						</children></Layer>
+					</children></Layer>
+					<Layer Type="ActorFrame" OnCommand="luaeffect,Update" UpdateCommand="%UpdateVisiblePoints" ><children>
+						<Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*7;spin;EffectMagnitude,0,20,0" ><children>
+							<AutoActor File="point array" InitCommand="zoom,0.25" />
+						</children></Layer>
+					</children></Layer>
+				</children>
+			</Layer>
+
+		</children>
+	</Layer>
+
+	<Layer
+		Type="ActorFrame"
+		OnCommand="x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;wag;EffectMagnitude,10,0,0;EffectPeriod,8" 
+	>
+		<children>
+			<ActorFrame OnCommand="wag;EffectMagnitude,0,5,0;EffectPeriod,12">
+				<children>
+					<Layer File="streak" OnCommand="zoom,1.5;y,-200;z,-100;customtexturerect,0.6,0,0.65,1;texcoordvelocity,0.16,0;diffuse,#DA7979;diffusealpha,0.1" />
+					<Layer File="streak" OnCommand="zoom,1.5;y,-160;z,-200;customtexturerect,0.9,0,0.95,1;texcoordvelocity,0.14,0;diffuse,#DA7979;diffusealpha,0.1" />
+					<Layer File="streak" OnCommand="zoom,1.5;y,-120;z,-300;customtexturerect,0.2,0,0.25,1;texcoordvelocity,0.12,0;diffuse,#DA7979;diffusealpha,0.2" />
+					<Layer File="streak" OnCommand="zoom,1.5;y,-80;z,-400;customtexturerect,0.5,0,0.55,1;texcoordvelocity,0.10,0;diffuse,#DA7979;diffusealpha,0.2" />
+					<Layer File="streak" OnCommand="zoom,1.5;y,-40;z,-500;customtexturerect,0.5,0,0.55,1;texcoordvelocity,0.08,0;diffuse,#DA7979;diffusealpha,0.3" />
+					<Layer File="streak" OnCommand="zoom,1.5;y,0;z,-600;customtexturerect,0.8,0,0.85,1;texcoordvelocity,0.07,0;diffuse,#DA7979;diffusealpha,0.3" />
+					<Layer File="streak" OnCommand="zoom,1.5;y,40;z,-500;customtexturerect,0.9,0,0.95,1;texcoordvelocity,0.09,0;diffuse,#DA7979;diffusealpha,0.3" />
+					<Layer File="streak" OnCommand="zoom,1.5;y,80;z,-400;customtexturerect,0.2,0,0.25,1;texcoordvelocity,0.11,0;diffuse,#DA7979;diffusealpha,0.2" />
+					<Layer File="streak" OnCommand="zoom,1.5;y,120;z,-300;customtexturerect,0.2,0,0.25,1;texcoordvelocity,0.13,0;diffuse,#DA7979;diffusealpha,0.2" />
+					<Layer File="streak" OnCommand="zoom,1.5;y,160;z,-200;customtexturerect,0.5,0,0.55,1;texcoordvelocity,0.15,0;diffuse,#DA7979;diffusealpha,0.1" />
+					<Layer File="streak" OnCommand="zoom,1.5;y,200;z,-100;customtexturerect,0.8,0,0.85,1;texcoordvelocity,0.17,0;diffuse,#DA7979;diffusealpha,0.1" />
+				</children>
+			</ActorFrame>
+		</children>
+	</Layer>
+
+	<Layer
+		Type="Quad"
+		InitCommand="DrawOrder,1;x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;zoomtowidth,SCREEN_WIDTH;zoomtoheight,SCREEN_HEIGHT/2;vertalign,top;diffusetopedge,#00000000;diffusebottomedge,#00000040"
+	/>
+	<Layer
+		Type="Quad"
+		InitCommand="DrawOrder,1;x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;zoomtowidth,SCREEN_WIDTH;zoomtoheight,SCREEN_HEIGHT/2;vertalign,bottom;diffusetopedge,#00000040;diffusebottomedge,#00000000"
+	/>
+	<!-- clear the zbuffer so that screens can draw without having to clear it -->
+	<Layer
+		Type="Quad"
+		OnCommand="clearzbuffer,1;zoom,0"
+	/>		
+</children></ActorFrame>

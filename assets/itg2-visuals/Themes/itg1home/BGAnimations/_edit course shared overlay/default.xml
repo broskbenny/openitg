@@ -1,0 +1,78 @@
+<ActorFrame><children>
+	<ActorFrame >
+		<Param Name="Width" Value="190" />
+		<Param Name="Height" Value="272" />
+		<children>
+			<Layer
+				File="top left"
+				InitCommand="horizalign,right;vertalign,bottom;x,-Width/2;y,-Height/2"
+			/>
+			<Layer
+				File="top edge"
+				InitCommand="zoomtowidth,Width;vertalign,bottom;zoomtowidth,Width;y,-Height/2"
+			/>
+			<Layer
+				File="top right"
+				InitCommand="horizalign,left;vertalign,bottom;x,Width/2;y,-Height/2"
+			/>
+			<Layer
+				File="left edge"
+				InitCommand="horizalign,right;x,-Width/2;zoomtoheight,Height"
+			/>
+			<Layer
+				File="center"
+				InitCommand="zoomtowidth,Width;zoomtoheight,Height"
+			/>
+			<Layer
+				File="left edge"
+				InitCommand="horizalign,right;x,Width/2;zoomtoheight,Height;basezoomx,-1"
+			/>
+			<Layer
+				File="bottom left"
+				InitCommand="horizalign,right;vertalign,top;x,-Width/2;y,Height/2"
+			/>
+			<Layer
+				File="bottom edge"
+				InitCommand="zoomtowidth,Width;vertalign,top;zoomtowidth,Width;y,Height/2"
+			/>
+			<Layer
+				File="bottom right"
+				InitCommand="horizalign,left;vertalign,top;x,Width/2;y,Height/2"
+			/>
+		</children>
+	</ActorFrame>
+	<Layer
+		Type="BitmapText"
+		Font="_eurostile normal"
+		Text="DisplayFullTitle"
+		OnCommand="horizalign,left;x,-100;y,-130;zoom,0.65;PlayCommand,CurrentCourseChanged"
+		CurrentCourseChangedMessageCommand="%
+			function(self)
+				if GAMESTATE:GetCurrentCourse() then
+					local s = GAMESTATE:GetCurrentCourse():GetDisplayFullTitle()
+					self:settext( s )
+				else
+					self:settext( 'Course Info' )
+				end
+			end"
+	/>
+	<Layer
+		Type="BitmapText"
+		Font="_eurostile normal"
+		Text="fill me"
+		OnCommand="x,0;y,-0;zoom,0.65;PlayCommand,Refresh"
+		EditStepsTypeChangedMessageCommand="playcommand,Refresh;finishtweening;zoom,0.6;linear,0.3;zoom,0.65"
+		RefreshCommand="%
+			function(self)
+				if GAMESTATE:GetCurrentTrail(PLAYER_1) then
+					local s = 'Showing: '
+					s = s .. GAMEMAN:StepsTypeToThemedString( GAMESTATE:GetCurrentTrail(PLAYER_1):GetStepsType() )
+					s = s .. ' '
+					s = s .. CourseDifficultyToThemedString( GAMESTATE:GetCurrentTrail(PLAYER_1):GetCourseDifficulty() )
+					self:settext( s )
+				else
+					self:settext( '' )
+				end
+			end"
+	/>
+</children></ActorFrame>

@@ -1,0 +1,6 @@
+<ActorFrame><children>
+	<Layer File="@THEME:GetPathG('','_options page')" InitCommand="addy,4"
+ />
+	<Layer File="line highlight mask" InitCommand="addy,-139;zbuffer,1;blend,noeffect"
+ />
+</children></ActorFrame>

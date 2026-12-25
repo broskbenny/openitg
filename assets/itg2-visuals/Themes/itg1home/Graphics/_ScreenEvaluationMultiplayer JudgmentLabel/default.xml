@@ -1,0 +1,14 @@
+<ActorFrame
+	InitCommand="rotationz,45;y,10"
+><children>
+	<Layer
+		File="frame"
+		InitCommand="horizalign,right;x,6"
+	/>
+	<Layer
+		Type="BitmapText"
+		Font="_eurostile normal"
+		Text="@Text"
+		InitCommand="horizalign,right;zoom,0.5;shadowlength,0"
+	/>
+</children></ActorFrame>

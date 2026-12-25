@@ -1,0 +1,14 @@
+<ActorFrame><children>
+	<AutoActor 
+		File="../_menu in/loading" 
+		InitCommand="x,SCREEN_CENTER_X+32;y,SCREEN_CENTER_Y;shadowlength,2" 
+		OnCommand="diffusealpha,1;linear,0.1;diffusealpha,0" 
+	/>
+	<ActorFrame InitCommand="x,SCREEN_CENTER_X-116;y,SCREEN_CENTER_Y;spin" ><children>
+		<AutoActor 
+			File="../_menu in/keepalive" 
+			InitCommand="shadowlength,6"
+			OnCommand="diffusealpha,1;linear,0.1;diffusealpha,0" 
+		/>
+	</children></ActorFrame>
+</children></ActorFrame>

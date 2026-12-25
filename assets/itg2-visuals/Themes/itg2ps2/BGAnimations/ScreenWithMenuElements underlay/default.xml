@@ -1,0 +1,4 @@
+<ActorFrame><children>
+	<Layer File="back" />
+	<Layer File="fore" />
+</children></ActorFrame>

@@ -1,0 +1,309 @@
+<ActorFrame><children>
+<!-- Fantastic -->
+<ActorFrame OnCommand="" InitCommand="y,24*0"><children>
+	<ActorFrame	InitCommand="%function(self) self:zoomx(1) end"><children>
+		<Layer
+			Name="left"
+			File="judgement frame left"
+			InitCommand="%function(self)
+			self:horizalign('right')
+			self:diffusealpha(0)
+			self:sleep(0.2*0)
+			self:linear(.45)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="center"
+			File="judgement frame center"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*0)
+			self:linear(.45)
+			self:zoomtowidth(168-6*0)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="right"
+			File="judgement frame right"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*0)
+			self:linear(.45)
+			self:x(168-6*0)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+	</children></ActorFrame>
+	<Layer
+		File="judgement fantastic"
+		InitCommand="%function(self)
+			self:horizalign(1 == 1 and 'left' or 'right')
+		end"
+		OnCommand="diffusealpha,0;sleep,0.2*0+0.35;linear,.45;diffusealpha,1"
+		OffCommand="linear,.3;diffusealpha,0"
+	/>
+</children></ActorFrame>
+<!-- Excellent -->
+<ActorFrame OnCommand="" InitCommand="y,24*1"><children>
+	<ActorFrame InitCommand="%function(self) self:zoomx(1) end"><children>
+		<Layer
+			Name="left"
+			File="judgement frame left"
+			InitCommand="%function(self)
+			self:horizalign('right')
+			self:diffusealpha(0)
+			self:sleep(0.2*1)
+			self:linear(.45)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="center"
+			File="judgement frame center"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*1)
+			self:linear(.45)
+			self:zoomtowidth(168-6*1)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="right"
+			File="judgement frame right"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*1)
+			self:linear(.45)
+			self:x(168-6*1)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+	</children></ActorFrame>
+	<Layer
+		File="judgement excellent"
+		InitCommand="%function(self)
+			self:horizalign(1 == 1 and 'left' or 'right')
+		end"
+		OnCommand="diffusealpha,0;sleep,0.2*1+0.35;linear,.45;diffusealpha,1"
+		OffCommand="linear,.3;diffusealpha,0"
+	/>
+</children></ActorFrame>
+<!--Great-->
+<ActorFrame OnCommand="" InitCommand="y,24*2"><children>
+	<ActorFrame InitCommand="%function(self) self:zoomx(1) end"><children>
+		<Layer
+			Name="left"
+			File="judgement frame left"
+			InitCommand="%function(self)
+			self:horizalign('right')
+			self:diffusealpha(0)
+			self:sleep(0.2*2)
+			self:linear(.45)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="center"
+			File="judgement frame center"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*2)
+			self:linear(.45)
+			self:zoomtowidth(168-6*2)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="right"
+			File="judgement frame right"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*2)
+			self:linear(.45)
+			self:x(168-6*2)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+	</children></ActorFrame>
+	<Layer
+		File="judgement great"
+		InitCommand="%function(self)
+			self:horizalign(1 == 1 and 'left' or 'right')
+		end"
+		OnCommand="diffusealpha,0;sleep,0.2*2+0.35;linear,.45;diffusealpha,1"
+		OffCommand="linear,.3;diffusealpha,0"
+	/>
+</children></ActorFrame>
+<!--decent-->
+<ActorFrame OnCommand="" InitCommand="y,24*3"><children>
+	<ActorFrame InitCommand="%function(self) self:zoomx(1) end"><children>
+		<Layer
+			Name="left"
+			File="judgement frame left"
+			InitCommand="%function(self)
+			self:horizalign('right')
+			self:diffusealpha(0)
+			self:sleep(0.2*3)
+			self:linear(.45)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="center"
+			File="judgement frame center"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*3)
+			self:linear(.45)
+			self:zoomtowidth(168-6*3)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="right"
+			File="judgement frame right"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*3)
+			self:linear(.45)
+			self:x(168-6*3)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+	</children></ActorFrame>
+	<Layer
+		File="judgement decent"
+		InitCommand="%function(self)
+			self:horizalign(1 == 1 and 'left' or 'right')
+		end"
+		OnCommand="diffusealpha,0;sleep,0.2*3+0.35;linear,.45;diffusealpha,1"
+		OffCommand="linear,.3;diffusealpha,0"
+	/>
+</children></ActorFrame>
+<!--way off-->
+<ActorFrame OnCommand="" InitCommand="y,24*4"><children>
+	<ActorFrame InitCommand="%function(self) self:zoomx(1) end"><children>
+		<Layer
+			Name="left"
+			File="judgement frame left"
+			InitCommand="%function(self)
+			self:horizalign('right')
+			self:diffusealpha(0)
+			self:sleep(0.2*4)
+			self:linear(.45)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="center"
+			File="judgement frame center"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*4)
+			self:linear(.45)
+			self:zoomtowidth(168-6*4)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="right"
+			File="judgement frame right"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*4)
+			self:linear(.45)
+			self:x(168-6*4)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+	</children></ActorFrame>
+	<Layer
+		File="judgement way off"
+		InitCommand="%function(self)
+			self:horizalign(1 == 1 and 'left' or 'right')
+		end"
+		OnCommand="diffusealpha,0;sleep,0.2*4+0.35;linear,.45;diffusealpha,1"
+		OffCommand="linear,.3;diffusealpha,0"
+	/>
+</children></ActorFrame>
+<!--miss-->
+<ActorFrame OnCommand="" InitCommand="y,24*5"><children>
+	<ActorFrame InitCommand="%function(self) self:zoomx(1) end"><children>
+		<Layer
+			Name="left"
+			File="judgement frame left"
+			InitCommand="%function(self)
+			self:horizalign('right')
+			self:diffusealpha(0)
+			self:sleep(0.2*5)
+			self:linear(.45)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="center"
+			File="judgement frame center"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*5)
+			self:linear(.45)
+			self:zoomtowidth(168-6*5)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+		<Layer
+			Name="right"
+			File="judgement frame right"
+			InitCommand="horizalign,left"
+			OnCommand="%function(self)
+			self:diffusealpha(0)
+			self:sleep(0.2*5)
+			self:linear(.45)
+			self:x(168-6*5)
+			self:diffusealpha(1)
+			end"
+			OffCommand="linear,.3;diffusealpha,0"
+		/>
+	</children></ActorFrame>
+	<Layer
+		File="judgement miss"
+		InitCommand="%function(self)
+			self:horizalign(1 == 1 and 'left' or 'right')
+		end"
+		OnCommand="diffusealpha,0;sleep,0.2*5+0.35;linear,.45;diffusealpha,1"
+		OffCommand="linear,.3;diffusealpha,0"
+	/>
+</children></ActorFrame>
+</children></ActorFrame>
+

@@ -1,0 +1,266 @@
+<ActorFrame><children>
+
+   <AutoActor File="rave" InitCommand="x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;zoomtowidth,SCREEN_WIDTH;zoomtoheight,SCREEN_WIDTH/4*3*1.1;sleep,30;diffusealpha,0"
+   />   <Bitmaptext
+      File="_xenotron normal"
+	  Text="Roxor Games"
+      InitCommand="DrawOrder,31"
+      OnCommand="x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y-10;ShadowLength,2;diffusealpha,0;sleep,0.5;linear,0.5;diffusealpha,1;diffusetopedge,0.5,0.5,0.5,1;sleep,2;linear,0.5;diffusealpha,0"
+   />
+   <Bitmaptext
+      File="_xenotron normal"
+	  Text="Presents"
+      InitCommand="DrawOrder,31"
+      OnCommand="x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y+10;ShadowLength,2;diffusealpha,0;sleep,0.5;linear,0.5;diffusealpha,1;diffusetopedge,0.5,0.5,0.5,1;sleep,2;linear,0.5;diffusealpha,0"
+   />
+	<Layer Class="ActorFrame" InitCommand="draworder,1"
+ OnCommand="x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;rotationz,180;linear,1;rotationz,0"
+><children>
+		<Layer File="ring" OnCommand="shadowlength,4;zoom,3;diffusealpha,0;linear,1;zoomx,1.1;zoomy,-1.1;diffusealpha,1;linear,2;zoomx,1;zoomy,-1;linear,0.3;diffusealpha,0"
+ />
+	</children></Layer>
+<!--zoomx 0.7 zoomy 1 -->
+
+
+
+
+
+
+<ActorFrame InitCommand="DrawOrder,1"><children>
+
+   <ActorFrame InitCommand="x,SCREEN_RIGHT-0;y,SCREEN_CENTER_Y+50;sleep,3;linear,4;addx,30"><children>
+      <AutoActor File="2"
+         InitCommand="horizalign,right;skewx,-0.05;diffusealpha,0;sleep,3;linear,0.5;diffusealpha,0.5;linear,3;linear,0.5;diffusealpha,0.0"
+      />
+   </children></ActorFrame>
+   <AutoActor
+      File="streak_diffuse"
+      InitCommand="x,SCREEN_RIGHT+SCREEN_WIDTH/2;y,SCREEN_TOP+110;zoomtowidth,SCREEN_WIDTH;zoomtoheight,60;blend,normal;sleep,3;bounceend,0.5;fadeleft,0.3;faderight,0.3;x,0;linear,3;addx,100;accelerate,0.5;addx,-SCREEN_WIDTH"
+   />
+   <AutoActor
+      File="streak_add"
+      InitCommand="x,SCREEN_RIGHT+SCREEN_WIDTH/2;y,SCREEN_TOP+110;zoomtowidth,SCREEN_WIDTH;zoomtoheight,60;blend,add;sleep,3;bounceend,0.5;fadeleft,0.3;faderight,0.3;x,0;linear,3;addx,100;accelerate,0.5;addx,-SCREEN_WIDTH"
+   />
+   <Bitmaptext
+      File="_xenotron normal"
+	  Text="In The Groove 2"
+      InitCommand="zoom,0.5;x,SCREEN_LEFT+200;y,SCREEN_TOP+110;skewx,-0.2;zoomx,0.64;zoomy,0.96;ShadowLength,2;diffusealpha,0;sleep,3;sleep,0.5;linear,0.3;diffusealpha,1;diffusetopedge,0.5,0.5,0.5,1;sleep,3;linear,0.3;diffusealpha,0"
+   /><!-- reduce by 1.25% -->
+
+</children></ActorFrame>
+
+
+
+
+
+<ActorFrame InitCommand="DrawOrder,1"><children>
+
+   <ActorFrame InitCommand="x,SCREEN_RIGHT-0;y,SCREEN_CENTER_Y+50;sleep,11;linear,4;addx,30"><children>
+      <AutoActor File="135"
+         InitCommand="horizalign,right;skewx,-0.05;diffusealpha,0;sleep,11;linear,0.5;diffusealpha,0.5;linear,3;linear,0.5;diffusealpha,0.0"
+      />
+   </children></ActorFrame>
+   <ActorFrame InitCommand="x,SCREEN_RIGHT-270;y,SCREEN_BOTTOM-200;sleep,11;linear,4;y,SCREEN_TOP+200"><children>
+      <BitmapText File="_eurostile normal"
+         Text="My Life Is So Crazy                                                       
+Sweet World                                                      
+Bumble Bee                                                          
+Lipstick Kiss                                                      
+Holy Guacamole                                                      
+Funk Factory                                        
+Wake Up                                     
+Pick Me Up & Tango                                     
+Agent Blatant                                     
+Summer in Belize                                     
+Out of the Dark                                     
+Hip Hop Jam                                     
+Wanna Do ~Hardhouse Mix~                                     
+Psalm Pilot                                     
+Disconnected Disco                                     
+Vorsprung Durch -Techno-                                     
+Amore                                                                        
+Ride the Bass                                     
+Pandemonium                                     
+Visible Noise                                     "
+         InitCommand="horizalign,left;zoom,0.8;diffusealpha,0;sleep,11;linear,0.5;diffusealpha,0.3;linear,3;linear,0.5;diffusealpha,0.0"
+      />
+   </children></ActorFrame>
+   <AutoActor
+      File="streak_diffuse"
+      InitCommand="x,SCREEN_RIGHT+SCREEN_WIDTH/2;y,SCREEN_TOP+110;zoomtowidth,SCREEN_WIDTH;zoomtoheight,60;blend,normal;sleep,11;bounceend,0.5;fadeleft,0.3;faderight,0.3;x,0;linear,3;addx,100;accelerate,0.5;addx,-SCREEN_WIDTH"
+   />
+   <AutoActor
+      File="streak_add"
+      InitCommand="x,SCREEN_RIGHT+SCREEN_WIDTH/2;y,SCREEN_TOP+110;zoomtowidth,SCREEN_WIDTH;zoomtoheight,60;blend,add;sleep,11;bounceend,0.5;fadeleft,0.3;faderight,0.3;x,0;linear,3;addx,100;accelerate,0.5;addx,-SCREEN_WIDTH"
+   />
+   <BitmapText
+      File="_xenotron normal"
+      Text="135 songs"
+      InitCommand="x,SCREEN_LEFT+200;y,SCREEN_TOP+110;skewx,-0.2;zoomx,0.8;zoomy,1.2;ShadowLength,2;diffusealpha,0;sleep,11;sleep,0.5;linear,0.3;diffusealpha,1;diffusetopedge,0.5,0.5,0.5,1;sleep,3;linear,0.3;diffusealpha,0"
+   />
+
+</children></ActorFrame>
+
+
+
+
+
+<ActorFrame InitCommand="DrawOrder,1"><children>
+
+   <ActorFrame InitCommand="x,SCREEN_RIGHT-0;y,SCREEN_CENTER_Y+50;sleep,15;linear,4;addx,30"><children>
+      <AutoActor File="1000"
+         InitCommand="horizalign,right;skewx,-0.05;diffusealpha,0;sleep,15;linear,0.5;diffusealpha,0.5;linear,3;linear,0.5;diffusealpha,0.0"
+      />
+   </children></ActorFrame>
+   <ActorFrame InitCommand="x,SCREEN_RIGHT-270;y,SCREEN_BOTTOM-200;sleep,15;linear,4;y,SCREEN_TOP+200"><children>
+      <BitmapText File="_eurostile normal"
+         Text="In The Groove:                                                     
+71 single easy                                                     
+71 single medium                                                     
+71 single hard                                                     
+52 single expert                                                                        
+71 double easy                                                     
+71 double medium                                                     
+71 double hard                                                     
+59 double expert                                                     
+In The Groove 2:                                                      
+61 single novice                                                     
+61 single easy                                                     
+61 single medium                                                     
+61 single hard                                                     
+49 single expert                                                     
+61 double easy                                                     
+61 double medium                                                     
+61 double hard                                                     
+52 double expert                                                     "
+         InitCommand="horizalign,left;zoom,0.8;diffusealpha,0;sleep,15;linear,0.5;diffusealpha,0.3;linear,3;linear,0.5;diffusealpha,0.0"
+      />
+   </children></ActorFrame>
+   <AutoActor
+      File="streak_diffuse"
+      InitCommand="x,SCREEN_RIGHT+SCREEN_WIDTH/2;y,SCREEN_TOP+110;zoomtowidth,SCREEN_WIDTH;zoomtoheight,60;blend,normal;sleep,15;bounceend,0.5;fadeleft,0.3;faderight,0.3;x,0;linear,3;addx,100;accelerate,0.5;addx,-SCREEN_WIDTH"
+   />
+   <AutoActor
+      File="streak_add"
+      InitInitCommand="x,SCREEN_RIGHT+SCREEN_WIDTH/2;y,SCREEN_TOP+110;zoomtowidth,SCREEN_WIDTH;zoomtoheight,60;blend,add;sleep,15;bounceend,0.5;fadeleft,0.3;faderight,0.3;x,0;linear,3;addx,100;accelerate,0.5;addx,-SCREEN_WIDTH"
+   />
+   <BitmapText
+      File="_xenotron normal"
+      Text="1,000 step charts"
+      InitCommand="x,SCREEN_LEFT+200;y,SCREEN_TOP+110;skewx,-0.2;zoomx,0.8;zoomy,1.2;ShadowLength,2;diffusealpha,0;sleep,15;sleep,0.5;linear,0.3;diffusealpha,1;diffusetopedge,0.5,0.5,0.5,1;sleep,3;linear,0.3;diffusealpha,0"
+   />
+
+</children></ActorFrame>
+
+
+
+
+<ActorFrame InitCommand="DrawOrder,1"><children>
+
+   <ActorFrame InitCommand="x,SCREEN_RIGHT-0;y,SCREEN_CENTER_Y+50;sleep,19;linear,4;addx,30"><children>
+      <AutoActor File="45"
+         InitCommand="horizalign,right;skewx,-0.05;diffusealpha,0;sleep,19;linear,0.5;diffusealpha,0.5;linear,3;linear,0.5;diffusealpha,0.0"
+      />
+   </children></ActorFrame>
+   <ActorFrame InitCommand="x,SCREEN_RIGHT-270;y,SCREEN_BOTTOM-200;sleep,19;linear,4;y,SCREEN_TOP+200"><children>
+      <BitmapText File="_eurostile normal"
+         Text="Mirage                                                                           
+Awakening                                                                           
+Funkitude                                                                           
+Decelerated                                                                           
+Celebrate                                                                           
+Automation                                                                           
+Hot in the Sun                                                                           
+Cohesion                                                                           
+Caliente                                                                           
+Nightmare                                                                           
+Perception                                                                           
+Getting Started                                                                           
+Universal                                                                           
+Bubblegum Pop                                                                           
+Wildside                                                                           
+Eat Your Feet                                                                           
+Blinker                                                                           
+Digital                                                                           
+Speeder                                                                           
+Street Beat                                                                           "
+         InitCommand="horizalign,left;zoom,0.8;diffusealpha,0;sleep,19;linear,0.5;diffusealpha,0.3;linear,3;linear,0.5;diffusealpha,0.0"
+      />
+   </children></ActorFrame>
+   <AutoActor
+      File="streak_diffuse"
+      InitCommand="x,SCREEN_RIGHT+SCREEN_WIDTH/2;y,SCREEN_TOP+110;zoomtowidth,SCREEN_WIDTH;zoomtoheight,60;blend,normal;sleep,19;bounceend,0.5;fadeleft,0.3;faderight,0.3;x,0;linear,3;addx,100;accelerate,0.5;addx,-SCREEN_WIDTH"
+   />
+   <AutoActor
+      File="streak_add"
+      InitCommand="x,SCREEN_RIGHT+SCREEN_WIDTH/2;y,SCREEN_TOP+110;zoomtowidth,SCREEN_WIDTH;zoomtoheight,60;blend,add;sleep,19;bounceend,0.5;fadeleft,0.3;faderight,0.3;x,0;linear,3;addx,100;accelerate,0.5;addx,-SCREEN_WIDTH"
+   />
+   <BitmapText
+      File="_xenotron normal"
+      Text="45 courses"
+      InitCommand="x,SCREEN_LEFT+200;y,SCREEN_TOP+110;skewx,-0.2;zoomx,0.8;zoomy,1.2;ShadowLength,2;diffusealpha,0;sleep,19;sleep,0.5;linear,0.3;diffusealpha,1;diffusetopedge,0.5,0.5,0.5,1;sleep,3;linear,0.3;diffusealpha,0"
+   />
+
+</children></ActorFrame>
+
+
+
+
+
+<ActorFrame InitCommand="DrawOrder,1"><children>
+
+   <ActorFrame InitCommand="x,SCREEN_RIGHT-0;y,SCREEN_CENTER_Y+50;sleep,23;linear,4;addx,30"><children>
+      <AutoActor File="50"
+         InitCommand="horizalign,right;skewx,-0.05;diffusealpha,0;sleep,23;linear,0.5;diffusealpha,0.5;linear,3;linear,0.5;diffusealpha,0.0"
+      />
+   </children></ActorFrame>
+   <ActorFrame InitCommand="x,SCREEN_RIGHT-270;y,SCREEN_BOTTOM-200;sleep,23;linear,4;y,SCREEN_TOP+200"><children>
+      <BitmapText File="_eurostile normal"
+         Text="No Stretch Jumps                                                               
+No Mines                                                               
+x5                                                               
+No Quads                                                               
+Dizzy                                                               
+Robot                                                               
+Hide Targets                                                               
+Stomp                                                               
+No Rolls                                                               
+Metal                                                               
+Beat                                                               
+Planted                                                               
+Centered                                                               
+Twister                                                               
+Bumpy                                                               
+Cel                                                               
+Fade Out                                                               
+Reverse                                                               
+c450                                                               
+Blender                                                               "
+         InitCommand="horizalign,left;zoom,0.8;diffusealpha,0;sleep,23;linear,0.5;diffusealpha,0.3;linear,3;linear,0.5;diffusealpha,0.0"
+      />
+   </children></ActorFrame>
+   <AutoActor
+      File="streak_diffuse"
+      InitCommand="x,SCREEN_RIGHT+SCREEN_WIDTH/2;y,SCREEN_TOP+110;zoomtowidth,SCREEN_WIDTH;zoomtoheight,60;blend,normal;sleep,23;bounceend,0.5;fadeleft,0.3;faderight,0.3;x,0;linear,3;addx,100;accelerate,0.5;addx,-SCREEN_WIDTH"
+   />
+   <AutoActor
+      File="streak_add"
+      InitCommand="x,SCREEN_RIGHT+SCREEN_WIDTH/2;y,SCREEN_TOP+110;zoomtowidth,SCREEN_WIDTH;zoomtoheight,60;blend,add;sleep,23;bounceend,0.5;fadeleft,0.3;faderight,0.3;x,0;linear,3;addx,100;accelerate,0.5;addx,-SCREEN_WIDTH"
+   />
+   <BitmapText
+      File="_xenotron normal"
+      Text="50 modifiers"
+      InitCommand="x,SCREEN_LEFT+200;y,SCREEN_TOP+110;skewx,-0.2;zoomx,0.8;zoomy,1.2;ShadowLength,2;diffusealpha,0;sleep,23;sleep,0.5;linear,0.3;diffusealpha,1;diffusetopedge,0.5,0.5,0.5,1;sleep,3;linear,0.3;diffusealpha,0"
+   />
+
+</children></ActorFrame>
+
+<ActorFrame InitCommand="DrawOrder,2;hibernate,3"><children>
+   <Quad InitCommand="vertalign,top;x,SCREEN_CENTER_X;y,SCREEN_TOP;zoomtowidth,SCREEN_WIDTH;zoomtoheight,(SCREEN_HEIGHT-SCREEN_WIDTH/4*3*0.705)/2;diffuse,0,0,0,1"/>
+   <Quad InitCommand="vertalign,bottom;x,SCREEN_CENTER_X;y,SCREEN_BOTTOM;zoomtowidth,SCREEN_WIDTH;zoomtoheight,(SCREEN_HEIGHT-SCREEN_WIDTH/4*3*0.705)/2;diffuse,0,0,0,1"/>
+</children></ActorFrame>
+<ActorFrame InitCommand="DrawOrder,3"><children>
+   <Quad InitCommand="x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;zoomtowidth,SCREEN_WIDTH;zoomtoheight,SCREEN_HEIGHT;blend,add;diffusealpha,0;hibernate,29.5;linear,0.5;diffusealpha,1;linear,0.5;diffusealpha,0"/>
+</children></ActorFrame>
+
+</children></ActorFrame>

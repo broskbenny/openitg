@@ -1,0 +1,4 @@
+<Layer File="@THEME:GetPathB('','_frame 3x1')">
+	<Param Name="File" Value="'pane'" />
+	<Param Name="Width" Value="250" />
+</Layer>

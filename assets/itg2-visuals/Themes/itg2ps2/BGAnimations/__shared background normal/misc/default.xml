@@ -1,0 +1,18 @@
+<ActorFrame><children>
+         <Layer Type="ActorFrame" OnCommand="fov,72;x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;z,300;spin;EffectMagnitude,0,20,0" ><children>
+            <AutoActor
+               File="ball.txt"
+               OnCommand="diffuse,#FF6E24;diffusealpha,0.4;zbuffer,0;zoom,3;cullmode,none"
+            />
+            <AutoActor
+               File="grid diffuse"
+               InitCommand="y,60;diffuse,#FFFFFF;rotationx,90;zoom,0.7"
+            />
+            <AutoActor
+               File="grid flare"
+               InitCommand="y,59.5;diffuseshift;effectcolor1,#FFFFFF;effectcolor2,#000000;blend,add;rotationx,90;zoom,0.7"
+            />
+         </children>
+         </Layer>
+</children>
+</ActorFrame>

@@ -1,0 +1,6 @@
+<ActorFrame>
+	<children>
+        <Layer File="grade_s_plus" OnCommand="diffusealpha,0;zoom,1.5;sleep,0.25;linear,0.10;diffusealpha,1;zoom,1;linear,0.15;diffusealpha,1;glow,1,1,1,1;linear,0.2;glow,1,1,1,0"/>
+        <Layer File="grade_s_plus" OnCommand="diffusealpha,0;sleep,0.35;linear,0.15;glow,1,1,1,1;linear,0.4;zoom,2.5;glow,1,1,1,0"/>
+	</children>
+</ActorFrame>

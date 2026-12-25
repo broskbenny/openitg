@@ -1,0 +1,22 @@
+<ActorFrame><children>
+	<Layer
+		Type="PercentageDisplay"
+		Input="Player"
+		PercentUseRemainder="0"
+		DancePointsDigits="0"
+		ApplyScoreDisplayOptions="0"
+		AutoRefresh="0"
+
+		OnCommand="%function(self)
+			local Stats = SCREENMAN:GetTopScreen():GetEvalStageStats();
+			Trace(tostring(SCREENMAN:GetTopScreen().GetEvalStageStats))
+			self:LoadFromStats( GAMESTATE:GetPlayerState(PLAYER_1), Stats:GetPlayerStageStats(PLAYER_1) )
+			end"
+	>
+		<Percent File="_serpentine p1 big numbers"
+			OnCommand="shadowlength,0;addx,-50;diffusealpha,0;sleep,1.5;linear,0.3;addx,50;diffusealpha,1"
+			OffCommand="linear,0.3;addx,self.Dist;diffusealpha,0"
+
+		/>
+	</Layer>
+</children></ActorFrame>

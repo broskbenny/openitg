@@ -1,0 +1,16 @@
+<ActorFrame> <children>
+	<Layer File="@THEME:GetPathB('','_flare')" InitCommand="draworder,10;y,SCREEN_CENTER_Y-205;x,SCREEN_LEFT-64"
+ UnderlayFadeInCommand="RotationZ,0;Linear,.9;x,SCREEN_RIGHT+64;RotationZ,+360"
+ />
+ 	<Layer File="@THEME:GetPathB('','_flare')" InitCommand="draworder,10;y,SCREEN_CENTER_Y+205;x,SCREEN_LEFT-64"
+ UnderlayFadeInCommand="RotationZ,0;Linear,.9;x,SCREEN_RIGHT+64;RotationZ,+360"
+ />
+ 	<BitmapText File="_eurostile normal" InitCommand="draworder,1;y,SCREEN_TOP+42;header_init"
+ OnCommand="x,177;skewx,-.2;header_on"
+ OffCommand="header_off"
+ />
+	<Layer File="@THEME:GetPathG('ScreenWithMenuElements','footer')" OnCommand="draworder,-1;x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y-196;zoomtowidth,SCREEN_WIDTH;cropleft,-0.1;cropright,-0.1"
+ UnderlayFadeInCommand="x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y-196;diffusealpha,1;cropright,1.1;cropleft,-0.1;linear,.95;cropright,-0.1"
+ FadeOutCommand="linear,0.5;diffusealpha,0"
+ />
+</children> </ActorFrame>

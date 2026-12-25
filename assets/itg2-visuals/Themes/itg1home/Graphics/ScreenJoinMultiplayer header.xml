@@ -1,0 +1,3 @@
+<AutoActor File="_standard header" >
+	<Param Name="Text" Value="'multiplayer JOIN'" />
+</AutoActor>

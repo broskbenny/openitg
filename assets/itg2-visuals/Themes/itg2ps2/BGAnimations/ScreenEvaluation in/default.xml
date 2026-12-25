@@ -1,0 +1,3 @@
+<ActorFrame><children>
+		<Layer File="@THEME:GetPathB('','_fade in normal')" />
+</children></ActorFrame>

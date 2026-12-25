@@ -1,0 +1,6 @@
+<Layer File="_ScreenEvaluationMultiplayer JudgmentLabel" >
+	<Param 
+		Name="Text"
+		Value="'Good'"
+	/>
+</Layer>

@@ -1,0 +1,5 @@
+<ActorFrame><children>
+	<BitmapText File="_eurostile normal" InitCommand="header_init"
+ OnCommand="skewx,-.2;header_on"
+ OffCommand="header_off"
+ />

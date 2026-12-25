@@ -1,0 +1,12 @@
+<ActorFrame 
+	InitCommand="x,SCREEN_CENTER_X;y,SCREEN_BOTTOM-54" 	
+	DoOnCommand="addy,60;decelerate,0.5;addy,-60"
+	DoOffCommand="decelerate,0.5;addy,60"
+	EvalOnCommand="y,SCREEN_BOTTOM-50"
+><children>
+	<Layer File="footer" 
+		InitCommand="diffusealpha,0.8;zoomtowidth,SCREEN_WIDTH;vertalign,top" 
+		DoLargeCommand="stoptweening;decelerate,0.3;y,-30"
+		DoSmallCommand="stoptweening;decelerate,0.3;y,0"
+	/>
+</children></ActorFrame>

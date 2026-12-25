@@ -1,0 +1,46 @@
+<ActorFrame><children>
+   <AutoActor 
+      File="point panel" 
+      InitCommand="zbuffer,1;zoom,1.25;z,2;diffuse,#808080B0" 
+   />
+   <AutoActor 
+      File="point lights" 
+      InitCommand="z,2;zoom,1.25;zbuffer,1;EffectClock,beat;PlayCommand,CrossedBeat1"
+      CrossedBeat1MessageCommand="diffuseshift;EffectTiming,0.2,0,1.8,0;effectoffset,-0.7;effectcolor1,#303030;effectcolor2,#E2D249"
+      CrossedBeat14MessageCommand="diffuse,#FFFFFF;linear,0.3;QueueCommand,StopEffect;linear,0.2;diffuse,#303030;sleep,0.2;linear,0.2;diffuse,#FFFFFF;linear,0.2;diffuse,#303030"
+      CrossedBeat18MessageCommand="diffuseshift;EffectTiming,0.2,0,1.8,0;effectoffset,-0.7;effectcolor1,#303030;effectcolor2,#E2D249"
+      CrossedBeat54MessageCommand="diffuseshift;EffectTiming,0.2,0,3.8,0;effectoffset,-0.7;effectcolor1,#303030;effectcolor2,#E2D249"
+      CrossedBeat71MessageCommand="PlayCommand,CrossedBeat1"
+      StopEffectCommand="StopEffect"
+   />
+   <AutoActor
+      File="point flare"
+      InitCommand="z,6;zoom,1.25;blend,add;EffectClock,beat;PlayCommand,CrossedBeat1"
+      CrossedBeat1MessageCommand="diffuseshift;EffectTiming,0.2,0,1.8,0;effectoffset,-0.7;effectcolor1,#000000;effectcolor2,#E2D249"
+      CrossedBeat14MessageCommand="diffuse,#FFFFFF;linear,0.3;QueueCommand,StopEffect;linear,0.2;diffuse,#000000;sleep,0.2;linear,0.2;diffuse,#FFFFFF;linear,0.2;diffuse,#000000"
+      CrossedBeat18MessageCommand="diffuseshift;EffectTiming,0.2,0,1.8,0;effectoffset,-0.7;effectcolor1,#000000;effectcolor2,#E2D249"
+      CrossedBeat54MessageCommand="diffuseshift;EffectTiming,0.2,0,3.8,0;effectoffset,-0.7;effectcolor1,#000000;effectcolor2,#E2D249"
+      CrossedBeat71MessageCommand="PlayCommand,CrossedBeat1"
+      StopEffectCommand="StopEffect"
+   />
+</children></ActorFrame>
+<!--
+            <Param Name="ColorDiffuseDimA"      Value="'#303030'" />
+            <Param Name="ColorDiffuseBrightA"   Value="'#E2D249'" />
+            <Param Name="ColorAddDimA"       Value="'#000000'" />
+            <Param Name="ColorAddBrightA"    Value="'#E2D249'" />
+            <Param Name="ColorDiffuseDimB"      Value="'#303030'" />
+            <Param Name="ColorDiffuseBrightB"   Value="'#E2D249'" />
+            <Param Name="ColorAddDimB"       Value="'#000000'" />
+            <Param Name="ColorAddBrightB"    Value="'#E2D249'" />
+            <Param Name="ColorDiffuseDimC"      Value="'#303030'" />
+            <Param Name="ColorDiffuseBrightC"   Value="'#E2D249'" />
+            <Param Name="ColorAddDimC"       Value="'#000000'" />
+            <Param Name="ColorAddBrightC"    Value="'#E2D249'" />
+            <Param Name="TimingA" Value="'0.2,0,1.8,0'" />
+            <Param Name="OffsetA" Value="-0.7" />
+            <Param Name="TimingB" Value="'0.2,0,1.8,0'" />
+            <Param Name="OffsetB" Value="-0.7" />
+            <Param Name="TimingC" Value="'0.2,0,3.8,0'" />
+            <Param Name="OffsetC" Value="-0.7" />
+-->

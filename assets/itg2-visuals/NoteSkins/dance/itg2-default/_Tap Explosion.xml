@@ -1,0 +1,27 @@
+<ActorFrame><children>
+	<Layer
+		File="@NOTESKIN:GetPath('Common', 'Hold Explosion')"
+		InitCommand="
+			AddCommand,'HoldingOn',NOTESKIN:GetMetricA('HoldGhostArrow', 'HoldingOnCommand');
+			AddCommand,'HoldingOff',NOTESKIN:GetMetricA('HoldGhostArrow', 'HoldingOffCommand');
+			PlayCommand,HoldingOff;finishtweening;
+			glowshift;effectperiod,0.05;effectcolor1,1,1,1,0;effectcolor2,1,1,1,0.5"
+	/>
+	<Layer
+		File="@NOTESKIN:GetPath('Common', 'Tap Explosion')"
+		InitCommand="pause;diffusealpha,0;
+			AddCommand,'W5',NOTESKIN:GetMetricA('GhostArrow', 'W5Command');
+			AddCommand,'W4',NOTESKIN:GetMetricA('GhostArrow', 'W4Command');
+			AddCommand,'W3',NOTESKIN:GetMetricA('GhostArrow', 'W3Command');
+			AddCommand,'W2',NOTESKIN:GetMetricA('GhostArrow', 'W2Command');
+			AddCommand,'W1',NOTESKIN:GetMetricA('GhostArrow', 'W1Command');
+			AddCommand,'Held',NOTESKIN:GetMetricA('GhostArrow', 'HeldCommand');
+		"
+		JudgmentCommand="finishtweening"
+	/>
+	<Layer
+		File="@NOTESKIN:GetPath('Common', 'Tap Explosion')"
+		InitCommand="blend,add;pause;diffusealpha,0;setstate,5;
+			AddCommand,'HitMine',NOTESKIN:GetMetricA('GhostArrowDim', 'HitMineCommand')"
+	/>
+</children></ActorFrame>

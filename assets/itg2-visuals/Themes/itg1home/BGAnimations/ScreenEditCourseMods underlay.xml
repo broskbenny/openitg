@@ -1,0 +1,51 @@
+<ActorFrame><children>
+	<FadingBanner 
+		OnCommand="%
+			function(self) 
+				self:LoadFromCourse(GAMESTATE:GetCurrentCourse())
+				self:x(SCREEN_LEFT+100)
+				self:y(SCREEN_CENTER_Y-120)
+				self:zoom(0.30)
+			end" 
+	/>
+	<Layer
+		Type="BitmapText"
+		Font="_eurostile normal"
+		Text="@string.format('Entry %d',GAMESTATE:GetEditCourseEntryIndex()+1)"
+		OnCommand="x,SCREEN_LEFT+100;y,SCREEN_CENTER_Y-80;zoom,0.8"
+		CurrentCourseChangedMessageCommand="%
+			function(self)
+				if GAMESTATE:GetCurrentCourse() and GAMESTATE:GetCurrentCourse():HasMods() then
+					self:hidden( 0 )
+				else
+					self:hidden( 1 )
+				end
+			end"
+	/>
+	<FadingBanner 
+		OnCommand="%
+			function(self)
+				self:LoadFromSong(GAMESTATE:GetCurrentSong())
+				self:x(SCREEN_LEFT+100)
+				self:y(SCREEN_CENTER_Y-40)
+				self:zoom(0.30)
+			end" 
+	/>
+	<BitmapText 
+		Font="_eurostile blue glow"
+		OnCommand="DiffuseAlpha,0.8;maxwidth,184;x,SCREEN_LEFT+100;y,SCREEN_CENTER_Y-0;PlayCommand,Refresh"
+		RefreshCommand="%
+			function(self) 
+				self:settext(GetEditStepsText()) 
+				self:sleep(0.5)
+				self:queuecommand('Refresh') 
+			end" 
+	/>
+	<BitmapText
+		Text="Press v for Mod menu"
+		Font="_eurostile normal"
+		InitCommand="ShadowLength,2;zoom,0.6;horizalign,left;x,SCREEN_LEFT+30;y,SCREEN_BOTTOM-150"
+		OnCommand=""
+		OffCommand=""
+	/>
+</children></ActorFrame>

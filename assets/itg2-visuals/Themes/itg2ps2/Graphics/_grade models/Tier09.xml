@@ -1,0 +1,5 @@
+<ActorFrame>
+	<children>
+        <Layer File="grade_a_not" OnCommand="diffusealpha,0;sleep,0.1;linear,0.15;diffusealpha,1;glow,1,1,1,1;linear,0.2;glow,1,1,1,0"/>
+	</children>
+</ActorFrame>

@@ -1,0 +1,4 @@
+<Layer File="@THEME:GetPathB('','_frame 3x1')">
+	<Param Name="File" Value="'explanation metal'" />
+	<Param Name="Width" Value="WideScale(540)" />
+</Layer>

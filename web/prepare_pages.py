@@ -1,4 +1,4 @@
-"""Build the static Pages library from bundled assets and repository Songs/."""
+"""Build the static Pages library from bundled assets, optional visuals and repository Songs/."""
 import argparse
 import base64
 import hashlib
@@ -758,6 +758,12 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
             screen_ranges, screen_textures = publish_with_native_cache(
                 build, course, course_output, trace_screens="course",
                 screen_ranges=screen_ranges,screen_textures=screen_textures)
+        # Import the owner's visual-only archive separately from the stock
+        # game. Do not let it replace existing engine assets or the isolated
+        # verification fixture. Only the production library uses this tree.
+        visual_overlay = assets / "itg2-visuals"
+        if visual_overlay.is_dir():
+            merge_songs(visual_overlay, tmp / "demo")
         merge_songs(songs, tmp / "demo" / "Songs")
         if native_cache:
             publish_with_native_cache(build, tmp / "demo", output, screen_ranges=screen_ranges,screen_textures=screen_textures)

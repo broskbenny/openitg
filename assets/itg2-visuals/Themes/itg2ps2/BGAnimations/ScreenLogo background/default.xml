@@ -1,0 +1,35 @@
+﻿<ActorFrame><children>
+	<Layer
+		File="978_JumpBack"
+		OnCommand="diffusealpha,0.7;stretchto,SCREEN_LEFT,SCREEN_TOP,SCREEN_RIGHT,SCREEN_BOTTOM"
+	/>
+
+	<Layer
+		Class="ActorFrame"
+		OnCommand="x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y+10"
+		MadeChoiceP1MessageCommand="decelerate,0.7;addx,-SCREEN_WIDTH;queuecommand,Hide"
+		MadeChoiceP2MessageCommand="playcommand,MadeChoiceP1Command"
+		HideCommand="hidden,1"
+	><children>
+		<AutoActor
+			File="2"
+			OnCommand="x,190;y,10;ZoomX,0;glow,1,1,1,1;sleep,0.8;ZoomY,3;BounceEnd,.3;Zoom,1;glow,1,1,1,0"
+		/>
+		<AutoActor
+			File="in"
+			OnCommand="x,-240;y,-70;zoom,0;sleep,0.1;bounceend,0.4;zoom,1"
+		/>
+		<AutoActor
+			File="the"
+			OnCommand="x,-106;y,-70;zoom,0;sleep,0.1;bounceend,0.4;zoom,1"
+		/>
+		<AutoActor
+			File="groove"
+			OnCommand="x,-50;y,26;zoom,0;sleep,0.1;bounceend,0.4;zoom,1"
+		/>
+		<AutoActor
+			File="trademark"
+			OnCommand="x,176;y,-24;diffuse,#000000;diffusealpha,0;sleep,0.5;linear,0.5;diffusealpha,1"
+		/>
+	</children></Layer>
+</children></ActorFrame>

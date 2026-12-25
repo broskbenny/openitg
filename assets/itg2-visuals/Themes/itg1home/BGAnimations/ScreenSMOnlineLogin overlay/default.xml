@@ -1,0 +1,17 @@
+<ActorFrame>
+	<children>
+		<Layer
+			File="logo"
+			InitCommand="x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y"
+			OnCommand="cropright,1;linear,.7;cropright,0;"
+			OffCommand="accelerate,0.3;addx,SCREEN_WIDTH"
+
+		/>
+		<Layer 
+			File="@THEME:GetPathB('','_options frame')"
+			InitCommand="y,SCREEN_CENTER_Y;addy,8"
+ 			OnCommand="x,SCREEN_CENTER_X-SCREEN_WIDTH*2;addx,SCREEN_WIDTH;decelerate,0.3;addx,SCREEN_WIDTH"
+ 			OffCommand="accelerate,0.3;addx,SCREEN_WIDTH"
+ 		/>
+	</children>
+</ActorFrame>

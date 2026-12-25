@@ -1,0 +1,4 @@
+<Layer File="@THEME:GetPathB('','_frame 3x1')">
+	<Param Name="File" Value="'footer'" />
+	<Param Name="Width" Value="WideScale(522)" />
+</Layer>

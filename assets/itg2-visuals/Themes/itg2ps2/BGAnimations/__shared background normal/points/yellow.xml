@@ -1,0 +1,88 @@
+<ActorFrame><children>
+   <Layer
+      Type="ActorFrame"
+      OnCommand="fov,72;x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;z,300"
+   >
+      <Param
+         Name="UpdateVisibleBox"
+         Value="
+            function(self)
+               local child = self:GetChild('1')
+               local roty = child:GetRotationY()
+               roty = math.mod( roty, 360 )
+               if roty &lt; 150 or roty &gt; 210 then
+                  child:visible(1)
+               else
+                  child:visible(0)
+               end
+            end"
+      />
+      <Param
+         Name="UpdateVisiblePoints"
+         Value="
+            function(self)
+               local child = self:GetChild('1')
+               local roty = child:GetRotationY()
+               roty = math.mod( roty, 360 )
+               if roty &lt; 110 or roty &gt; 250 then
+                  child:visible(1)
+               else
+                  child:visible(0)
+               end
+            end"
+      />
+      <children>
+         <Layer Type="ActorFrame" >
+            <Param Name="ColorDiffuseDimA"      Value="'#303030'" />
+            <Param Name="ColorDiffuseBrightA"   Value="'#E2D249'" />
+            <Param Name="ColorAddDimA"       Value="'#000000'" />
+            <Param Name="ColorAddBrightA"    Value="'#E2D249'" />
+            <Param Name="ColorDiffuseDimB"      Value="'#303030'" />
+            <Param Name="ColorDiffuseBrightB"   Value="'#E2D249'" />
+            <Param Name="ColorAddDimB"       Value="'#000000'" />
+            <Param Name="ColorAddBrightB"    Value="'#E2D249'" />
+            <Param Name="ColorDiffuseDimC"      Value="'#303030'" />
+            <Param Name="ColorDiffuseBrightC"   Value="'#E2D249'" />
+            <Param Name="ColorAddDimC"       Value="'#000000'" />
+            <Param Name="ColorAddBrightC"    Value="'#E2D249'" />
+            <Param Name="TimingA" Value="'0.2,0,1.8,0'" />
+            <Param Name="OffsetA" Value="-0.7" />
+            <Param Name="TimingB" Value="'0.2,0,1.8,0'" />
+            <Param Name="OffsetB" Value="-0.7" />
+            <Param Name="TimingC" Value="'0.2,0,3.8,0'" />
+            <Param Name="OffsetC" Value="-0.7" />
+            <children>
+               <Layer Type="ActorFrame" OnCommand="%function(self)
+               local child = self:GetChild('1')
+               local roty = child:GetRotationY()
+               roty = math.mod(roty,360)
+               if roty &lt; 110 or roty &gt; 250 then
+                  child:visible(1)
+               else
+                  child:visible(0)
+               end
+            end"><children>
+                  <Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*1;spin;EffectMagnitude,0,20,0" ><children>
+                     <AutoActor File="array2" InitCommand="zoom,0.25" />
+                  </children></Layer>
+               </children></Layer>
+               <Layer Type="ActorFrame" OnCommand="%function(self)
+               local child = self:GetChild('1')
+               local roty = child:GetRotationY()
+               roty = math.mod(roty,360)
+               if roty &lt; 110 or roty &gt; 250 then
+                  child:visible(1)
+               else
+                  child:visible(0)
+               end
+            end"><children>
+                  <Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*5;spin;EffectMagnitude,0,20,0" ><children>
+                     <AutoActor File="array2" InitCommand="zoom,0.25" />
+                  </children></Layer>
+               </children></Layer>
+            </children>
+         </Layer>
+
+      </children>
+   </Layer>
+</children></ActorFrame>

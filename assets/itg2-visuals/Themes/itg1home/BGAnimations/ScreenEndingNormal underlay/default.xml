@@ -1,0 +1,6 @@
+<ActorFrame> <children>
+
+	<Layer File="../_scrolling ITG credits" />
+	<Layer File="../_ScreenEnding overlay common" />
+
+</children> </ActorFrame>

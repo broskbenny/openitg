@@ -1,0 +1,52 @@
+<ActorFrame><children>
+   <Layer Type="ActorFrame" OnCommand="fov,70;x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;z,300">
+      <Param Name="UpdateVisibleBox" Value="
+            function(self)
+               local child = self:GetChild('1')
+               local roty = child:GetRotationY()
+               roty = math.mod( roty, 360 )
+               if roty &lt; 150 or roty &gt; 210 then
+                  child:visible(1)
+               else
+                  child:visible(0)
+               end
+            end"
+      />
+
+      <children>
+               <Layer Type="ActorFrame" ><children>
+                  <Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*0;spin;EffectMagnitude,0,20,0" ><children>
+                     <AutoActor File="set1" InitCommand="z,-200;rotationx,30" />
+                  </children></Layer>
+               </children></Layer>
+               <Layer Type="ActorFrame"  ><children>
+                  <Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*2;spin;EffectMagnitude,0,20,0" ><children>
+                     <AutoActor File="set1" InitCommand="z,-200;rotationx,30" />
+                  </children></Layer>
+               </children></Layer>
+               <Layer Type="ActorFrame"><children>
+                  <Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*4;spin;EffectMagnitude,0,20,0" ><children>
+                     <AutoActor File="set1" InitCommand="z,-200;rotationx,30" />
+                  </children></Layer>
+               </children></Layer>
+
+               <Layer Type="ActorFrame"><children>
+                  <Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*1;spin;EffectMagnitude,0,20,0" ><children>
+                     <AutoActor File="set2" InitCommand="z,-200;rotationx,30" />
+                  </children></Layer>
+               </children></Layer>
+               <Layer Type="ActorFrame"><children>
+                  <Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*3;spin;EffectMagnitude,0,20,0" ><children>
+                     <AutoActor File="set2" InitCommand="z,-200;rotationx,30" />
+                  </children></Layer>
+               </children></Layer>
+               <Layer Type="ActorFrame"><children>
+                  <Layer Type="ActorFrame" Name="1" OnCommand="y,-90;zoom,0.5;rotationy,60*5;spin;EffectMagnitude,0,20,0" ><children>
+                     <AutoActor File="set2" InitCommand="z,-200;rotationx,30" />
+                  </children></Layer>
+               </children></Layer>
+
+
+</children>
+
+</Layer></children></ActorFrame>

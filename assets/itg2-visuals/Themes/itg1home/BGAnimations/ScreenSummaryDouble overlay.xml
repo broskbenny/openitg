@@ -1,0 +1,3 @@
+<AutoActor File="_ScreenSummary overlay">
+	<Param Name="StepsType" Value="STEPS_TYPE_DANCE_DOUBLE" />
+</AutoActor>

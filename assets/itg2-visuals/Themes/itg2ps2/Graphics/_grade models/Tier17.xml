@@ -1,0 +1,5 @@
+<ActorFrame>
+	<children>
+        <Layer File="grade_d" OnCommand="zoom,0;sleep,0.1;bounceend,0.3;zoom,1"/>
+	</children>
+</ActorFrame>

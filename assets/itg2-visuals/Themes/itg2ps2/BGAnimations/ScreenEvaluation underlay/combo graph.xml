@@ -1,0 +1,23 @@
+<ActorFrame><children>
+	<Layer Type="ComboGraph" OnCommand="%function(self)
+		local Stats = STATSMAN:GetCurStageStats();
+			self:LoadFromStats( Stats, Stats:GetPlayerStageStats(self.Player) )
+		end"
+>
+		<Input Name="Player" />
+
+		<children>
+		<Layer Name="MaxComboText" Type="BitmapText" Font="_serpentine outline" InitCommand="shadowlength,0;diffusealpha,1;zoom,0.5"
+ />
+		<Layer Name="NormalCombo" File="@'ComboGraph ' .. (Player == PLAYER_1 and 'p1' or 'p2') .. ' normal'" />
+		<Layer Name="MaxCombo" File="@'ComboGraph ' .. (Player == PLAYER_1 and 'p1' or 'p2') .. ' max'" />
+		</children>
+	</Layer>
+	<Layer
+		File="combo graph frame"
+		InitCommand="diffusebottomedge,self.FrameBottomColor()"
+		OnCommand="zoomx,0.25;diffusealpha,0;sleep,1;linear,0.5;zoomx,1;diffusealpha,1"
+		OffCommand="linear,0.3;diffusealpha,0">
+	<Input Name="FrameBottomColor" />
+	</Layer>
+</children></ActorFrame>

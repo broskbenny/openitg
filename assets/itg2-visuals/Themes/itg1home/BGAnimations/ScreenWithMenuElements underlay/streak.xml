@@ -1,0 +1,33 @@
+<ActorFrame><children>
+	<Layer
+		File="streak_diffuse"
+		InitCommand="x,SCREEN_CENTER_X;zoomToWidth,SCREEN_WIDTH;cropleft,-0.2;cropright,-0.2;PlayCommand,SetColor"
+		DoOnCommand="diffusealpha,1;cropright,1.2;cropleft,-0.2;linear,1;cropright,-0.2"
+		DoOffCommand="linear,0.5;diffusealpha,0"
+		SetColorCommand="%
+			function(self)
+				-- self:diffuse( 1,0,0,1 )
+				--local pm = GAMESTATE:GetPlayMode()
+				--if pm == PLAY_MODE_INVALID	then self:diffuse( 1,0,0,1 ) end
+				--if pm == PLAY_MODE_REGULAR	then self:diffuse( 0,1,0,1 ) end
+				--if pm == PLAY_MODE_RAVE		then self:diffuse( 1,0.5,0,1 ) end
+				--if pm == PLAY_MODE_NONSTOP	then self:diffuse( 1,1,0,1 ) end
+				--if pm == PLAY_MODE_ONI		then self:diffuse( 0,0,1,1 ) end
+			end"
+		aksdjkajsdkPlayModeChangedMessageCommand="linear,0.2;diffuse,0.5,0.5,0.5,1;linear,0.2;PlayCommand,SetColor"
+	/>
+	<!--
+	<Layer
+		File="streak_add"
+		InitCommand="x,SCREEN_CENTER_X;zoomToWidth,SCREEN_WIDTH;cropleft,-0.2;cropright,-0.2;blend,add"
+		DoOnCommand="diffusealpha,1;cropright,1.2;cropleft,-0.2;linear,1;cropright,-0.2"
+		DoOffCommand="linear,0.5;diffusealpha,0"
+	/>
+	-->
+	<Layer
+		File="flare"
+		InitCommand="x,SCREEN_LEFT-128;hidden,1"
+		DoOnCommand="hidden,0;x,SCREEN_LEFT-128;RotationZ,0;Linear,1;x,SCREEN_RIGHT+128;RotationZ,+360;queuecommand,Hide"
+		HideCommand="hidden,1"
+	/>
+</children></ActorFrame>

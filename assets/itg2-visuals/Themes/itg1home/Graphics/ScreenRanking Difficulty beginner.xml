@@ -1,0 +1,4 @@
+<Layer File="_ScreenRanking Difficulty">
+	<Param Name="Difficulty" Value="DIFFICULTY_BEGINNER" />
+	<Param Name="Text" Value="DifficultyToLocalizedString(DIFFICULTY_BEGINNER)" />
+</Layer>

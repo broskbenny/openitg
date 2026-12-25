@@ -1,0 +1,23 @@
+<ActorFrame>
+	<FileHints>
+		<Hint Path="@THEME:GetPathG('', '_award models') .. '/*'" />
+	</FileHints>
+	
+<children>
+	<Layer Type="Quad"
+		InitCommand="clearzbuffer,1;zwrite,1;blend,noeffect;stretchto,-198/2,-64/2,198/2,64/2"
+		OnCommand="sleep,1.5;decelerate,0.3;croptop,1"
+		OffCommand="croptop,0;cropbottom,1;accelerate,0.3;cropbottom,0"
+	/>
+	
+	<Layer File="award model"> <Param Name="Award" Value="FullComboW3" /> </Layer>
+	<Layer File="award model"> <Param Name="Award" Value="SingleDigitW3" /> </Layer>
+	<Layer File="award model"> <Param Name="Award" Value="OneW3" /> </Layer>
+	<Layer File="award model"> <Param Name="Award" Value="FullComboW2" /> </Layer>
+	<Layer File="award model"> <Param Name="Award" Value="SingleDigitW2" /> </Layer>
+	<Layer File="award model"> <Param Name="Award" Value="OneW2" /> </Layer>
+	<Layer File="award model"> <Param Name="Award" Value="FullComboW1" /> </Layer>
+	<Layer File="award model"> <Param Name="Award" Value="Percent80W3" /> </Layer>
+	<Layer File="award model"> <Param Name="Award" Value="Percent90W3" /> </Layer>
+	<Layer File="award model"> <Param Name="Award" Value="Percent100W3" /> </Layer>	
+</children></ActorFrame>

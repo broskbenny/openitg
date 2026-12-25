@@ -1,0 +1,69 @@
+<ActorFrame><children>
+   <Layer
+      Type="ActorFrame"
+      OnCommand="fov,72;x,SCREEN_CENTER_X;y,SCREEN_CENTER_Y;z,300"
+   >
+      <Param
+         Name="UpdateVisibleBox"
+         Value="
+            function(self)
+               local child = self:GetChild('1')
+               local roty = child:GetRotationY()
+               roty = math.mod( roty, 360 )
+               if roty &lt; 150 or roty &gt; 210 then
+                  child:visible(1)
+               else
+                  child:visible(0)
+               end
+            end"
+      />
+      <Param
+         Name="UpdateVisiblePoints"
+         Value="
+            function(self)
+               local child = self:GetChild('1')
+               local roty = child:GetRotationY()
+               roty = math.mod( roty, 360 )
+               if roty &lt; 110 or roty &gt; 250 then
+                  child:visible(1)
+               else
+                  child:visible(0)
+               end
+            end"
+      />
+      <children>
+         <Layer Type="ActorFrame" >
+            <children>
+               <Layer Type="ActorFrame" OnCommand="%function(self)
+               local child = self:GetChild('1')
+               local roty = child:GetRotationY()
+               roty = math.mod(roty,360)
+               if roty &lt; 110 or roty &gt; 250 then
+                  child:visible(1)
+               else
+                  child:visible(0)
+               end
+            end"><children>
+                  <Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*2;spin;EffectMagnitude,0,20,0" ><children>
+                     <AutoActor Name="1" File="array3" InitCommand="zoom,0.25" />
+                  </children></Layer>
+               </children></Layer>
+               <Layer Type="ActorFrame" OnCommand="%function(self)
+               local child = self:GetChild('1')
+               local roty = child:GetRotationY()
+               roty = math.mod(roty,360)
+               if roty &lt; 110 or roty &gt; 250 then
+                  child:visible(1)
+               else
+                  child:visible(0)
+               end
+            end"><children>
+                  <Layer Type="ActorFrame" Name="1" OnCommand="zoom,0.5;rotationy,45*6;spin;EffectMagnitude,0,20,0" ><children>
+                     <AutoActor File="array3" InitCommand="zoom,0.25" />
+                  </children></Layer>
+               </children></Layer>
+            </children>
+         </Layer>
+      </children>
+   </Layer>
+</children></ActorFrame>

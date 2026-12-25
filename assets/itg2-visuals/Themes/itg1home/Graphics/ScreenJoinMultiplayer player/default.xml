@@ -1,0 +1,96 @@
+<ActorFrame><children>
+	<BitmapText 
+		Font="_xenotron normal" 
+		Text="@string.format('p%d',ThisGameCommand:GetIndex()+1)"
+		InitCommand="x,4;y,-58;zoomx,1.25;shadowlength,2"
+	/>
+	<Layer
+		File="background"
+		InitCommand=""
+	/>
+	<Layer
+		File="@PROFILEMAN:GetLocalProfileFromIndex(ThisGameCommand:GetIndex()):GetCharacter():GetIconPath()"
+		InitCommand="y,-18;croptop,0.11;cropbottom,0.11"
+		JoinedCommand="playCommand,Enable"
+		NotJoinedCommand="playCommand,Enable"
+		UnpluggedCommand="playCommand,Disable"
+		MissingMultitapCommand="playCommand,Disable"
+		EnableCommand="stoptweening;linear,0.3;diffuse,1,1,1,1"
+		DisableCommand="stoptweening;linear,0.3;diffuse,0.5,0.5,0.5,1"
+	/>
+	<Layer
+		File="door left"
+		InitCommand=""
+		JoinedCommand="diffuse,1,1,1,0"
+		NotJoinedCommand="diffuse,1,1,1,1"
+		UnpluggedCommand="diffuse,0.5,0.5,0.5,1"
+		MissingMultitapCommand="diffuse,0.5,0.5,0.5,1"
+	/>
+	<Layer
+		File="door right"
+		InitCommand=""
+		JoinedCommand="diffuse,1,1,1,0"
+		NotJoinedCommand="diffuse,1,1,1,1"
+		UnpluggedCommand="diffuse,0.5,0.5,0.5,1"
+		MissingMultitapCommand="diffuse,0.5,0.5,0.5,1"
+	/>
+	<Layer
+		File="frame"
+		InitCommand=""
+		JoinedCommand="playCommand,Enable"
+		NotJoinedCommand="playCommand,Enable"
+		UnpluggedCommand="playCommand,Disable"
+		MissingMultitapCommand="playCommand,Disable"
+		EnableCommand="@'diffuse,'..MultiPlayerColor(ThisGameCommand:GetIndex())"
+		DisableCommand="@'diffuse,'..DisabledMultiPlayerColor(ThisGameCommand:GetIndex())"
+	/>
+	<Layer
+		File="glow"
+		InitCommand="blend,add;diffusealpha,0"
+		JoinedCommand="playCommand,Pulse"
+		NotJoinedCommand="playCommand,Pulse"
+		UnpluggedCommand="playCommand,Pulse"
+		MissingMultitapCommand="playCommand,Pulse"
+		PulseCommand="finishtweening;diffusealpha,1;linear,0.3;diffusealpha,0"
+	/>
+	<Layer
+		Type="BitmapText"
+		Font="_futurist normal"
+		Text="No Multitap"
+		InitCommand="x,2;y,68;zoomx,0.7;zoomy,0.8;shadowlength,0"
+		JoinedCommand="hidden,1"
+		NotJoinedCommand="hidden,1"
+		UnpluggedCommand="hidden,1"
+		MissingMultitapCommand="hidden,0"
+	/>
+	<Layer
+		Type="BitmapText"
+		Font="_futurist normal"
+		Text="No Controller"
+		InitCommand="x,2;y,68;zoomx,0.7;zoomy,0.8;shadowlength,0"
+		JoinedCommand="hidden,1"
+		NotJoinedCommand="hidden,1"
+		UnpluggedCommand="hidden,0"
+		MissingMultitapCommand="hidden,1"
+	/>
+	<Layer
+		Type="BitmapText"
+		Font="_futurist normal"
+		Text="&MENUUP; Join"
+		InitCommand="x,2;y,68;shadowlength,0"
+		JoinedCommand="hidden,1"
+		NotJoinedCommand="hidden,0"
+		UnpluggedCommand="hidden,1"
+		MissingMultitapCommand="hidden,1"
+	/>
+	<Layer
+		Type="BitmapText"
+		Font="_futurist normal"
+		Text="READY"
+		InitCommand="x,2;y,68;zoomx,1.2;shadowlength,0"
+		JoinedCommand="hidden,0"
+		NotJoinedCommand="hidden,1"
+		UnpluggedCommand="hidden,1"
+		MissingMultitapCommand="hidden,1"
+	/>
+</children></ActorFrame>

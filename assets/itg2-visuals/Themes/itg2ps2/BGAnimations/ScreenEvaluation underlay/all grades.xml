@@ -1,0 +1,26 @@
+<ActorFrame>
+	<FileHints>
+		<Hint Path="@THEME:GetPathG('', '_grade models') .. '/*'" />
+	</FileHints>
+	<Input Name="Player" />
+	<Param Name="GradeToShow" Value="STATSMAN:GetCurStageStats():GetPlayerStageStats(Player):GetGrade()" />
+<children>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier01" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier02" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier03" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier04" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier05" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier06" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier07" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier08" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier09" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier10" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier11" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier12" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier13" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier14" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier15" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier16" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Tier17" /> </Layer>
+	<Layer File="grade model"> <Param Name="Grade" Value="Grade_Failed" /> </Layer>
+</children></ActorFrame>
