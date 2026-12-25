@@ -163,10 +163,11 @@ int RageSoundReader_Resample_Good::Read(char *bufp, unsigned len)
 	const float factor = GetFactor();
 
 	int bytes_read = 0;
-	while( 1 )
+	while( len >= channels )
 	{
 		int samples_used = 0, samples_output = 0;
-		if( BufSamples )
+		/* EOF can leave buffered output in libresample even with no input left. */
+		if( BufSamples || eof )
 		{
 			for( unsigned i = 0; i < channels; ++i )
 			{
@@ -195,10 +196,12 @@ int RageSoundReader_Resample_Good::Read(char *bufp, unsigned len)
 
 		if( !samples_output )
 		{
-			if( !len )
-				return bytes_read; /* buffer full */
 			if( eof )
+			{
+				if( samples_used )
+					continue; /* input was consumed; drain any pending output */
 				return bytes_read; /* EOF and we're completely flushed */
+			}
 			if( !FillBuf() )
 				return -1; /* source error */
 		}
@@ -207,6 +210,7 @@ int RageSoundReader_Resample_Good::Read(char *bufp, unsigned len)
 		buf += samples_output*channels;
 		bytes_read += samples_output*channels*sizeof(int16_t);
 	}
+	return bytes_read;
 }
 
 SoundReader *RageSoundReader_Resample_Good::Copy() const

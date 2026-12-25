@@ -274,7 +274,7 @@ int resample_process_stride(void   *handle,
       inBufferLen -= len*BufferStride;
       hp->Xread += len;
 
-      if (lastFlag && (inSampleCount == inBufferLen)) {
+      if (lastFlag && (inBufferLen == 0)) {
          /* If these are the last samples, zero-pad the
             end of the input buffer and make sure we process
             all the way to the end */
