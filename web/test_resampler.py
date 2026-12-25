@@ -1,4 +1,4 @@
-"""Small native regression test for the production good resampler.
+"""Small native regression tests for resampling and browser PCM writeahead.
 
 Run with: python3 -m unittest -v web.test_resampler
 Requires a C/C++ toolchain, but no engine build, browser or song assets.
@@ -58,6 +58,18 @@ inline float clamp(float x, int lo, int hi) {
 
 
 class ResamplerRegressionTest(unittest.TestCase):
+    def test_browser_audio_writeahead(self):
+        cxx = shlex.split(os.environ.get("CXX", "c++"))
+        with tempfile.TemporaryDirectory(prefix="openitg-audio-writeahead-") as directory:
+            executable = Path(directory) / "audio_writeahead_regression"
+            subprocess.run(cxx + ["-std=c++11", "-O2",
+                "-I", str(ROOT / "src/arch/Sound"),
+                str(ROOT / "web/audio_writeahead_regression.cpp"),
+                "-o", str(executable)], check=True, timeout=30)
+            result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            print(result.stdout.strip())
+
     def test_native_resampler(self):
         cc = shlex.split(os.environ.get("CC", "cc"))
         cxx = shlex.split(os.environ.get("CXX", "c++"))
@@ -109,3 +121,4 @@ class ResamplerRegressionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

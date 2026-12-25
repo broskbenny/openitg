@@ -13,16 +13,33 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
 #controls{width:100%;padding:5px max(6px,env(safe-area-inset-right)) max(5px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));background:#111;border-top:1px solid #444;color:#eee;font:13px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
 #controls button,#controls-toggle{border:1px solid #777;border-radius:6px;background:#272727;color:#fff;font-family:system-ui,sans-serif;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent}
 #controls button:focus-visible,#controls-toggle:focus-visible{outline:2px solid #fff;outline-offset:2px}
-#controls-toolbar{display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:4px}
-#controls-toolbar button{min-height:30px;padding:3px 12px}
-#control-pads{display:flex;justify-content:center;gap:8px}
-.control-pad{min-width:0;width:min(100%,520px);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
-.control-pad button{min-width:0;min-height:clamp(38px,9vh,76px);padding:2px;font-size:clamp(20px,5vh,36px);font-weight:bold}
-.control-pad .menu-control{min-height:30px;font-size:12px;font-weight:600;grid-column:span 1}
-.control-pad .start-control{grid-column:span 2;background:#184a31}
-#controls button[data-held="true"]{background:#e8e8e8;color:#101010;border-color:#fff}
-@media (max-width:580px){#control-pads{flex-wrap:wrap}.control-pad{width:100%}.control-pad button{min-height:clamp(40px,7vh,65px)}}
-@media (max-height:420px) and (orientation:landscape){#controls{padding-top:2px;padding-bottom:2px}#controls-toolbar{margin-bottom:2px}.control-pad button{min-height:32px}.control-pad .menu-control{min-height:25px}#controls-toolbar button{min-height:25px}}
+#controls-toolbar{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px 8px;margin-bottom:6px}
+#controls-toolbar button{min-height:34px;padding:3px 10px}
+#control-pads{display:flex;justify-content:center;align-items:start;gap:8px}
+/* The same 3 x 3 footprint as a four-panel arcade dance pad. The
+   five metal plates are decorative; only the four arrows send inputs. */
+.control-pad{min-width:0;flex:0 1 clamp(156px,35vh,300px);width:min(100%,300px);container-type:inline-size}
+.pad-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));aspect-ratio:1;gap:3px;padding:3px;border:1px solid #666;border-radius:8px;background:#1a1b1d}
+.pad-grid button,.pad-plate{min-width:0;min-height:0;border-radius:5px}
+.pad-plate{background:linear-gradient(135deg,#3b3e42,#25272a 70%);border:1px solid #45484d;display:grid;place-items:center;color:#b9bdc2;font-size:12px;font-weight:700;letter-spacing:.08em}
+#controls .pad-grid button{padding:0;font-size:clamp(21px,16cqw,42px);line-height:1;font-weight:800;background:#203d64;border-color:#4a719e;color:#f4f8ff;box-shadow:inset 0 0 0 2px #ffffff12}
+#controls .pad-grid .pad-up,#controls .pad-grid .pad-down{background:#632d49;border-color:#965577}
+.pad-menu{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:5px}
+.control-pad .menu-control{min-width:0;min-height:34px;padding:3px 1px;font-size:12px;font-weight:600}
+#controls .start-control{background:#184a31}
+#controls button[data-held="true"],#controls .pad-grid button[data-held="true"]{background:#e8e8e8;color:#101010;border-color:#fff}
+#controls-p2[aria-pressed="true"]{border-color:#9bbbd8;background:#28445f}
+@media (max-width:360px){#control-pads{gap:4px}.pad-grid{gap:2px;padding:2px}.control-pad .menu-control{font-size:11px}}
+/* A short landscape viewport needs the screen beside the pad rather
+   than squashing gameplay into a narrow strip above three rows. */
+@media (max-height:540px) and (orientation:landscape){
+    #stage.controls-visible{grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr) min(50vw,560px)}
+    #stage.controls-visible #controls{height:100%;display:flex;flex-direction:column;justify-content:center;padding-top:max(38px,env(safe-area-inset-top));border-top:0;border-left:1px solid #444}
+    #controls-toolbar{gap:3px 5px;margin-bottom:4px}#controls-toolbar span{display:none}
+    #controls-toolbar button,.control-pad .menu-control{min-height:30px}
+    #control-pads{gap:4px}.pad-grid{gap:2px;padding:2px}
+    .control-pad{flex-basis:clamp(125px,calc(100vh - 120px),280px)}
+}
 #canvas{display:block;width:100%!important;height:100%!important;object-fit:contain;outline:none;background:#000}
 #stage.controls-visible #canvas{min-width:0;min-height:0;touch-action:none}
 #boot{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
@@ -45,22 +62,40 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
     </div>
     <div id="control-pads">
       <div class="control-pad" role="group" aria-label="Player 1">
-        <button type="button" data-code="ArrowLeft" aria-label="P1 Left" tabindex="-1">←</button>
-        <button type="button" data-code="ArrowDown" aria-label="P1 Down" tabindex="-1">↓</button>
-        <button type="button" data-code="ArrowUp" aria-label="P1 Up" tabindex="-1">↑</button>
-        <button type="button" data-code="ArrowRight" aria-label="P1 Right" tabindex="-1">→</button>
-        <button type="button" class="menu-control" data-code="Escape" aria-label="P1 Back" tabindex="-1">Back</button>
-        <button type="button" class="menu-control" data-code="Slash" aria-label="P1 Select" tabindex="-1">Select</button>
-        <button type="button" class="menu-control start-control" data-code="Enter" aria-label="P1 Start" tabindex="-1">Start</button>
+        <div class="pad-grid">
+          <span class="pad-plate" aria-hidden="true"></span>
+          <button type="button" class="pad-up" data-code="ArrowUp" aria-label="P1 Up" tabindex="-1">↑</button>
+          <span class="pad-plate" aria-hidden="true"></span>
+          <button type="button" class="pad-left" data-code="ArrowLeft" aria-label="P1 Left" tabindex="-1">←</button>
+          <span class="pad-plate" aria-hidden="true">P1</span>
+          <button type="button" class="pad-right" data-code="ArrowRight" aria-label="P1 Right" tabindex="-1">→</button>
+          <span class="pad-plate" aria-hidden="true"></span>
+          <button type="button" class="pad-down" data-code="ArrowDown" aria-label="P1 Down" tabindex="-1">↓</button>
+          <span class="pad-plate" aria-hidden="true"></span>
+        </div>
+        <div class="pad-menu">
+          <button type="button" class="menu-control" data-code="Escape" aria-label="P1 Back" tabindex="-1">Back</button>
+          <button type="button" class="menu-control" data-code="Slash" aria-label="P1 Select" tabindex="-1">Select</button>
+          <button type="button" class="menu-control start-control" data-code="Enter" aria-label="P1 Start" tabindex="-1">Start</button>
+        </div>
       </div>
       <div class="control-pad" id="control-pad-p2" role="group" aria-label="Player 2 or double pad" hidden>
-        <button type="button" data-code="Numpad4" aria-label="P2 Left" tabindex="-1">←</button>
-        <button type="button" data-code="Numpad2" aria-label="P2 Down" tabindex="-1">↓</button>
-        <button type="button" data-code="Numpad8" aria-label="P2 Up" tabindex="-1">↑</button>
-        <button type="button" data-code="Numpad6" aria-label="P2 Right" tabindex="-1">→</button>
-        <button type="button" class="menu-control" data-code="NumLock" aria-label="P2 Back" tabindex="-1">Back</button>
-        <button type="button" class="menu-control" data-code="Numpad0" aria-label="P2 Select" tabindex="-1">Select</button>
-        <button type="button" class="menu-control start-control" data-code="NumpadEnter" aria-label="P2 Start" tabindex="-1">Start</button>
+        <div class="pad-grid">
+          <span class="pad-plate" aria-hidden="true"></span>
+          <button type="button" class="pad-up" data-code="Numpad8" aria-label="P2 Up" tabindex="-1">↑</button>
+          <span class="pad-plate" aria-hidden="true"></span>
+          <button type="button" class="pad-left" data-code="Numpad4" aria-label="P2 Left" tabindex="-1">←</button>
+          <span class="pad-plate" aria-hidden="true">P2</span>
+          <button type="button" class="pad-right" data-code="Numpad6" aria-label="P2 Right" tabindex="-1">→</button>
+          <span class="pad-plate" aria-hidden="true"></span>
+          <button type="button" class="pad-down" data-code="Numpad2" aria-label="P2 Down" tabindex="-1">↓</button>
+          <span class="pad-plate" aria-hidden="true"></span>
+        </div>
+        <div class="pad-menu">
+          <button type="button" class="menu-control" data-code="NumLock" aria-label="P2 Back" tabindex="-1">Back</button>
+          <button type="button" class="menu-control" data-code="Numpad0" aria-label="P2 Select" tabindex="-1">Select</button>
+          <button type="button" class="menu-control start-control" data-code="NumpadEnter" aria-label="P2 Start" tabindex="-1">Start</button>
+        </div>
       </div>
     </div>
   </section>
@@ -262,9 +297,16 @@ async function installAudioWorklet(state,memory,control,pcm,capacity){
         nonzeroFrames:{get:()=>count(7)},
         queuedFrames:{get:()=>count(13)}
     });
-    state.snapshot=()=>({backend:state.backend,frames:count(8),nonzero:count(7),
-        missing:count(5),underruns:count(6),sourceUnderruns:count(14),queued:count(13),
-        rate:context.sampleRate});
+    state.snapshot=()=>{
+        // Separate the application's final PCM reserve from the browser's
+        // estimated output pipeline. Neither is source decode buffering.
+        const queuedAheadMs=Math.max(0,(count(2)-count(1))|0)*1000/context.sampleRate;
+        const estimatedOutputDelayMs=count(9)*1000/context.sampleRate;
+        return {backend:state.backend,frames:count(8),nonzero:count(7),
+            missing:count(5),underruns:count(6),sourceUnderruns:count(14),queued:count(13),
+            rate:context.sampleRate,queuedAheadMs,estimatedOutputDelayMs,
+            estimatedPlayLatencyMs:queuedAheadMs+estimatedOutputDelayMs};
+    };
     Atomics.store(c,9,Math.round(((context.baseLatency||0)+(context.outputLatency||0))*context.sampleRate));
     Atomics.store(c,0,1);
 }

@@ -5,6 +5,7 @@
  */
 #include "global.h"
 #include "RageSoundDriver_Generic_Software.h"
+#include "BrowserAudioWriteahead.h"
 #include "RageLog.h"
 #include <emscripten/emscripten.h>
 #include <emscripten/threading.h>
@@ -254,7 +255,7 @@ private:
         uint32_t previous = 0;
         bool started = false;
         int16_t samples[512*2];
-        const int ahead = std::min<int>(m_rate*8/100, PCM_CAPACITY-512);
+        BrowserAudioWriteahead writeahead(m_rate);
         while (!m_stop.load()) {
             if (LoadControl(MODE)!=1 || !LoadControl(CLOCK_READY)) {
                 usleep(10000);
@@ -264,12 +265,16 @@ private:
             if (!started) {
                 read64 = next = read;
                 started = true;
-            } else read64 += uint32_t(read-previous);
+            } else {
+                const uint32_t advanced = read-previous;
+                read64 += advanced;
+                writeahead.Observe(advanced,next-read64);
+            }
             previous = read;
             // Underflow advances the device clock, never replays old PCM.
             if (next < read64) next = read64;
             const int64_t output = std::max<int64_t>(0,read64-LoadControl(OUTPUT_DELAY));
-            const int64_t target = read64 + ahead;
+            const int64_t target = read64 + std::min<int>(writeahead.Target(),PCM_CAPACITY-512);
             while (next < target && !m_stop.load()) {
                 const int frames = int(std::min<int64_t>(512,target-next));
                 Mix(samples,frames,next,output);
@@ -301,3 +306,4 @@ private:
 };
 
 REGISTER_SOUND_DRIVER(Browser);
+
