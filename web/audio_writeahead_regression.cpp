@@ -51,11 +51,43 @@ static void exercise(int rate)
     ahead.Observe(UINT32_MAX,-1);
     assert(ahead.Target()==maximum);
 }
+static void large_callback()
+{
+    const int rate=48000, capacity=32768-512, burst=8192;
+    BrowserAudioWriteahead old(rate,capacity), aware(rate,capacity,burst);
+    int64_t oldQueue=old.Target(), newQueue=aware.Target(), oldMissing=0, newMissing=0;
+    const auto step=[](BrowserAudioWriteahead &a,int64_t &q,int64_t &lost,unsigned n){
+        q-=n;
+        if(q<0) lost-=q;
+        a.Observe(n,q);
+        q=std::max<int64_t>(q,a.Target());
+    };
+    assert(aware.Target()>=2*burst+rate*35/1000);
+    // Actual reported callback size: 171 ms at 48 kHz, with occasional
+    // back-to-back callbacks before the native mixer thread gets CPU.
+    for(int i=0;i<36;i++){
+        const unsigned n=i%4==0?2*burst:burst;
+        step(old,oldQueue,oldMissing,n);
+        step(aware,newQueue,newMissing,n);
+    }
+    assert(oldMissing>0 && newMissing==0);
+    assert(aware.Target()<=3*burst+rate*35/1000);
+    // A small reported hardware buffer leaves the old timing unchanged.
+    BrowserAudioWriteahead normal(rate,capacity,512);
+    assert(normal.Target()==rate*120/1000);
+    BrowserAudioWriteahead veryLarge(rate,capacity,INT32_MAX);
+    assert(veryLarge.Target()==capacity);
+    veryLarge.Observe(UINT32_MAX,-1);
+    assert(veryLarge.Target()==capacity);
+    std::cout << "8192-frame burst reserve: old missing " << oldMissing
+              << ", device-aware missing " << newMissing << "\n";
+}
 int main()
 {
     exercise(44100);
     exercise(48000);
     exercise(96000);
     exercise(192000);
+    large_callback();
     std::cout << "Browser audio writeahead: jitter recovery, slow decay, bounded capacity\n";
 }

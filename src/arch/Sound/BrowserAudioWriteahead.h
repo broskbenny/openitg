@@ -11,12 +11,15 @@
 class BrowserAudioWriteahead
 {
 public:
-    BrowserAudioWriteahead(int rate, int capacity):
-        m_min(std::min(capacity,rate*80/1000)),
-        m_max(std::min(capacity,rate*240/1000)),
+    BrowserAudioWriteahead(int rate, int capacity, int baseFrames=0):
+        m_min(std::min(capacity,std::max(rate*80/1000,
+            LargeCallback(rate,capacity,baseFrames)+rate*35/1000))),
+        m_max(std::min(capacity,std::max(rate*240/1000,
+            3*LargeCallback(rate,capacity,baseFrames)+rate*35/1000))),
         m_guard(rate*35/1000), m_growth(std::max(1,rate*40/1000)),
         m_step(std::max(1,rate*10/1000)), m_interval(std::max(1,rate*30)),
-        m_target(std::min(capacity,rate*120/1000)), m_stable(0) {}
+        m_target(std::min(capacity,std::max(rate*120/1000,
+            2*LargeCallback(rate,capacity,baseFrames)+rate*35/1000))), m_stable(0) {}
 
     int Target() const { return m_target; }
 
@@ -46,6 +49,15 @@ public:
     }
 
 private:
+    // Preserve the established policy on ordinary devices. On a device
+    // with e.g. an 8192-frame callback, even two normal callbacks can
+    // exhaust a 240 ms reserve. Size the reserve from the browser's
+    // actual base buffer, not its separate physical-output latency.
+    static int LargeCallback(int rate, int capacity, int frames)
+    {
+        return frames>=rate*80/1000 ? std::min(frames,capacity) : 0;
+    }
+
     const int m_min, m_max, m_guard, m_growth, m_step, m_interval;
     int m_target;
     uint32_t m_stable;

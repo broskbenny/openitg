@@ -129,6 +129,10 @@ if(globalThis.openitgAudioDebugEnabled){
         const lines=["Engine "+(v?.slice(0,12)||"loading")+" / "+(globalThis.openitgPages?.manifest?.version?.slice(0,12)||"local"),
             "Audio "+(a?.backend||"loading")+" / "+(c?.state||"")+" / "+(c?.sampleRate||0)+" Hz",
             "Device base "+num(c?.baseLatency*1000)+", output "+num(c?.outputLatency*1000),
+            "Buffer hint "+(a?.latencySelection?.selected||"n/a")+
+              (a?.latencySelection?.candidateBase!=null?
+                " (interactive "+num(a.latencySelection.originalBase*1000)+
+                ", 20ms "+num(a.latencySelection.candidateBase*1000)+")":""),
             "Music queue "+num(s?.queuedAheadMs)+" / output gaps "+(s?.underruns??"n/a"),
             "Direct effects "+(a?.feedback?.played||0)];
         if(row)lines.push(row.screen+": "+row.sound,"Route: "+row.route,
@@ -275,6 +279,34 @@ document.addEventListener("keyup",e=>{
 window.addEventListener("blur",()=>shellKeys.clear());
 document.addEventListener("fullscreenchange",focusGame);
 window.addEventListener("resize",paintBoot);
+function selectBrowserAudioContext(Audio){
+    const requested=new URLSearchParams(location.search).get("audio-latency");
+    const base=c=>Number.isFinite(c.baseLatency)&&c.baseLatency>0?c.baseLatency:null;
+    const discard=c=>{try{c.close().catch(()=>{});}catch(_){}};
+    let context,selected="interactive",candidateBase=null,originalBase=null;
+    if(requested==="exact"){
+        try{context=new Audio({latencyHint:.02});selected="20ms (forced)";}catch(_){}
+    }
+    if(!context){
+        context=new Audio({latencyHint:"interactive"});
+        originalBase=base(context);
+        if(requested!=="interactive"&&originalBase>=.080){
+            let candidate;
+            try{
+                candidate=new Audio({latencyHint:.02,sampleRate:context.sampleRate});
+                candidateBase=base(candidate);
+                // Only select a meaningfully smaller, compatible buffer.
+                // Some Android devices cannot honor a smaller hint.
+                if(candidateBase!==null&&candidateBase+.005<originalBase&&
+                    candidate.sampleRate===context.sampleRate&&
+                    (!context.audioWorklet||candidate.audioWorklet)){
+                    discard(context);context=candidate;selected="20ms";candidate=null;
+                }
+            }catch(_){}finally{if(candidate)discard(candidate);}
+        }
+    }
+    return {context,report:{selected,originalBase,candidateBase,base:base(context)}};
+}
 function openitgPCMProcessor(){
     class OpenITGPCM extends AudioWorkletProcessor {
         constructor(options){
@@ -353,7 +385,7 @@ async function installAudioWorklet(state,memory,control,pcm,capacity){
     Atomics.store(c,0,1);
 }
 var Module={
-    installAudioWorklet,
+    installAudioWorklet,selectBrowserAudioContext,
     canvas,gameScreen:"",
     print:(...args)=>writeLog(false,args),printErr:(...args)=>writeLog(true,args),
     setStatus:text=>{if(!stopped){status.textContent=text||"Initializing game";if(!presented)paintBoot();}},

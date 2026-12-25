@@ -18,7 +18,7 @@
 namespace {
 enum { MODE, READ_FRAME, WRITE_FRAME, CLOCK_READY, PRIMED, MISSING, GAPS,
        NONZERO, CONSUMED, OUTPUT_DELAY, GAMEPLAY, GAME_MISSING, GAME_GAPS,
-       QUEUED, SOURCE_GAPS, CONTROL_WORDS=16 };
+       QUEUED, SOURCE_GAPS, BASE_BUFFER, CONTROL_WORDS=16 };
 // Ring capacity does not set latency; leave room for recovery at high sample rates.
 const unsigned PCM_CAPACITY = 32768;
 alignas(4) int32_t pcmControl[CONTROL_WORDS];
@@ -31,8 +31,15 @@ EM_JS(int, OpenBrowserAudio, (int32_t *control, int16_t *pcm, unsigned capacity)
     try {
         const Audio = globalThis.AudioContext || globalThis.webkitAudioContext;
         if (!Audio) return 0;
-        const context = new Audio({latencyHint: "interactive"});
-        const state = {context, nodes: new Set(), lastOutput: 0};
+        // Some devices report a very large interactive callback. Numeric
+        // latency hints can select a smaller hardware buffer where supported.
+        // Compare before unlocking/starting the mixer; never switch clocks
+        // mid-song, and don't disturb devices with normal buffer sizes.
+        const selection = Module.selectBrowserAudioContext ?
+            Module.selectBrowserAudioContext(Audio) :
+            {context:new Audio({latencyHint:"interactive"}),report:{selected:"interactive"}};
+        const context = selection.context;
+        const state = {context, latencySelection:selection.report, nodes: new Set(), lastOutput: 0};
         state.unlock = () => {
             if (context.state === "suspended") context.resume().catch(console.warn);
         };
@@ -42,6 +49,9 @@ EM_JS(int, OpenBrowserAudio, (int32_t *control, int16_t *pcm, unsigned capacity)
         const memory = HEAPU8.buffer;
         const shared = new Int32Array(memory, control, 16);
         state.control = shared;
+        // A callback may render its entire hardware buffer in one burst.
+        const baseFrames=Math.ceil((context.baseLatency||0)*context.sampleRate);
+        Atomics.store(shared,15,Number.isFinite(baseFrames)?Math.max(0,Math.min(capacity-512,baseFrames)):0);
         state.backend = "pending";
         const fallback = error => {
             if (state.closed) return;
@@ -256,7 +266,7 @@ private:
         uint32_t previous = 0;
         bool started = false;
         int16_t samples[512*2];
-        BrowserAudioWriteahead writeahead(m_rate, PCM_CAPACITY-512);
+        BrowserAudioWriteahead writeahead(m_rate, PCM_CAPACITY-512, LoadControl(BASE_BUFFER));
         while (!m_stop.load()) {
             if (LoadControl(MODE)!=1 || !LoadControl(CLOCK_READY)) {
                 usleep(10000);
