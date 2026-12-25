@@ -82,6 +82,8 @@ private:
 	std::atomic<bool> m_browserDecoderExited;
 	bool m_browserStartPending;
 	bool m_browserRetirementQueued;
+	bool m_browserIdleStopping;
+	double m_browserLastUseMs;
 	void BrowserTryStartThread();
 #else
 	State m_State;

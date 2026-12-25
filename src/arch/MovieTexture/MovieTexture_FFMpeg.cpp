@@ -26,9 +26,11 @@
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
-// Main-thread owned admission counter includes active and retiring workers.
-// Excess movies retain their first frame until a worker slot is free.
-static const unsigned BROWSER_MOVIE_WORKERS = 8;
+// The Emscripten pthread pool has eight slots, shared with the audio
+// mixer/decoder and other engine workers. Never occupy them all with movie
+// decoders, and never reserve a worker just to hold an inactive first frame.
+static const unsigned BROWSER_MOVIE_WORKERS = 4;
+static const double BROWSER_MOVIE_IDLE_MS = 1500;
 static unsigned g_browserMovieWorkers = 0;
 EM_JS(void, BrowserMovieWorkerEvent, (int event, unsigned active, const char* filename, int queued), {
     const perf=globalThis.openitgPerformance;
@@ -86,6 +88,8 @@ MovieTexture_FFMpeg::MovieTexture_FFMpeg( RageTextureID ID ):
 	m_browserDecoderExited = true;
 	m_browserStartPending = false;
 	m_browserRetirementQueued = false;
+	m_browserIdleStopping = false;
+	m_browserLastUseMs = -1;
 #endif
 	m_img = NULL;
 	m_ImageWaiting = FRAME_NONE;
@@ -464,10 +468,29 @@ void MovieTexture_FFMpeg::DecoderThread()
 void MovieTexture_FFMpeg::Update(float fDeltaTime)
 {
 #ifdef __EMSCRIPTEN__
-    if(m_browserStartPending) {
-        BrowserTryStartThread();
-        if(m_browserStartPending) return;
+    // Every registered texture gets Update(), including all the movies
+    // preloaded for later beats. Only DecodeSeconds() admits an active
+    // movie; an inactive texture must not monopolize a worker indefinitely.
+    if(m_browserIdleStopping) {
+        if(!m_browserDecoderExited.load() || !m_DecoderThread.TryWait()) return;
+        ASSERT(g_browserMovieWorkers > 0);
+        --g_browserMovieWorkers;
+        BrowserMovieWorkerEvent(2,g_browserMovieWorkers,GetID().filename.c_str(),0);
+        // No worker owns the decoded frame or semaphore now.
+        m_ImageWaiting = FRAME_NONE;
+        while(m_BufferFinished.TryWait()) {}
+        m_State = DECODER_RUNNING;
+        m_browserIdleStopping = false;
+        m_browserStartPending = true;
     }
+    if(m_DecoderThread.IsCreated() && m_browserLastUseMs >= 0 &&
+       emscripten_get_now()-m_browserLastUseMs > BROWSER_MOVIE_IDLE_MS) {
+        m_browserIdleStopping = true;
+        m_State.store(DECODER_QUIT);
+        m_BufferFinished.Post();
+        return;
+    }
+    if(m_browserStartPending) return;
 #endif
 	/* We might need to decode more than one frame per update.  However, there
 	 * have been bugs in ffmpeg that cause it to not handle EOF properly, which
@@ -543,8 +566,9 @@ void MovieTexture_FFMpeg::StartThread()
 	if( m_bThreaded )
 	{
 #ifdef __EMSCRIPTEN__
+		// First frame is ready. Defer thread admission until this sprite
+		// actually advances its presentation clock (not during preload).
 		m_browserStartPending = true;
-        BrowserTryStartThread();
 #else
 		m_DecoderThread.Create( DecoderThread_start, this );
 #endif
@@ -554,7 +578,8 @@ void MovieTexture_FFMpeg::StartThread()
 #ifdef __EMSCRIPTEN__
 void MovieTexture_FFMpeg::BrowserTryStartThread()
 {
-    if(!m_browserStartPending || g_browserMovieWorkers >= BROWSER_MOVIE_WORKERS) return;
+    if(!m_browserStartPending || m_browserIdleStopping ||
+       g_browserMovieWorkers >= BROWSER_MOVIE_WORKERS) return;
     m_browserStartPending = false;
     m_browserDecoderExited.store(false);
     ++g_browserMovieWorkers;
@@ -577,8 +602,8 @@ bool MovieTexture_FFMpeg::BrowserRetireReady()
 bool MovieTexture_FFMpeg::BrowserBeginRetire()
 {
 	if (!m_DecoderThread.IsCreated()) return false;
-	m_State.store(DECODER_QUIT);
-	m_BufferFinished.Post();
+	if(m_State.exchange(DECODER_QUIT) != DECODER_QUIT)
+		m_BufferFinished.Post();
 	// The worker owns CPU frame data, never the GL texture handle.
 	if (m_uTexHandle) { DISPLAY->DeleteTexture(m_uTexHandle); m_uTexHandle = 0; }
 	m_browserRetirementQueued=true;
@@ -620,7 +645,12 @@ void MovieTexture_FFMpeg::StopThread()
 
 void MovieTexture_FFMpeg::SetPosition( float fSeconds )
 {
+#ifdef __EMSCRIPTEN__
+    // A sprite may regain focus while its idle worker is being reaped.
+    ASSERT( !m_browserRetirementQueued );
+#else
     ASSERT( m_State != DECODER_QUIT );
+#endif
 
 	/* We can reset to 0, but I don't think this API supports fast seeking
 	 * yet.  I don't think we ever actually seek except to 0 right now,
@@ -642,6 +672,10 @@ void MovieTexture_FFMpeg::DecodeSeconds( float fSeconds )
 	const float delta=fSeconds*float(m_Rate);
 	float old=m_Clock.load();
 	while(!m_Clock.compare_exchange_weak(old,old+delta)){}
+	if(fSeconds > 0) {
+		m_browserLastUseMs = emscripten_get_now();
+		BrowserTryStartThread();
+	}
 #else
 	m_Clock += fSeconds * m_Rate;
 #endif

@@ -1,5 +1,6 @@
 """Repeatable black-box playtest of the actual public GitHub Pages deployment."""
 import argparse
+import faulthandler
 import json
 from pathlib import Path
 import time
@@ -22,7 +23,15 @@ def run(url, output, skip_frame_pacing_gates=False):
             "--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle",
             "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         page = browser.new_page(viewport={"width": 1280, "height": 960})
-        page.on("console", lambda m: records.append({"type": m.type, "text": m.text}))
+        def on_console(m):
+            records.append({"type": m.type, "text": m.text})
+            if m.type == "error" or any(term in m.text for term in
+                ("Browser video decoder:", "Browser movie retirement queued:",
+                 "pthread_create", "MovieTexture_FFMpeg::MovieTexture_FFMpeg(")):
+                # Preserve the last native stage if a blocked browser cannot
+                # finish the normal evidence writer.
+                print(m.text, flush=True)
+        page.on("console", on_console)
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("response", lambda r: responses.append({
             "url": r.url, "status": r.status,
@@ -68,6 +77,7 @@ def run(url, output, skip_frame_pacing_gates=False):
                 (await (await fetch('./api/manifest')).json()).filter(r => r[0] === 'state').map(r => r[1])""")
             assert any(n.startswith("Data/") for n in result["state"]), "No saved native data"
             picture("title")
+            print("Repository playtest: title ready", flush=True)
             # Exercise the native menu, not a synthetic HTML representation.
             page.locator("#canvas").focus()
             key("Enter")
@@ -100,11 +110,13 @@ def run(url, output, skip_frame_pacing_gates=False):
                            "Now U Do-banner.png" in m["text"] for m in records), "Uploaded banner was not uploaded to WebGL"
                 result["uploaded_banner_ready"] = True
             picture("song-select")
+            print("Repository playtest: selected song; starting gameplay", flush=True)
             # Start once; repeated Start after asynchronous acceptance opens
             # player options rather than confirming the same song.
             page.wait_for_function("() => window.openitgSongChoice && !openitgSongChoice.transitioning && !openitgSongChoice.pending && !openitgSongChoice.chosen",timeout=60000)
             page.keyboard.press("Enter",delay=80)
             wait_screen("ScreenGameplay", 90000)
+            print("Repository playtest: gameplay entered", flush=True)
             page.wait_for_function("() => openitgDiagnostics.music > 0.3", timeout=30000)
             result["playing_song"] = diagnostic().get("songDir", "").lstrip("/")
             if result.get("selected_song"):
@@ -131,6 +143,15 @@ def run(url, output, skip_frame_pacing_gates=False):
             picture("gameplay")
             result["performance"] = page.evaluate("() => window.openitgPerformance || null")
             g=result["performance"]["gameplay"]
+            # The imported library restores many previously missing movie
+            # references in the real chart. Its background actors must not
+            # reserve all of the shared pthread pool during song setup.
+            movies=result["performance"].get("movieWorkers")
+            if movies:
+                assert movies["peak"] <= 4, movies
+                assert movies["blockingJoins"] == 0, movies
+                assert movies["active"] == movies["started"]-movies["joined"], movies
+            print("Repository playtest: sustained gameplay verified", flush=True)
             result["frame_acceptance"]={"fps":1000*g["frames"]/g["elapsedMs"],
                 "over50_fraction":g["over50ms"]/g["frames"],"max_ms":g["maxGapMs"]}
             after=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),heap:Module.HEAPU8.buffer.byteLength})")
@@ -218,6 +239,10 @@ if __name__ == "__main__":
     parser.add_argument("--skip-frame-pacing-gates", action="store_true",
                         help="Record frame-pacing metrics without enforcing performance thresholds")
     args = parser.parse_args()
+    # Playwright's synchronous evaluate can wait forever if the browser
+    # main thread deadlocks. Fail within six minutes, with a Python stack
+    # and the last printed native stage, rather than consuming the job.
+    faulthandler.dump_traceback_later(360, exit=True)
     if args.site:
         site=args.site.resolve()
         assert (site/"index.html").is_file(),site
@@ -229,3 +254,4 @@ if __name__ == "__main__":
                 server.shutdown()
                 thread.join(timeout=5)
     else:run(args.url, args.output,args.skip_frame_pacing_gates)
+    faulthandler.cancel_dump_traceback_later()

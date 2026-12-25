@@ -422,6 +422,11 @@ BackgroundDef BackgroundImpl::Layer::CreateRandomBGA( const Song *pSong, const C
 void BackgroundImpl::LoadFromRandom( float fFirstBeat, float fEndBeat, const BackgroundChange &change )
 {
 	const TimingData &timing = m_pSong->m_Timing;
+	// A trailing random marker used to pass FLT_MAX into this loop.
+	// That can both overflow BeatToNoteRow and stop float increments
+	// making progress. No background segment is needed after the song.
+	fEndBeat = min(fEndBeat, m_pSong->m_fLastBeat);
+	if(!(fFirstBeat < fEndBeat)) return;
 
 	// change BG every 4 bars
 	for( float f=fFirstBeat; f<fEndBeat; f+=BEATS_PER_MEASURE*4 )
