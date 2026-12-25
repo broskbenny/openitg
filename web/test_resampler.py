@@ -18,6 +18,10 @@ SOURCES = (
     "RageSoundReader_Resample_Good.h",
     "RageSoundReader.h",
     "RageSoundReader_Resample.h",
+    "RageSoundReader_Resample_Fast.cpp",
+    "RageSoundReader_Resample_Fast.h",
+    "RageSoundResampler.cpp",
+    "RageSoundResampler.h",
     "libresample/include/libresample.h",
     "libresample/src/resample.c",
     "libresample/src/resample_defs.h",
@@ -71,7 +75,6 @@ class ResamplerRegressionTest(unittest.TestCase):
             for name, content in (
                 ("global.h", GLOBAL),
                 ("RageUtil.h", UTIL),
-                ("RageSoundResampler.h", "#pragma once\n"),
                 ("libresample/src/config.h", "#define HAVE_INTTYPES_H 1\n"),
             ):
                 (tmp / name).write_text(content, encoding="utf-8")
@@ -91,6 +94,17 @@ class ResamplerRegressionTest(unittest.TestCase):
             result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             print(result.stdout.strip())
+            fast_executable = tmp / "fast_resampler_regression"
+            subprocess.run(cxx + flags + link_flags + [
+                "-std=c++11", "-I", str(tmp),
+                str(tmp / "RageSoundResampler.cpp"),
+                str(tmp / "RageSoundReader_Resample_Fast.cpp"),
+                str(ROOT / "web/fast_resampler_regression.cpp"),
+                "-o", str(fast_executable),
+            ], check=True, timeout=60)
+            fast = subprocess.run([str(fast_executable)], capture_output=True, text=True, timeout=20)
+            self.assertEqual(fast.returncode, 0, fast.stdout + fast.stderr)
+            print(fast.stdout.strip())
 
 
 if __name__ == "__main__":

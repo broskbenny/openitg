@@ -16,7 +16,7 @@ class RageSoundReader_Resample_Fast: public RageSoundReader_Resample
 
 	SoundReader *source;
 
-	mutable RageSoundResampler resamp;
+	RageSoundResampler resamp;
 
 public:
 	/* We own source. */

@@ -14,6 +14,7 @@ void RageSoundReader_Resample_Fast::Open(SoundReader *source_)
 
 	samplerate = source->GetSampleRate();
 	resamp.SetInputSampleRate(samplerate);
+	resamp.SetOutputSampleRate(samplerate);
 	resamp.SetChannels( source->GetNumChannels() );
 }
 
@@ -31,13 +32,11 @@ void RageSoundReader_Resample_Fast::SetSampleRate(int hz)
 
 int RageSoundReader_Resample_Fast::GetLength() const
 {
-	resamp.reset();
 	return source->GetLength();
 }
 
 int RageSoundReader_Resample_Fast::GetLength_Fast() const
 {
-	resamp.reset();
 	return source->GetLength_Fast();
 }
 
@@ -56,6 +55,8 @@ static const int BUFSIZE = 1024*16;
 
 int RageSoundReader_Resample_Fast::Read(char *buf, unsigned len)
 {
+	const unsigned frame_bytes = sizeof(int16_t)*GetNumChannels();
+	len -= len % frame_bytes;
 	int bytes_read = 0;
 	while(len)
 	{
@@ -70,9 +71,10 @@ int RageSoundReader_Resample_Fast::Read(char *buf, unsigned len)
 
 		if(size == 0)
 		{
-			static char buf[BUFSIZE];
+			/* Each reader needs independent, sample-aligned scratch space. */
+			int16_t input[BUFSIZE/sizeof(int16_t)];
 
-			int cnt = source->Read(buf, sizeof(buf));
+			int cnt = source->Read(reinterpret_cast<char *>(input), sizeof(input));
 
 			if(cnt == -1)
 			{
@@ -82,7 +84,7 @@ int RageSoundReader_Resample_Fast::Read(char *buf, unsigned len)
 			if(cnt == 0)
 				resamp.eof();
 			else
-				resamp.write(buf, cnt);
+				resamp.write(input, cnt);
 		}
 	}
 

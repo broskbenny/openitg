@@ -8,7 +8,8 @@
  * one.  I'll optimize it if it becomes an issue.
  */
 
-RageSoundResampler::RageSoundResampler()
+RageSoundResampler::RageSoundResampler():
+	InputRate(0), OutputRate(0), Channels(2)
 {
 	reset();
 }
@@ -17,10 +18,9 @@ void RageSoundResampler::reset()
 {
 	at_eof = false;
 	memset(prev, 0, sizeof(prev));
-	memset(t, 0, sizeof(t));
+	t = 0.0f;
 	outbuf.clear();
 	ipos = 0;
-	Channels = 2;
 }
 
 
@@ -68,18 +68,20 @@ void RageSoundResampler::write(const void *data_, int bytes)
 	const float div = float(InputRate) / OutputRate;
 	for(unsigned f = 0; f < frames; ++f)
 	{
-		for(int c = 0; c < Channels; ++c)
+		/* Emit one complete interleaved output frame per interpolation step. */
+		while(t < 1.0f)
 		{
-			while(t[c] < 1.0f)
+			for(int c = 0; c < Channels; ++c)
 			{
-				int16_t s = int16_t(prev[c]*(1-t[c]) + data[c]*t[c]);
+				int16_t s = int16_t(prev[c]*(1-t) + data[c]*t);
 				outbuf.push_back(s);
-				t[c] += div;
 			}
-
-			t[c] -= 1;
-			prev[c] = data[c];
+			t += div;
 		}
+
+		t -= 1;
+		for(int c = 0; c < Channels; ++c)
+			prev[c] = data[c];
 
 		ipos++;
 		data += Channels;
@@ -123,6 +125,8 @@ int RageSoundResampler::read(void *data, size_t bytes)
 
 	// Fill as much as we have. 
 	int Avail = min(outbuf.size()*sizeof(int16_t), bytes);
+	if( !Avail )
+		return 0;
 	memcpy(data, &outbuf[0], Avail);
 	outbuf.erase(outbuf.begin(), outbuf.begin() + Avail/sizeof(int16_t));
 	return Avail;

@@ -14,7 +14,7 @@ class RageSoundResampler
 	bool at_eof;
 	int ipos;
 
-	float t[MAX_CHANNELS];
+	float t;
 
 public:
 	RageSoundResampler();
