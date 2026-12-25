@@ -749,7 +749,8 @@ def check_course_scores(engine, presses, intermediate):
     return checks
 
 
-def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates=False):
+def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates=False,
+                 skip_warm_gameplay=False):
     """Test the exact HTTPS Pages release, not a local imitation of it.
 
     A fresh browser context keeps profile and service-worker state isolated
@@ -1007,10 +1008,28 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             assert page.evaluate("() => crossOriginIsolated && openitgEngineDownload.verified")
             assert page.evaluate("() => openitgPages.manifest.version")==expected["demo-manifest.json"]["version"]
             page.locator("#canvas").screenshot(path=str(output/"native-warm-title.png"))
-            # Repeat real navigation, chart inputs and evaluation in the
-            # same browser context after reload; do not stop at title.
+            # Routine deploys already played a complete chart cold. Warm
+            # reload still proves real native input and catalog readiness;
+            # keep the second complete chart for the extended test.
             warm=result["warm"]={}
-            play_round(warm,output/"warm",start,False)
+            if skip_warm_gameplay:
+                assert expected_songs is None, "Stress tests require full cold and warm routes"
+                page.wait_for_function("() => window.openitgMenuState?.screen==='ScreenTitleMenu' && openitgMenuState.ready",timeout=60000)
+                page.keyboard.press("Enter",delay=80)
+                page.wait_for_function("() => window.openitgMenuAccepted?.screen==='ScreenTitleMenu'",timeout=15000)
+                warm["title_acceptance"]=page.evaluate("() => openitgMenuAccepted")
+                page.wait_for_function("() => Module.gameScreen==='ScreenSelectStyle2'",timeout=60000)
+                page.wait_for_function("() => openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.ready",timeout=60000)
+                choice=page.evaluate("() => openitgMenuState.choice")
+                page.keyboard.press("ArrowRight",delay=80)
+                page.wait_for_function("choice => openitgMenuState.choice!==choice",arg=choice,timeout=15000)
+                page.keyboard.press("Enter",delay=80)
+                page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
+                assert page.evaluate("() => Module.libraryReady === true && openitgDiagnostics.players.every(Boolean)")
+                warm["library_ready_ms"]=page.evaluate("() => openitgPerformance.startup.libraryReadyMs")
+                result["warm_gameplay_skipped"]=True
+            else:
+                play_round(warm,output/"warm",start,False)
             result["warm_library_ms"]=warm["library_ready_ms"]
             result["warm_transfers"]=transfer_summary(offset)
             if expected_songs is not None:
@@ -1354,14 +1373,19 @@ if __name__ == "__main__":
     parser.add_argument("--multi-media",action="store_true",help="Verify concurrent native PCM and looping external movie")
     parser.add_argument("--skip-frame-pacing-gates",action="store_true",
                         help="Record frame-pacing metrics without enforcing performance thresholds")
+    parser.add_argument("--skip-warm-gameplay",action="store_true",
+                        help="After a complete deployed cold route, check warm native startup, input and library readiness")
     args = parser.parse_args()
+    if args.skip_warm_gameplay and (not args.deployed_url or args.large_library or args.course or args.oversized or args.multi_media):
+        parser.error("--skip-warm-gameplay requires the normal deployed release verification")
     if args.course:
         run_course(args.site,args.output,args.skip_frame_pacing_gates)
     elif args.large_library:
         run_large_library(args.site,args.output,args.skip_frame_pacing_gates)
     elif args.deployed_url:
         run_deployed(args.site,args.output,args.deployed_url,
-                     skip_frame_pacing_gates=args.skip_frame_pacing_gates)
+                     skip_frame_pacing_gates=args.skip_frame_pacing_gates,
+                     skip_warm_gameplay=args.skip_warm_gameplay)
     else:
         run(args.site, args.output, oversized=args.oversized or args.multi_media,
             multi_media=args.multi_media,skip_frame_pacing_gates=args.skip_frame_pacing_gates)
