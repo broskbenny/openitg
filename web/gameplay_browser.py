@@ -228,6 +228,14 @@ def run(build, content, output, audio_format, restart, launcher=None):
     with tempfile.TemporaryDirectory(prefix="openitg play ") as tmp:
         tmp = Path(tmp)
         fixture(content, tmp / "content", audio_format)
+        # Test-only PCM click. Never replace the public game's theme assets.
+        sounds = tmp / "content" / "Themes" / "default" / "Sounds"
+        for original in sounds.glob("ScreenTitleMenu change.*"):
+            original.unlink()
+        with wave.open(str(sounds / "ScreenTitleMenu change.wav"), "wb") as w:
+            w.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            w.writeframes(array.array("h", (int(9000 * math.sin(2 * math.pi * 880 * i / 44100)
+                * (1-i/2205)) for i in range(2205))).tobytes())
         result["audio_format"] = audio_format
         state = tmp / "state"
         result["platform"] = os.name
@@ -305,6 +313,22 @@ def run(build, content, output, audio_format, restart, launcher=None):
                         result["font_checks"] = True
                         assert not any("WebGL: INVALID_ENUM" in m["text"] for m in records), "Unsupported WebGL enum during startup"
                         picture("title")
+                        # Native accepted menu movement must schedule the
+                        # predecoded one-shot separately from the music ring.
+                        page.locator("canvas#canvas").click(position={"x":100,"y":100})
+                        page.wait_for_function("() => openitgAudio?.context.state==='running'")
+                        page.wait_for_function("() => openitgMenuState?.ready")
+                        before = page.evaluate("() => openitgAudio.feedback?.played || 0")
+                        choice = page.evaluate("() => openitgMenuState.choice")
+                        page.keyboard.press("ArrowDown", delay=80)
+                        page.wait_for_function("choice => openitgMenuState.choice!==choice", arg=choice)
+                        page.wait_for_function("n => openitgAudio.feedback?.played===n+1", arg=before)
+                        result["immediate_menu_feedback"] = page.evaluate("() => openitgAudio.feedback.last")
+                        assert result["immediate_menu_feedback"]["nonzero"] > 0, result
+                        assert result["immediate_menu_feedback"]["frames"] > 0, result
+                        page.keyboard.press("ArrowUp", delay=80)
+                        page.wait_for_function("choice => openitgMenuState.choice===choice", arg=choice)
+                        page.wait_for_function("n => openitgAudio.feedback?.played===n+2", arg=before)
                         key("Enter")
                         wait_screen("ScreenSelectStyle2")
                         key("ArrowRight")

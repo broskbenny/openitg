@@ -30,6 +30,10 @@
 
 #include "RageSoundReader_Preload.h"
 #include "RageSoundReader_FileReader.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#include <emscripten/threading.h>
+#endif
 
 const int channels = 2;
 const int framesize = 2 * channels; /* 16-bit */
@@ -672,6 +676,101 @@ RageSound *RageSound::Play( const RageSoundParams *pParams )
 	}
 
 	return SOUNDMAN->PlaySound( *this, pParams );
+}
+
+#ifdef __EMSCRIPTEN__
+// Use the same AudioContext as the music worklet. A complete decoded
+// one-shot is scheduled once; the browser renders it independently of
+// both native mixer writeahead and subsequent game/worker scheduling.
+EM_JS(int, BrowserPlayImmediateFeedback, (const char *pcm, int frames, int channels, int rate, float volume), {
+    const state=globalThis.openitgAudio;
+    if(!state || state.closed || !state.nodes ||
+       !["worklet","scheduled"].includes(state.backend) ||
+       state.context.state!=="running" ||
+       !Number.isFinite(volume) || volume<0 ||
+       (channels!==1 && channels!==2) || frames<=0 ||
+       frames*channels*2>256*1024)return 0;
+    const c=state.context;
+    if(rate!==c.sampleRate)return 0;
+    // Keep rapid key repeats bounded. The fallback retains the game's
+    // original sound rather than silently dropping an accepted action.
+    const active=state.feedbackNodes||(state.feedbackNodes=new Set());
+    if(active.size>=32)return 0;
+    let node,gain;
+    try {
+        const buffer=c.createBuffer(2,frames,rate);
+        const left=buffer.getChannelData(0),right=buffer.getChannelData(1);
+        // Preloaded bytes are not guaranteed to be int16-aligned.
+        const view=new DataView(HEAPU8.buffer,pcm>>>0,frames*channels*2);
+        let nonzero=0;
+        for(let i=0;i<frames;i++){
+            const l=view.getInt16(i*channels*2,true);
+            const r=channels===2?view.getInt16(i*4+2,true):l;
+            left[i]=l/32768;right[i]=r/32768;
+            if(l||r)nonzero++;
+        }
+        node=c.createBufferSource();
+        node.buffer=buffer;
+        gain=c.createGain();
+        // Preserve the native mixer's 1/256 volume resolution.
+        gain.gain.value=Math.trunc(256*volume)/256;
+        node.connect(gain);gain.connect(c.destination);
+        const cleanup=()=>{
+            active.delete(node);state.nodes.delete(node);
+            node.disconnect();gain.disconnect();
+        };
+        node.onended=cleanup;
+        active.add(node);state.nodes.add(node);
+        const startedAt=c.currentTime;
+        node.start();
+        // A diagnostic failure cannot cause the same sound to play twice.
+        try {
+            const f=state.feedback||(state.feedback={played:0});
+            f.played++;
+            f.last={frames,nonzero,startedAt,stamp:performance.now(),
+                    queuedAheadMs:state.snapshot?state.snapshot().queuedAheadMs:null};
+        } catch(_) {}
+        return 1;
+    } catch(e) {
+        if(node){active.delete(node);state.nodes.delete(node);try{node.disconnect();}catch(_){}}
+        if(gain){try{gain.disconnect();}catch(_){}}
+        return 0;
+    }
+});
+#endif
+
+bool RageSound::LoadFeedback( CString path )
+{
+#ifdef __EMSCRIPTEN__
+    return Load(path,true);
+#else
+    return Load(path);
+#endif
+}
+
+void RageSound::PlayFeedback( const RageSoundParams *params, bool copy )
+{
+#ifdef __EMSCRIPTEN__
+    const RageSoundParams &p=params?*params:m_Param;
+    // Never use this path for a timed, looped, faded, speed-adjusted,
+    // positional or otherwise stateful sound. No file I/O or decode here.
+    if(emscripten_is_main_browser_thread() && !IsPlaying() &&
+       p.StartTime.IsZero() && p.m_StartSecond==0 && p.m_LengthSeconds==-1 &&
+       p.m_FadeLength==0 && p.m_Balance==0 && !p.AccurateSync &&
+       p.speed_input_samples==p.speed_output_samples &&
+       (p.StopMode==RageSoundParams::M_STOP ||
+        (p.StopMode==RageSoundParams::M_AUTO && m_sFilePath.find("loop")==CString::npos))) {
+        const auto *preloaded=dynamic_cast<const RageSoundReader_Preload *>(m_pSource);
+        int frames=0;
+        const char *pcm=preloaded?preloaded->FeedbackPCM(frames):NULL;
+        float volume=p.m_Volume==-1?SOUNDMAN->GetMixVolume():p.m_Volume;
+        if(p.m_bIsCriticalSound)volume=PREFSMAN->GetSoundVolume();
+        if(pcm && BrowserPlayImmediateFeedback(pcm,frames,preloaded->GetNumChannels(),
+                                               preloaded->GetSampleRate(),volume))return;
+    }
+#endif
+    if(copy)SOUNDMAN->PlayCopyOfSound(*this,params);
+    else Play(params);
 }
 
 void RageSound::Stop()

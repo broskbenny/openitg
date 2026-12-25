@@ -212,7 +212,7 @@ void ScreenSelectMaster::Init()
 	
 	m_soundChange.Load( THEME->GetPathS(m_sName,"change"), true );
 	m_soundDifficult.Load( ANNOUNCER->GetPathTo("select difficulty challenge") );
-	m_soundStart.Load( THEME->GetPathS(m_sName,"start") );
+	m_soundStart.LoadFeedback( THEME->GetPathS(m_sName,"start") );
 
 	// init m_Next order info
 	FOREACH_MenuDir( dir )
@@ -438,7 +438,7 @@ void ScreenSelectMaster::MenuLeft( PlayerNumber pn, const InputEventType type )
 		return;
 	if( Move(pn, MENU_DIR_LEFT) )
 	{
-		m_soundChange.Play();
+		m_soundChange.PlayFeedback();
 		MESSAGEMAN->Broadcast( (Message)(MESSAGE_MENU_LEFT_P1+pn) );
 	}
 }
@@ -453,7 +453,7 @@ void ScreenSelectMaster::MenuRight( PlayerNumber pn, const InputEventType type )
 		return;
 	if( Move(pn, MENU_DIR_RIGHT) )
 	{
-		m_soundChange.Play();
+		m_soundChange.PlayFeedback();
 		MESSAGEMAN->Broadcast( (Message)(MESSAGE_MENU_RIGHT_P1+pn) );
 	}
 }
@@ -468,7 +468,7 @@ void ScreenSelectMaster::MenuUp( PlayerNumber pn, const InputEventType type )
 		return;
 	if( Move(pn, MENU_DIR_UP) )
 	{
-		m_soundChange.Play();
+		m_soundChange.PlayFeedback();
 		MESSAGEMAN->Broadcast( (Message)(MESSAGE_MENU_UP_P1+pn) );
 	}
 }
@@ -483,7 +483,7 @@ void ScreenSelectMaster::MenuDown( PlayerNumber pn, const InputEventType type )
 		return;
 	if( Move(pn, MENU_DIR_DOWN) )
 	{
-		m_soundChange.Play();
+		m_soundChange.PlayFeedback();
 		MESSAGEMAN->Broadcast( (Message)(MESSAGE_MENU_DOWN_P1+pn) );
 	}
 }
@@ -746,7 +746,7 @@ void ScreenSelectMaster::MenuStart( PlayerNumber pn )
 	
 	/* Play a copy of the sound, so it'll finish playing even if we leave the screen immediately. */
 	if( mc.m_sSoundPath.empty() )
-		SOUNDMAN->PlayCopyOfSound( m_soundStart );
+		m_soundStart.PlayFeedback(NULL,true);
 
 	if( mc.m_sScreen.empty() )
 	{

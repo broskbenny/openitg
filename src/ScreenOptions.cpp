@@ -825,9 +825,9 @@ void ScreenOptions::MenuStart( PlayerNumber pn, const InputEventType type )
 		row.SetSelected( pn, iChoiceInRow, bSelected );
 
 		if( bSelected )
-			m_SoundToggleOn.Play();
+			m_SoundToggleOn.PlayFeedback();
 		else
-			m_SoundToggleOff.Play();
+			m_SoundToggleOff.PlayFeedback();
 
 		PositionUnderlines( iCurRow, pn );
 		RefreshIcons( iCurRow, pn );
@@ -989,7 +989,7 @@ void ScreenOptions::ChangeValueInRow( PlayerNumber pn, int iDelta, bool Repeat )
 	OnChange( pn );
 
 	if( m_OptionsNavigation != NAV_THREE_KEY_MENU )
-		m_SoundChangeCol.Play();
+		m_SoundChangeCol.PlayFeedback();
 
 	if( row.GetRowDef().m_bExportOnChange )
 	{
@@ -1064,9 +1064,9 @@ void ScreenOptions::MoveRow( PlayerNumber pn, int dir, bool Repeat )
 	if( changed )
 	{
 		if( dir < 0 )
-			m_SoundPrevRow.Play();
+			m_SoundPrevRow.PlayFeedback();
 		else
-			m_SoundNextRow.Play();
+			m_SoundNextRow.PlayFeedback();
 	}
 }
 

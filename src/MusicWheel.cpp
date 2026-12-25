@@ -97,7 +97,7 @@ void MusicWheel::Load( CString sType )
 	*/
 	
 	/* We play a lot of this one, so precache it. */
-	m_soundChangeSort.Load(		THEME->GetPathS(sType,"sort") );
+	m_soundChangeSort.LoadFeedback(		THEME->GetPathS(sType,"sort") );
 	m_soundExpand.Load(			THEME->GetPathS(sType,"expand"), true );
 
 	m_WheelState = STATE_SELECTING_MUSIC;
@@ -1040,7 +1040,7 @@ void MusicWheel::ChangeMusic(int dist)
 
 	/* If we're moving automatically, don't play this; it'll be called in Update.*/
 	if(!IsMoving())
-		m_soundChangeMusic.Play();
+		m_soundChangeMusic.PlayFeedback();
 }
 
 
@@ -1065,7 +1065,7 @@ bool MusicWheel::ChangeSort( SortOrder new_so )	// return true if change success
 
 	SCREENMAN->PostMessageToTopScreen( SM_SortOrderChanging, 0 );
 
-	m_soundChangeSort.Play();
+	m_soundChangeSort.PlayFeedback();
 
 	TweenOffScreen(true);
 
@@ -1142,7 +1142,7 @@ bool MusicWheel::Select()	// return true if this selection ends the screen
 			else				// already collapsed
 				m_sExpandedSectionName = sThisItemSectionName;	// expand it
 
-			m_soundExpand.Play();
+			m_soundExpand.PlayFeedback();
 
 			SetOpenGroup(m_sExpandedSectionName);
 		}

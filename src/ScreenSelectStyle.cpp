@@ -147,7 +147,7 @@ void ScreenSelectStyle::MenuLeft( PlayerNumber pn )
 
 	BeforeChange();
 	m_iSelection = iSwitchToIndex;
-	m_soundChange.Play();
+	m_soundChange.PlayFeedback();
 	AfterChange();
 }
 
@@ -168,7 +168,7 @@ void ScreenSelectStyle::MenuRight( PlayerNumber pn )
 
 	BeforeChange();
 	m_iSelection = iSwitchToIndex;
-	m_soundChange.Play();
+	m_soundChange.PlayFeedback();
 	AfterChange();
 }
 

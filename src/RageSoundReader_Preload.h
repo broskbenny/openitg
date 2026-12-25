@@ -43,6 +43,16 @@ public:
     // The caller owns source on failure, as with Open().
     bool OpenPreviewRange(SoundReader *source, int startMs, unsigned frames,
                           bool (*wanted)(void *), void *context);
+    // An immediate one-shot uses the immutable, fully decoded source only.
+    // Preview ranges, empty and oversized files must stay in the normal mixer.
+    const char *FeedbackPCM(int &frames) const {
+        frames=0;
+        const auto &pcm=buf.get();
+        if(firstSample || (channels!=1 && channels!=2) || samplerate<=0 ||
+           pcm.empty() || pcm.size()>256u*1024u || pcm.size()%(2*channels))return NULL;
+        frames=int(pcm.size()/(2*channels));
+        return pcm.data();
+    }
 #endif
 	int GetLength() const;
 	int GetLength_Fast() const;

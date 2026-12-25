@@ -122,10 +122,10 @@ void ScreenManager::ThemeChanged()
 	LOG->Trace( "ScreenManager::ThemeChanged" );
 
 	// reload common sounds
-	m_soundStart.Load( THEME->GetPathS("Common","start") );
+	m_soundStart.LoadFeedback( THEME->GetPathS("Common","start") );
 	m_soundCoin.Load( THEME->GetPathS("Common","coin"), true );
-	m_soundInvalid.Load( THEME->GetPathS("Common","invalid") );
-	m_soundScreenshot.Load( THEME->GetPathS("Common","screenshot") );
+	m_soundInvalid.LoadFeedback( THEME->GetPathS("Common","invalid") );
+	m_soundScreenshot.LoadFeedback( THEME->GetPathS("Common","screenshot") );
 
 	// reload overlay screens
 	for( unsigned i=0; i<m_OverlayScreens.size(); i++ )
@@ -830,28 +830,28 @@ void ScreenManager::PlayStartSound()
 {
 	RageSoundParams p;
 	p.m_Volume = PREFSMAN->m_fSoundVolume;
-	m_soundStart.Play( &p );
+	m_soundStart.PlayFeedback( &p );
 }
 
 void ScreenManager::PlayCoinSound()
 {
 	RageSoundParams p;
 	p.m_Volume = PREFSMAN->m_fSoundVolume;
-	m_soundCoin.Play( &p );
+	m_soundCoin.PlayFeedback( &p );
 }
 
 void ScreenManager::PlayInvalidSound()
 {
 	RageSoundParams p;
 	p.m_Volume = PREFSMAN->m_fSoundVolume;
-	m_soundInvalid.Play( &p );
+	m_soundInvalid.PlayFeedback( &p );
 }
 
 void ScreenManager::PlayScreenshotSound()
 {
 	RageSoundParams p;
 	p.m_Volume = PREFSMAN->m_fSoundVolume;
-	m_soundScreenshot.Play( &p );
+	m_soundScreenshot.PlayFeedback( &p );
 }
 
 void ScreenManager::PlaySharedBackgroundOffCommand()

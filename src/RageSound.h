@@ -121,6 +121,11 @@ public:
 	bool Error() const { return !m_sError.empty(); }
 
 	RageSound *Play( const RageSoundParams *params=NULL );
+    // Fire-and-forget feedback, not position-tracked or stoppable. Browser
+    // preloaded one-shots may bypass music writeahead; all other sounds use
+    // the original Play/PlayCopyOfSound path.
+    void PlayFeedback( const RageSoundParams *params=NULL, bool copy=false );
+    bool LoadFeedback( CString sFile );
 	void Stop();
 
 	/* Cleanly pause or unpause the sound.  If the sound wasn't already playing,

@@ -290,14 +290,14 @@ void WheelBase::Update( float fDeltaTime )
 			ChangeMusic(m_Moving);
 
 			if(PREFSMAN->m_iMusicWheelSwitchSpeed < MAX_WHEEL_SOUND_SPEED)
-				m_soundChangeMusic.Play();
+				m_soundChangeMusic.PlayFeedback();
 		}
 
 		if(PREFSMAN->m_iMusicWheelSwitchSpeed >= MAX_WHEEL_SOUND_SPEED &&
 			m_MovingSoundTimer.PeekDeltaTime() >= 1.0f / MAX_WHEEL_SOUND_SPEED)
 		{
 			m_MovingSoundTimer.GetDeltaTime();
-			m_soundChangeMusic.Play();
+			m_soundChangeMusic.PlayFeedback();
 		}
 	}
 	else
@@ -382,7 +382,7 @@ bool WheelBase::Select()	// return true if this selection ends the screen
 				else				// already collapsed
 					m_sExpandedSectionName = sThisItemSectionName;	// expand it
 
-				m_soundExpand.Play();
+				m_soundExpand.PlayFeedback();
 			}
 			return false;
 		default:
@@ -514,7 +514,7 @@ void WheelBase::ChangeMusicUnlessLocked( int n )
 		{
 			int iSign = n/abs(n);
 			m_fLockedWheelVelocity = iSign*LOCKED_INITIAL_VELOCITY;
-			m_soundLocked.Play();
+			m_soundLocked.PlayFeedback();
 		}
 		return;
 	}
@@ -533,7 +533,7 @@ void WheelBase::Move(int n)
 		{
 			int iSign = n/abs(n);
 			m_fLockedWheelVelocity = iSign*LOCKED_INITIAL_VELOCITY;
-			m_soundLocked.Play();
+			m_soundLocked.PlayFeedback();
 		}
 		return;
 	}
@@ -618,7 +618,7 @@ void WheelBase::ChangeMusic(int dist)
 
 	/* If we're moving automatically, don't play this; it'll be called in Update. */
 	if(!IsMoving())
-		m_soundChangeMusic.Play();
+		m_soundChangeMusic.PlayFeedback();
 }
 
 void WheelBase::BuildWheelItemsData( vector<WheelItemBaseData*> &arrayWheelItemDatas )

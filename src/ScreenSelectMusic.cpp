@@ -382,10 +382,10 @@ void ScreenSelectMusic::Init()
 	m_bgNoOptionsOut.Load( THEME->GetPathB(m_sName,"no options out") );
 //	this->AddChild( &m_bgNoOptionsOut ); // drawn on top
 
-	m_soundDifficultyEasier.Load( THEME->GetPathS(m_sName,"difficulty easier") );
-	m_soundDifficultyHarder.Load( THEME->GetPathS(m_sName,"difficulty harder") );
-	m_soundOptionsChange.Load( THEME->GetPathS(m_sName,"options") );
-	m_soundLocked.Load( THEME->GetPathS(m_sName,"locked") );
+	m_soundDifficultyEasier.LoadFeedback( THEME->GetPathS(m_sName,"difficulty easier") );
+	m_soundDifficultyHarder.LoadFeedback( THEME->GetPathS(m_sName,"difficulty harder") );
+	m_soundOptionsChange.LoadFeedback( THEME->GetPathS(m_sName,"options") );
+	m_soundLocked.LoadFeedback( THEME->GetPathS(m_sName,"locked") );
 	m_soundSelectPressed.Load( THEME->GetPathS(m_sName,"select down"), true );
 
 	SOUND->PlayOnceFromDir( ANNOUNCER->GetPathTo( "select music intro" ));
@@ -932,7 +932,7 @@ void ScreenSelectMusic::Input( const DeviceInput& DeviceI, InputEventType type, 
 				if( MODE_MENU_AVAILABLE )
 					m_MusicWheel.ChangeSort( SORT_MODE_MENU );
 				else
-					m_soundLocked.Play();
+					m_soundLocked.PlayFeedback();
 				break;
 			case MENU_BUTTON_SELECT:
 				return; break;
@@ -1056,7 +1056,7 @@ void ScreenSelectMusic::Input( const DeviceInput& DeviceI, InputEventType type, 
 		if( CodeDetector::EnteredEasierDifficulty(GameI.controller) )
 		{
 			if( GAMESTATE->IsExtraStage() || GAMESTATE->IsExtraStage2() )
-				m_soundLocked.Play();
+				m_soundLocked.PlayFeedback();
 			else
 				ChangeDifficulty( pn, -1 );
 			return;
@@ -1064,7 +1064,7 @@ void ScreenSelectMusic::Input( const DeviceInput& DeviceI, InputEventType type, 
 		if( CodeDetector::EnteredHarderDifficulty(GameI.controller) )
 		{
 			if( GAMESTATE->IsExtraStage() || GAMESTATE->IsExtraStage2() )
-				m_soundLocked.Play();
+				m_soundLocked.PlayFeedback();
 			else
 				ChangeDifficulty( pn, +1 );
 			return;
@@ -1074,21 +1074,21 @@ void ScreenSelectMusic::Input( const DeviceInput& DeviceI, InputEventType type, 
 			if( MODE_MENU_AVAILABLE )
 				m_MusicWheel.ChangeSort( SORT_MODE_MENU );
 			else
-				m_soundLocked.Play();
+				m_soundLocked.PlayFeedback();
 			return;
 		}
 		if( CodeDetector::EnteredNextSort(GameI.controller) )
 		{
 			if( GAMESTATE->IsExtraStage() || GAMESTATE->IsExtraStage2() )
 //			if( ( GAMESTATE->IsExtraStage() && !PREFSMAN->m_bPickExtraStage ) || GAMESTATE->IsExtraStage2() )
-				m_soundLocked.Play();
+				m_soundLocked.PlayFeedback();
 			else
 				m_MusicWheel.NextSort();
 			return;
 		}
 		if( !GAMESTATE->IsExtraStage() && !GAMESTATE->IsExtraStage2() && CodeDetector::DetectAndAdjustMusicOptions(GameI.controller) )
 		{
-			m_soundOptionsChange.Play();
+			m_soundOptionsChange.PlayFeedback();
 			UpdateOptionsDisplays();
 			return;
 		}
@@ -1130,7 +1130,7 @@ void ScreenSelectMusic::LoadHelpText()
 	if( m_bSelectIsDown != bSelectIsDown && m_soundSelectPressed.IsLoaded() )
 	{
 		if( bSelectIsDown )
-			m_soundSelectPressed.Play();
+			m_soundSelectPressed.PlayFeedback();
 
 		m_bSelectIsDown = bSelectIsDown;
 		if( bSelectIsDown )
@@ -1159,9 +1159,9 @@ void ScreenSelectMusic::ChangeDifficulty( PlayerNumber pn, int dir )
 			GAMESTATE->ChangePreferredDifficulty( pn, m_vpSteps[ m_iSelection[pn] ]->GetDifficulty() );
 
 			if( dir < 0 )
-				m_soundDifficultyEasier.Play();
+				m_soundDifficultyEasier.PlayFeedback();
 			else
-				m_soundDifficultyHarder.Play();
+				m_soundDifficultyHarder.PlayFeedback();
 
 			vector<PlayerNumber> vpns;
 			FOREACH_HumanPlayer( p )
@@ -1186,9 +1186,9 @@ void ScreenSelectMusic::ChangeDifficulty( PlayerNumber pn, int dir )
 			GAMESTATE->ChangePreferredCourseDifficulty( pn, m_vpTrails[ m_iSelection[pn] ]->m_CourseDifficulty );
 
 			if( dir < 0 )
-				m_soundDifficultyEasier.Play();
+				m_soundDifficultyEasier.PlayFeedback();
 			else
-				m_soundDifficultyHarder.Play();
+				m_soundDifficultyHarder.PlayFeedback();
 
 			vector<PlayerNumber> vpns;
 			FOREACH_HumanPlayer( p )
@@ -1212,9 +1212,9 @@ void ScreenSelectMusic::ChangeDifficulty( PlayerNumber pn, int dir )
 		if( GAMESTATE->ChangePreferredDifficulty( pn, dir ) )
 		{
 			if( dir < 0 )
-				m_soundDifficultyEasier.Play();
+				m_soundDifficultyEasier.PlayFeedback();
 			else
-				m_soundDifficultyHarder.Play();
+				m_soundDifficultyHarder.PlayFeedback();
 
 			vector<PlayerNumber> vpns;
 			FOREACH_HumanPlayer( p )

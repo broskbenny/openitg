@@ -376,9 +376,9 @@ void Player::Update( float fDeltaTime )
 	ActorFrame::Update( fDeltaTime );
 
 	if( m_pPlayerState->m_bAttackBeganThisUpdate )
-		m_soundAttackLaunch.Play();
+		m_soundAttackLaunch.PlayFeedback();
 	if( m_pPlayerState->m_bAttackEndedThisUpdate )
-		m_soundAttackEnding.Play();
+		m_soundAttackEnding.PlayFeedback();
 
 
 	const float fSongBeat = GAMESTATE->m_fSongBeat;
@@ -1033,7 +1033,7 @@ void Player::HandleStep( int col, const RageTimer &tm, bool bHeld )
 		{
 			score = TNS_NONE;	// don't score this as anything
 
-			m_soundAttackLaunch.Play();
+			m_soundAttackLaunch.PlayFeedback();
 
 			// put attack in effect
 			Attack attack(
@@ -1065,9 +1065,9 @@ void Player::HandleStep( int col, const RageTimer &tm, bool bHeld )
 		if( score == TNS_HIT_MINE )
 		{
 			if( tn.bKeysound && tn.iKeysoundIndex < (int) m_vKeysounds.size() )
-				m_vKeysounds[tn.iKeysoundIndex].Play();
+				m_vKeysounds[tn.iKeysoundIndex].PlayFeedback();
 			else
-				m_soundMine.Play();
+				m_soundMine.PlayFeedback();
 
 			if( m_pLifeMeter )
 				m_pLifeMeter->ChangeLife( score );
@@ -1164,7 +1164,7 @@ void Player::HandleStep( int col, const RageTimer &tm, bool bHeld )
 		{
 			TapNote tn = m_NoteData.GetTapNote( col, iIndexOverlappingNote );
 			if( tn.bKeysound && tn.iKeysoundIndex < (int) m_vKeysounds.size() )
-				m_vKeysounds[tn.iKeysoundIndex].Play();
+				m_vKeysounds[tn.iKeysoundIndex].PlayFeedback();
 		}
 	}
 
