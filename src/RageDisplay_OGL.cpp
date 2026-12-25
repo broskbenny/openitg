@@ -227,14 +227,18 @@ EM_JS(void, BrowserInstallGLCommandCoalescing, (), {
         disable=gl.disableVertexAttribArray.bind(gl);
     const state={preparing:false,cleaning:false,program:null,programKnown:false,
         nullPending:false,enabled:0,pending:0,programSkips:0,attribSkips:0,draws:0,
-        uploadSkips:0,uploadBytes:0,uploadCalls:0,pointerSkips:0,uniformSkips:0};
+        uploadSkips:0,uploadBytes:0,uploadCalls:0,pointerSkips:0,uniformSkips:0,
+        textureUnitSkips:0,arrayBindSkips:0};
     gl.__openitgCleanupCoalescing=state;
     // The pinned SDK already rotates 64 temporary vertex buffers per
     // size class across two frames. Reuse identical bytes in those
     // existing buffers rather than allocate a transform-keyed VBO or
     // upload into a buffer still referenced by earlier draws. Snapshot
     // only small client arrays, bounded to 2 MiB of CPU memory.
-    let arrayBuffer=gl.getParameter(gl.ARRAY_BUFFER_BINDING);
+    let arrayBuffer=gl.getParameter(gl.ARRAY_BUFFER_BINDING),arrayKnown=true;
+    let activeUnit=gl.getParameter(gl.ACTIVE_TEXTURE);
+    const textureUnits=gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS);
+    let bufferKinds=new WeakMap();
     let snapshots=new Map(),snapshotBytes=0;
     let pointers=new Map(),uniformValues=new WeakMap(),constants=new Map();
     const forget=buffer=>{
@@ -244,11 +248,40 @@ EM_JS(void, BrowserInstallGLCommandCoalescing, (), {
     const clearSnapshots=()=>{snapshots.clear();snapshotBytes=0;};
     const resetCaches=()=>{
         clearSnapshots();pointers.clear();uniformValues=new WeakMap();constants.clear();
+        activeUnit=undefined;arrayBuffer=undefined;arrayKnown=false;
+        bufferKinds=new WeakMap();
+    };
+    // The pinned legacy renderer re-selects the current texture unit on
+    // almost every shader/attribute operation. This is context-global
+    // state, so identical valid selections cannot affect drawing.
+    const selectUnit=gl.activeTexture.bind(gl);
+    gl.activeTexture=unit=>{
+        if(typeof activeUnit==='number'&&unit===activeUnit){++state.textureUnitSkips;return;}
+        selectUnit(unit);
+        activeUnit=Number.isInteger(unit)&&unit>=gl.TEXTURE0&&unit<gl.TEXTURE0+textureUnits?unit:undefined;
+    };
+    // ARRAY_BUFFER is context-global, unlike ELEMENT_ARRAY_BUFFER which
+    // belongs to the current VAO. Only coalesce a known live binding or
+    // null. Track creation/first target/deletion; unknown or potentially
+    // invalid bindings still reach WebGL and keep normal error behavior.
+    const createBuffer=gl.createBuffer.bind(gl);
+    gl.createBuffer=function(){
+        const buffer=createBuffer();
+        if(buffer)bufferKinds.set(buffer,'new');
+        return buffer;
     };
     const bind=gl.bindBuffer.bind(gl);
     gl.bindBuffer=(target,buffer)=>{
+        if(target===gl.ARRAY_BUFFER&&arrayKnown&&buffer===arrayBuffer){
+            ++state.arrayBindSkips;return;
+        }
         bind(target,buffer);
-        if(target===gl.ARRAY_BUFFER)arrayBuffer=buffer;
+        const kind=buffer?bufferKinds.get(buffer):undefined;
+        if(kind==='new')bufferKinds.set(buffer,target===gl.ARRAY_BUFFER?'array':'other');
+        if(target===gl.ARRAY_BUFFER){
+            arrayBuffer=buffer;
+            arrayKnown=buffer===null||kind==='new'||kind==='array';
+        }
     };
     const bufferData=gl.bufferData.bind(gl),bufferSubData=gl.bufferSubData.bind(gl);
     gl.bufferData=function(target,...args){
@@ -387,7 +420,8 @@ EM_JS(void, BrowserInstallGLCommandCoalescing, (), {
             state.flush();
             if(name==="deleteBuffer"){
                 forget(args[0]);pointers.clear();
-                if(arrayBuffer===args[0])arrayBuffer=null;
+                if(args[0])bufferKinds.delete(args[0]);
+                if(arrayBuffer===args[0]){arrayBuffer=undefined;arrayKnown=false;}
             }else if(name==="linkProgram"||name==="deleteProgram")uniformValues=new WeakMap();
             return original(...args);
         };
@@ -471,9 +505,11 @@ EM_JS(void, BrowserFlushDeferredGL, (), {
     state.flush();
     state.lastFrame={programSkips:state.programSkips,attribSkips:state.attribSkips,draws:state.draws,
         uploadSkips:state.uploadSkips,uploadBytes:state.uploadBytes,uploadCalls:state.uploadCalls,
-        pointerSkips:state.pointerSkips,uniformSkips:state.uniformSkips};
+        pointerSkips:state.pointerSkips,uniformSkips:state.uniformSkips,
+        textureUnitSkips:state.textureUnitSkips,arrayBindSkips:state.arrayBindSkips};
     state.programSkips=state.attribSkips=state.draws=0;
     state.uploadSkips=state.uploadBytes=state.uploadCalls=state.pointerSkips=state.uniformSkips=0;
+    state.textureUnitSkips=state.arrayBindSkips=0;
 });
 EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flushMs,double swapMs,
     unsigned indexUploads,unsigned vertexUploads,unsigned modelDraws,unsigned cachedDraws,unsigned geometryBytes,
@@ -483,7 +519,7 @@ EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flu
             (globalThis.openitgPerformance.catalogRendering={frames:0,modelDraws:0,collapsedModelDraws:0});
         c.frames++;c.modelDraws+=modelDraws;c.collapsedModelDraws+=collapsedDraws;
         const sdk=GLctx.__openitgCleanupCoalescing?.lastFrame;
-        if(sdk)for(const key of ["uploadSkips","uploadBytes","uploadCalls","pointerSkips","uniformSkips"])
+        if(sdk)for(const key of ["uploadSkips","uploadBytes","uploadCalls","pointerSkips","uniformSkips","textureUnitSkips","arrayBindSkips"])
             c[key]=(c[key]||0)+sdk[key];
     }
     if(Module.gameScreen!=="ScreenGameplay"||
@@ -502,7 +538,7 @@ EM_JS(void, BrowserGLFrameStats, (unsigned submitted,unsigned skipped,double flu
         stats.sdkProgramCoalesced=(stats.sdkProgramCoalesced||0)+sdk.programSkips;
         stats.sdkAttribCoalesced=(stats.sdkAttribCoalesced||0)+sdk.attribSkips;
         stats.sdkDraws=(stats.sdkDraws||0)+sdk.draws;
-        for(const key of ["uploadSkips","uploadBytes","uploadCalls","pointerSkips","uniformSkips"])
+        for(const key of ["uploadSkips","uploadBytes","uploadCalls","pointerSkips","uniformSkips","textureUnitSkips","arrayBindSkips"])
             stats[key]=(stats[key]||0)+sdk[key];
     }
 });
