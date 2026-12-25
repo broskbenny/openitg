@@ -41,7 +41,7 @@ double g_publicPackSize = 0;
 // during an HTTP request, allocation, decoder call or browser callback.
 const int SHARED_PACK_SLOTS = 16;
 const int SHARED_PACK_CHUNK = 1048576;
-const int SHARED_PACK_STATS = 10;
+const int SHARED_PACK_STATS = 13;
 alignas(4) int32_t sharedPackControl[SHARED_PACK_SLOTS*3 + SHARED_PACK_STATS];
 // Allocate only for the Pages backend, before any native pack reader is
 // started. A static 16 MiB array would exceed the linker's initial memory.
@@ -160,7 +160,7 @@ EM_JS(void, BrowserInitPinnedPack, (int32_t *control, unsigned char *storage,
     function cursors(){
         return Array.from({length:Atomics.load(words,meta+2)},(_,i)=>({index:Atomics.load(words,base+i*6+4)-1,reads:Atomics.load(words,base+i*6+5)>>>0}));
     }
-    // Never synchronously fetch a protected media range: the sound decode
+    // Never synchronously fetch a protected audio range: the sound decode
     // thread may own a mutex also needed by the Window. A depleted reserve
     // is an explicit failed attempt, not an EOF or a scoreable silent gap.
     const pinned=globalThis[name]={pin,has,read,configure,note,cursors,maxFiles:files,
@@ -195,13 +195,14 @@ EM_JS(void, BrowserInitSharedPack, (int32_t *control, unsigned char *storage,
     if (typeof SharedArrayBuffer === "undefined" || !(HEAPU8.buffer instanceof SharedArrayBuffer)) return;
     // Fixed addresses and fixed-length views into shared Wasm memory remain
     // valid across growth. Destination copies use the current heap view.
-    const words = new Int32Array(HEAPU8.buffer, control, slots*3+10);
+    const words = new Int32Array(HEAPU8.buffer, control, slots*3+13);
     const data = new Uint8Array(HEAPU8.buffer, storage, slots*chunkSize);
     const main = typeof Window !== "undefined";
     const stats = slots*3;
     const names = ["mainHits","workerHits","workerFromMain","workerFromPrefetch",
                    "mainFromWorker","mainPublished","workerPublished","contended",
-                   "workerNetworkMisses","workerNetworkWaitMs"];
+                   "workerNetworkMisses","workerNetworkWaitMs",
+                   "workerVideoNetworkMisses","workerVideoNetworkWaitMs","workerNonVideoNetworkMisses"];
     const bump = (i,n=1) => Atomics.add(words, stats+i, n);
     const expected = index => Number.isSafeInteger(index) && index>=0 ?
         Math.max(0,Math.min(chunkSize,packSize-index*chunkSize)) : 0;
@@ -242,7 +243,12 @@ EM_JS(void, BrowserInitSharedPack, (int32_t *control, unsigned char *storage,
     }
     const shared = globalThis.openitgSharedPack = {
         publish,read,
-        workerNetwork(ms) {bump(8);bump(9,Math.max(0,Math.round(ms)));},
+        workerNetwork(ms,video) {
+            const elapsed=Math.max(0,Math.round(ms));
+            bump(8);bump(9,elapsed);
+            if(video){bump(10);bump(11,elapsed);}
+            else bump(12);
+        },
         snapshot() {
             const result={slots,capacityBytes:slots*chunkSize};
             for(let i=0;i<names.length;i++)result[names[i]]=Atomics.load(words,stats+i)>>>0;
@@ -314,7 +320,7 @@ EM_JS(void, BrowserPagesPersist, (int type, const char *path, const char *target
 
 EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
                                      double packSize, double start, int count, void *dest, int sharedOnly, double fileStart, int *protectedRead,
-                                     const char *privateURLs, int privateStart, int privateCount, int stride,
+                                     int videoRead, const char *privateURLs, int privateStart, int privateCount, int stride,
                                      const char *publicVersion, double publicSize), {
     try {
         const cache = globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks = new Map());
@@ -353,14 +359,21 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
                     continue;
                 }
                 if(sharedOnly)return -1;
+                // Audio must always remain protected: a sync I/O call on a
+                // sound decoder could hold a mutex that the render thread
+                // needs. Video is different: its first frame is prepared
+                // before gameplay, then its independent movie decoder may
+                // read missing ranges off-thread. The fixed rolling reserve
+                // cannot contain every header/body of a many-movie chart.
+                // Do not fail a playable song for an optional video miss,
+                // or let video fallbacks fetch on the gameplay render thread.
                 if(protectedNow) {
-                    stream.fail(epoch);
-                    return -1;
+                    if(!videoRead) {stream.fail(epoch);return -1;}
+                    if(main&&Module.gameScreen==="ScreenGameplay")return -1;
                 }
-                // A previously protected file may still be read by a
-                // retiring worker after the song reservation changes.
-                // Never restart synchronous network delivery for that handle.
-                if(protectedRead&&HEAP32[protectedRead>>2])return -1;
+                // A retired decoder cannot request network data belonging
+                // to an old reservation. This is still enforced for video.
+                if(!protectedNow&&protectedRead&&HEAP32[protectedRead>>2])return -1;
                 const started = performance.now();
                 const xhr = new XMLHttpRequest();
                 let url=key;
@@ -383,13 +396,17 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
                         const elapsed=performance.now()-started;
                         io.mainMisses++;io.mainWaitMs+=elapsed;
                         io.maxMainWaitMs=Math.max(io.maxMainWaitMs,elapsed);
+                        if(videoRead&&Module.gameScreen!=="ScreenGameplay"){
+                            io.videoStageNetworkMisses=(io.videoStageNetworkMisses||0)+1;
+                            io.videoStageNetworkWaitMs=(io.videoStageNetworkWaitMs||0)+elapsed;
+                        }
                         pages?.noteScreenMiss?.(index,elapsed,fileStart,absolute,requested);
                         if(Module.gameScreen==="ScreenGameplay") {
                             io.mainGameplayMisses++;io.mainGameplayWaitMs+=elapsed;
                         }
                     }
                  }
-                if (!main) shared?.workerNetwork(performance.now()-started);
+                if (!main) shared?.workerNetwork(performance.now()-started,videoRead);
                 if (xhr.status !== 200) return -1;
                 if (worker) bytes = new Uint8Array(xhr.response);
                 else {
@@ -419,7 +436,7 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
 });
 
 int BrowserReadPagesRange(const char *version, int chunkSize, double packSize,
-                          double start, int count, void *dest, int sharedOnly = 0, double fileStart = -1, int *protectedRead = NULL)
+                          double start, int count, void *dest, int sharedOnly = 0, double fileStart = -1, int *protectedRead = NULL, int videoRead = 0)
 {
     if (sharedPackBytes)
         BrowserInitSharedPack(sharedPackControl, sharedPackBytes, SHARED_PACK_SLOTS,
@@ -429,7 +446,7 @@ int BrowserReadPagesRange(const char *version, int chunkSize, double packSize,
         BrowserInitPinnedPack(pinnedPackControl,pinned,PIN_PACK_SLOTS,chunkSize,packSize,0);
     unsigned char *stream=__atomic_load_n(&streamPackBytes,__ATOMIC_ACQUIRE);
     if(stream)BrowserInitPinnedPack(streamPackControl,stream,STREAM_PACK_SLOTS,chunkSize,packSize,STREAM_PACK_FILES);
-    return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly,fileStart,protectedRead,
+    return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly,fileStart,protectedRead,videoRead,
         g_privateURLs,g_privateStart,g_privateCount,PRIVATE_URL_STRIDE,g_publicVersion,g_publicPackSize);
 }
 
@@ -872,10 +889,17 @@ class HTTPReadFile : public RageFileObj
 	Entry m_entry;
 	int m_pos, m_blockStart;
 	int m_protectedRead;
+	bool m_videoRead;
 	vector<unsigned char> m_block;
 
 public:
-	HTTPReadFile(BrowserFilenameDB *db, const Entry &e): m_db(db), m_entry(e), m_pos(0), m_blockStart(-1), m_protectedRead(0) {}
+	HTTPReadFile(BrowserFilenameDB *db, const Entry &e): m_db(db), m_entry(e), m_pos(0), m_blockStart(-1), m_protectedRead(0), m_videoRead(false) {
+        CString ext = GetExtension(e.path);
+        ext.MakeLower();
+        m_videoRead = ext=="avi" || ext=="mpg" || ext=="mpeg" ||
+            ext=="mp4" || ext=="webm" || ext=="mov" || ext=="mkv" ||
+            ext=="mpe" || ext=="mpv";
+    }
 	int GetFileSize() const { return m_entry.size; }
 	CString GetDisplayPath() const { return m_entry.path; }
 	RageFileBasic *Copy() const { return new HTTPReadFile(*this); }
@@ -898,7 +922,7 @@ protected:
                     BrowserTraceNativeRange(m_entry.path.c_str(),start,length);
                 const int read = g_pages ?
                     (m_entry.state ? m_db->ReadPagesState(m_entry.path, start, length, &m_block[0]) :
-                     BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, g_pagesPackSize, m_entry.packOffset + start, length, &m_block[0], 0, m_entry.packOffset, &m_protectedRead)) :
+                     BrowserReadPagesRange(g_pagesVersion, g_pagesChunkSize, g_pagesPackSize, m_entry.packOffset + start, length, &m_block[0], 0, m_entry.packOffset, &m_protectedRead, m_videoRead)) :
                     BrowserReadRange(m_entry.path, m_entry.state, start, length, m_entry.size, &m_block[0]);
                 if (read != length) {
 					m_blockStart = -1;

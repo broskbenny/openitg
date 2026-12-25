@@ -60,6 +60,17 @@ RageMovieTexture *RageMovieTexture::Create( RageTextureID ID )
 			SAFE_DELETE( ret );
 		}
 	}
+#ifdef __EMSCRIPTEN__
+	// Movies are optional presentation, unlike the audio/step clock. A
+	// malformed clip or temporary delivery failure should not tear down
+	// the song or the engine. Tests explicitly reject this fallback for
+	// known valid fixtures; users can still finish a dance.
+	if (!ret) {
+		LOG->Warn("Browser optional movie unavailable: %s", ID.filename.c_str());
+		ret = new MovieTexture_Null(ID);
+		Driver = "Null (unavailable video)";
+	}
+#endif
 	if (!ret)
 		RageException::Throw("Couldn't create a movie texture");
 

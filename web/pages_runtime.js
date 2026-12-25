@@ -591,7 +591,7 @@ function installPrefetch(pages) {
                 if(q.reserved.has(key))continue;
                 // Main music owns its minimum reserve; other audio gets
                 // priority over video. Remaining chunks compete by urgency.
-                const urgency=(r.primary&&added<8?-2000:r.audio&&added<1?-500:0)+
+                const urgency=(r.primary&&added<8?-2000:r.audio&&added<1?-500:!r.audio&&recent?-100:0)+
                     (index-cursor)/Math.max(.1,r.rate);
                 const old=candidates.get(index);
                 if(!old||urgency<old.urgency)candidates.set(index,{index,key,urgency});
