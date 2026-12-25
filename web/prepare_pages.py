@@ -213,6 +213,7 @@ def publish(build, content, output, song_data_floor=0):
     for name in ("index.html", "openitg.html"):
         (output / name).write_text(application, encoding="utf-8")
     shutil.copyfile(here / "pages_runtime.js", output / "pages-runtime.js")
+    shutil.copyfile(here / "private_pack.js", output / "private-pack.js")
     shutil.copyfile(here / "audio_test.html", output / "audio-test.html")
     for worker in build.glob("openitg*.worker.js"):
         shutil.copyfile(worker, output / worker.name)

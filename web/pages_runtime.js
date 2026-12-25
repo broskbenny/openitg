@@ -260,12 +260,13 @@ function installPrefetch(pages) {
             const timer=setTimeout(abort,timeoutMs);
             try{
                 if(signal?.aborted)return false;
-                const r=await fetch(key,{signal:timeout.signal,priority});
-                if(!r.ok)return false;
-                const bytes=new Uint8Array(await r.arrayBuffer());
-                if(timeout.signal.aborted)return false;
                 const index=Number(key.slice(prefix.length,-4));
+                const r=await fetch(pages.privatePack?.url(index)||key,{signal:timeout.signal,priority});
+                if(!r.ok)return false;
+                let bytes=new Uint8Array(await r.arrayBuffer());
+                if(timeout.signal.aborted)return false;
                 const expected=Math.min(m.chunkSize,packSize-index*m.chunkSize);
+                if(pages.privatePack)bytes=pages.privatePack.pad(index,bytes,expected);
                 if(!Number.isSafeInteger(index)||index<0||expected<=0||bytes[0]!==1||bytes.length!==expected+1)return false;
                 if(!cache.has(key)){
                     cache.set(key,bytes);prefetched.add(bytes);
@@ -803,7 +804,7 @@ function installPrefetch(pages) {
         engineReady.catch(()=>{});
         const response = await fetch("./demo-manifest.json", {cache:"no-cache"});
         if (!response.ok) throw Error("Cannot load static content index");
-        const manifest = await response.json();
+        let manifest = await response.json();
         if (!/^[a-f0-9]{24}$/.test(manifest.version) || manifest.chunkSize !== 1048576)
             throw Error("Unsupported static content index");
         // Older published manifests omit packSize; retain compatibility.
@@ -816,11 +817,19 @@ function installPrefetch(pages) {
            (manifest.packSize!==undefined&&manifest.packSize!==actualSize))
             throw Error("Invalid static pack size");
         manifest.packSize=actualSize;
-        const pages = globalThis.openitgPages = {manifest, pending:0, error:null};
+        let privatePack=null,savePrivateState=null;
+        if(new URLSearchParams(location.search).has("private")){
+            const local=await import("./private-pack.js");
+            privatePack=await local.choosePrivatePack(manifest);
+            manifest=privatePack.manifest;
+            savePrivateState=local.savePrivateState;
+        }
+        const pages = globalThis.openitgPages = {manifest, privatePack, pending:0, error:null};
         installPrefetch(pages);
         const scope = new URL("./", location.href).pathname;
+        const dbName="openitg-pages:"+scope+(privatePack?":private:"+manifest.privateVersion:"");
         const db = await new Promise((resolve, reject) => {
-            const open = indexedDB.open("openitg-pages:" + scope, 1);
+            const open = indexedDB.open(dbName, 1);
             open.onupgradeneeded = () => open.result.createObjectStore("files", {keyPath:"path"});
             open.onsuccess = () => resolve(open.result);
             open.onerror = () => reject(open.error);
@@ -828,7 +837,7 @@ function installPrefetch(pages) {
         // Published native caches are derived from this exact manifest.
         // Old local cache entries must not shadow them; never discard
         // preferences, profiles, edited charts or unrelated state.
-        const hasPublishedCache = Object.hasOwn(manifest.files, "Cache/index.cache");
+        const hasPublishedCache = !!privatePack || Object.hasOwn(manifest.files, "Cache/index.cache");
         const generatedCache = path => /^Cache\/(?:index\.cache|banners\.cache|(?:Songs|Banners|Courses)\/[0-9]+)$/i.test(path);
         const saved = await new Promise((resolve, reject) => {
             const tx = db.transaction("files", hasPublishedCache ? "readwrite" : "readonly");
@@ -857,6 +866,11 @@ function installPrefetch(pages) {
             enqueue(type, path, target, bytes) {
                 pages.pending++;
                 chain = chain.then(async () => {
+                    if(privatePack){
+                        await savePrivateState(dbName,type,path,target,bytes,
+                            generatedCache(path.slice(1))?manifest.version:undefined);
+                        return;
+                    }
                     let result;
                     const url = "./state" + path.split("/").map(encodeURIComponent).join("/");
                     if (type === 0) result = await fetch(url, {method:"PUT", body:bytes,

@@ -17,6 +17,7 @@ from urllib.parse import urljoin
 from playwright.sync_api import sync_playwright
 from gameplay_browser import audio_stall_probe, FIRST_BEAT, TAP_COUNT
 from prepare_pages import confirm_fixture_song, OVERSIZED_TAPS
+from private_pack import prepare as prepare_private_pack
 
 
 # Exercise the exact same native screen transition in the existing route;
@@ -1123,6 +1124,54 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
                 play_round(warm,output/"warm",start,False)
             result["warm_library_ms"]=warm["library_ready_ms"]
             result["warm_transfers"]=transfer_summary(offset)
+            if skip_warm_gameplay:
+                # A tiny local pack from generated test material only; no
+                # user's private archive is needed or included in CI.
+                base=expected["demo-manifest.json"]
+                prefix="Songs/Browser Verification/Clock Test/"
+                with tempfile.TemporaryDirectory(prefix="openitg-private-") as directory:
+                    directory=Path(directory)
+                    content=directory/"content"
+                    song=content/"Songs"/"Private Verification"/"Private Clock"
+                    song.mkdir(parents=True)
+                    for name,(offset,size) in base["files"].items():
+                        if not name.startswith(prefix) or "/" in name[len(prefix):]:
+                            continue
+                        # Use existing generated fixture bytes already in the
+                        # local build, not a downloaded song.
+                        if not name.endswith((".sm",".ogg",".png")):continue
+                        data=bytearray()
+                        while len(data)<size:
+                            absolute=offset+len(data)
+                            i,relative=divmod(absolute,base["chunkSize"])
+                            chunk=(site/"packs"/base["version"]/f"{i}.bin").read_bytes()
+                            assert chunk[0]==1
+                            data.extend(chunk[1+relative:1+relative+min(size-len(data),base["chunkSize"]-relative)])
+                        if name.endswith(".sm"):
+                            data=bytes(data).replace(b"#TITLE:Browser Clock Test;",b"#TITLE:Private Clock;").replace(b"#MUSIC:clock.ogg;",b"#MUSIC:old-filename.ogg;")
+                        (song/name[len(prefix):]).write_bytes(data)
+                    pack=directory/"test.itgpack"
+                    prepare_private_pack(content,pack,directory/"report.json")
+                    assert json.loads((directory/"report.json").read_text())["repaired_music"]
+                    before_songs=page.evaluate("() => openitgPerformance.library.songs")
+                    page.goto(url+"?private=1&diagnostics=1",wait_until="domcontentloaded")
+                    page.locator("#private-pack-input").set_input_files(str(pack))
+                    page.wait_for_function("() => Module?.gameScreen==='ScreenTitleMenu' || window.openitgPagesError",timeout=180000)
+                    assert not page.evaluate("() => window.openitgPagesError || null")
+                    assert page.evaluate("""() => openitgPages.privatePack.imported>0 &&
+                        openitgPages.manifest.files['Songs/Private Verification/Private Clock/clock.ogg'][0]
+                            >= openitgPages.privatePack.start*1048576 &&
+                        !openitgPages.manifest.files['Cache/index.cache']""")
+                    page.wait_for_function("() => openitgMenuState?.screen==='ScreenTitleMenu' && openitgMenuState.ready",timeout=60000)
+                    page.locator("#canvas").click(position={"x":100,"y":100})
+                    page.keyboard.press("Enter",delay=80)
+                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectStyle2' && openitgMenuState?.ready",timeout=60000)
+                    page.keyboard.press("Enter",delay=80)
+                    page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic' && Module.libraryReady",timeout=180000)
+                    count=page.evaluate("() => openitgPerformance.library.songs")
+                    assert count==before_songs+1,(before_songs,count)
+                    result["private_mount"]={"public_songs":before_songs,"combined_songs":count,
+                        "local_assets":page.evaluate("() => openitgPages.privatePack.imported")}
             if expected_songs is not None:
                 assert page.evaluate("() => [openitgPerformance.library.songs,openitgPerformance.library.courses]")==[expected_songs,108]
                 result["warm_heap_bytes"]=warm["large_catalog"]["heapBytes"]

@@ -56,6 +56,28 @@ drivers. It is under active development; a successful startup smoke test does
 not by itself verify complete gameplay or native visual/timing parity. Consult
 the gameplay verification step and artifacts before relying on a given build.
 
+### Private asset library in the browser
+
+Keep personal or commercial assets out of the public GitHub repository.
+Unpack a source installation to a folder containing `Songs`, `Themes`,
+`RandomMovies`, and other assets, then use Python 3.9+:
+
+```sh
+python web/private_pack.py /path/to/extracted-content MyLibrary.itgpack
+```
+
+The importer fixes unambiguous chart music references, keeps existing public
+files and the default theme intact, and omits executable files, stale
+caches, incompatible compiled Lua overrides and charts with missing audio.
+Its report records all skipped material. The original source is unchanged.
+Keep the resulting `.itgpack` and report private.
+
+Open [the private library launcher](https://broskbenny.github.io/openitg/?private=1)
+and select your `.itgpack` from local storage. Browser reads use bounded
+local file slices; the pack is never uploaded. Select the file again after
+reloading. The public game and private settings/scores use separate stores.
+The normal public page remains unchanged.
+
 ### Public browser demo (GitHub Pages)
 
 Pages runs the same original engine with bundled theme assets, a generated

@@ -27,6 +27,13 @@ int g_pagesChunkSize = 0;
 // aggregates many files, so carry its absolute positions as exact 64-bit
 // integers (double at the JS ABI, bounded by signed 32-bit chunk tags).
 double g_pagesPackSize = 0;
+// Private chunks are local Blob URLs, never service-worker virtual routes.
+// A fixed-size URL table in shared native memory is readable in pthreads.
+const int PRIVATE_URL_STRIDE = 128;
+char *g_privateURLs = NULL;
+int g_privateStart = 0, g_privateCount = 0;
+char g_publicVersion[64] = {0};
+double g_publicPackSize = 0;
 
 // One bounded, immutable-chunk exchange shared by Window and pthreads.
 // Keep the existing per-realm LRU for collision/contended-slot fallback.
@@ -267,6 +274,27 @@ EM_JS(int, BrowserPagesInfo, (char *version, int length, double *packSize), {
     return p.manifest.chunkSize;
 });
 
+EM_JS(int, BrowserPrivateInfo, (char *version, int length, double *size, int *start), {
+    const p = globalThis.openitgPages?.privatePack;
+    if(!p)return 0;
+    if(!/^[a-f0-9]{24}$/.test(p.publicVersion)||!Number.isSafeInteger(p.publicBytes)||
+       !Number.isSafeInteger(p.start)||p.start!==Math.ceil(p.publicBytes/1048576)||
+       !Array.isArray(p.urls)||!p.urls.length||p.urls.length>8192)return -1;
+    stringToUTF8(p.publicVersion,version,length);
+    HEAPF64[size>>3]=p.publicBytes;HEAP32[start>>2]=p.start;
+    return p.urls.length;
+});
+EM_JS(int, BrowserPrivateURLs, (char *table, int count, int stride), {
+    const urls=globalThis.openitgPages?.privatePack?.urls;
+    if(!urls||urls.length!==count)return 0;
+    for(let i=0;i<count;i++){
+        const url=urls[i];
+        if(typeof url!=="string"||!url.startsWith("blob:")||lengthBytesUTF8(url)>=stride)return 0;
+        stringToUTF8(url,table+i*stride,stride);
+    }
+    return 1;
+});
+
 EM_JS(int, BrowserPagesStateRead, (const char *path, void *dest, int length), {
     const bytes = globalThis.openitgPages.stateFiles.get(UTF8ToString(path).slice(1));
     if (!bytes || bytes.length !== length) return 0;
@@ -285,7 +313,9 @@ EM_JS(void, BrowserPagesPersist, (int type, const char *path, const char *target
 });
 
 EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
-                                     double packSize, double start, int count, void *dest, int sharedOnly, double fileStart, int *protectedRead), {
+                                     double packSize, double start, int count, void *dest, int sharedOnly, double fileStart, int *protectedRead,
+                                     const char *privateURLs, int privateStart, int privateCount, int stride,
+                                     const char *publicVersion, double publicSize), {
     try {
         const cache = globalThis.openitgStaticChunks || (globalThis.openitgStaticChunks = new Map());
         const prefix = "packs/" + UTF8ToString(version) + "/";
@@ -333,7 +363,16 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
                 if(protectedRead&&HEAP32[protectedRead>>2])return -1;
                 const started = performance.now();
                 const xhr = new XMLHttpRequest();
-                xhr.open("GET", key, false);
+                let url=key;
+                if(privateURLs){
+                    if(index<privateStart)url="packs/"+UTF8ToString(publicVersion)+"/"+index+".bin";
+                    else{
+                        const i=index-privateStart;
+                        if(i<0||i>=privateCount)return -1;
+                        url=UTF8ToString(privateURLs+i*stride);
+                    }
+                }
+                xhr.open("GET", url, false);
                 const worker = typeof Window === "undefined";
                 if (worker) xhr.responseType = "arraybuffer";
                 else xhr.overrideMimeType("text/plain; charset=x-user-defined");
@@ -357,6 +396,10 @@ EM_JS(int, BrowserReadPagesRangeJS, (const char *version, int chunkSize,
                     const text = xhr.responseText;
                     bytes = new Uint8Array(text.length);
                     for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 255;
+                }
+                if(privateURLs&&index===privateStart-1&&bytes[0]===1&&
+                   bytes.length===publicSize-index*chunkSize+1&&bytes.length<expected+1){
+                    const padded=new Uint8Array(expected+1);padded.set(bytes);bytes=padded;
                 }
                 // The pack's first byte is an ASCII sentinel, not payload.
                 // This prevents XHR's text decoder from interpreting a BOM.
@@ -386,7 +429,8 @@ int BrowserReadPagesRange(const char *version, int chunkSize, double packSize,
         BrowserInitPinnedPack(pinnedPackControl,pinned,PIN_PACK_SLOTS,chunkSize,packSize,0);
     unsigned char *stream=__atomic_load_n(&streamPackBytes,__ATOMIC_ACQUIRE);
     if(stream)BrowserInitPinnedPack(streamPackControl,stream,STREAM_PACK_SLOTS,chunkSize,packSize,STREAM_PACK_FILES);
-    return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly,fileStart,protectedRead);
+    return BrowserReadPagesRangeJS(version, chunkSize, packSize, start, count, dest, sharedOnly,fileStart,protectedRead,
+        g_privateURLs,g_privateStart,g_privateCount,PRIVATE_URL_STRIDE,g_publicVersion,g_publicPackSize);
 }
 
 // Diagnostics-only, bounded actual pthread read. The worker must use the
@@ -989,6 +1033,18 @@ public:
         g_pagesChunkSize = BrowserPagesInfo(g_pagesVersion, sizeof(g_pagesVersion), &g_pagesPackSize);
         g_pages = g_pagesChunkSize > 0;
         if (g_pages) {
+            g_privateCount=BrowserPrivateInfo(g_publicVersion,sizeof(g_publicVersion),&g_publicPackSize,&g_privateStart);
+            if(g_privateCount<0 || (g_privateCount>0 &&
+                (g_privateStart<0 || (g_pagesPackSize-double(g_privateStart)*g_pagesChunkSize)<=0 ||
+                 int((g_pagesPackSize-double(g_privateStart)*g_pagesChunkSize+g_pagesChunkSize-1)/g_pagesChunkSize)!=g_privateCount))) {
+                fprintf(stderr,"OpenITG: invalid private asset pack.\n");exit(1);
+            }
+            if(g_privateCount>0&&!g_privateURLs) {
+                g_privateURLs=static_cast<char *>(malloc(size_t(g_privateCount)*PRIVATE_URL_STRIDE));
+                if(!g_privateURLs||!BrowserPrivateURLs(g_privateURLs,g_privateCount,PRIVATE_URL_STRIDE)) {
+                    fprintf(stderr,"OpenITG: cannot mount private asset chunks.\n");exit(1);
+                }
+            }
             // ALLOW_MEMORY_GROWTH is enabled. Reserve the shared cache once
             // during mount, not in the real-time render or decode paths.
             if (!sharedPackBytes)
