@@ -19,7 +19,8 @@ namespace {
 enum { MODE, READ_FRAME, WRITE_FRAME, CLOCK_READY, PRIMED, MISSING, GAPS,
        NONZERO, CONSUMED, OUTPUT_DELAY, GAMEPLAY, GAME_MISSING, GAME_GAPS,
        QUEUED, SOURCE_GAPS, CONTROL_WORDS=16 };
-const unsigned PCM_CAPACITY = 16384;
+// Ring capacity does not set latency; leave room for recovery at high sample rates.
+const unsigned PCM_CAPACITY = 32768;
 alignas(4) int32_t pcmControl[CONTROL_WORDS];
 alignas(4) int16_t pcmRing[PCM_CAPACITY*2];
 inline int32_t LoadControl(int slot) { return __atomic_load_n(&pcmControl[slot], __ATOMIC_ACQUIRE); }
@@ -255,7 +256,7 @@ private:
         uint32_t previous = 0;
         bool started = false;
         int16_t samples[512*2];
-        BrowserAudioWriteahead writeahead(m_rate);
+        BrowserAudioWriteahead writeahead(m_rate, PCM_CAPACITY-512);
         while (!m_stop.load()) {
             if (LoadControl(MODE)!=1 || !LoadControl(CLOCK_READY)) {
                 usleep(10000);

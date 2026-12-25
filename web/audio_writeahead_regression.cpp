@@ -4,50 +4,58 @@
 
 static void exercise(int rate)
 {
-    BrowserAudioWriteahead ahead(rate);
-    const int minimum=rate*40/1000, maximum=rate*80/1000;
-    const unsigned quantum=128;
-    assert(ahead.Target()==maximum);
-    int64_t queued=maximum;
-    // Simulate ordinary Worklet quanta with the native producer filling the
-    // requested target; queue should shrink by playback, not dropped samples.
-    for (int i=0;i<rate*4/int(quantum);i++) {
-        queued-=quantum;
-        assert(queued>=0);
-        const int before=ahead.Target();
-        ahead.Observe(quantum,queued);
-        assert(ahead.Target()<=before && ahead.Target()>=minimum);
-        if(queued<ahead.Target()) queued=ahead.Target();
-    }
-    assert(ahead.Target()==minimum);
-    assert(queued==minimum);
-    // Suspended clocks cannot affect the target or reset the audio queue.
+    const int capacity=32768-512;
+    const auto ms=[&](int n){return rate*n/1000;};
+    const int minimum=std::min(capacity,ms(80)), maximum=std::min(capacity,ms(240));
+    BrowserAudioWriteahead ahead(rate,capacity);
+    assert(ahead.Target()==std::min(capacity,ms(120)));
+    int64_t queued=ahead.Target(), missing=0;
+    const auto step=[&](unsigned advanced){
+        queued-=advanced;
+        if(queued<0) missing-=queued;
+        ahead.Observe(advanced,queued);
+        assert(ahead.Target()>=minimum && ahead.Target()<=maximum);
+        // Model the producer: already published samples are never dropped.
+        queued=std::max<int64_t>(queued,ahead.Target());
+    };
+    const auto quiet=[&](int seconds){
+        for(int i=0;i<rate*seconds/128;i++) step(128);
+    };
+
+    quiet(4); // old policy reduced to 40 ms in under three seconds
+    assert(ahead.Target()==std::min(capacity,ms(120)));
+    // A 60 ms scheduling pause now fits without losing a single frame.
+    for(int i=0;i<8;i++){step(ms(60));quiet(1);}
+    assert(missing==0);
+    quiet(150);
+    assert(ahead.Target()==minimum && queued==minimum);
+    // At the minimum, an isolated 60 ms delay is still recoverable.
+    step(ms(60));
+    assert(missing==0 && ahead.Target()>minimum);
+    const int raised=ahead.Target();
     for(int i=0;i<1000;i++) ahead.Observe(0,0);
-    assert(ahead.Target()==minimum);
-    // A real late wake raises the safety reserve before the next write.
-    const unsigned late=rate*30/1000;
-    queued-=late;
-    assert(queued>0);
-    ahead.Observe(late,queued);
+    assert(ahead.Target()==raised);
+    quiet(5);
+    assert(ahead.Target()==raised);
+    // A larger-than-reserve outage can lose frames once; subsequent equal
+    // pauses must fit after adaptation (if the ring can accommodate them).
+    step(unsigned(maximum+128));
+    assert(missing>0 && ahead.Target()==maximum);
+    const auto firstLoss=missing;
+    for(int i=0;i<5;i++){step(std::min(ms(150),maximum-128));quiet(3);}
+    assert(missing==firstLoss);
+    quiet(600);
+    assert(ahead.Target()==minimum && queued==minimum);
+
+    // Massive suspended-clock jump is bounded, not an overflowing target.
+    ahead.Observe(UINT32_MAX,-1);
     assert(ahead.Target()==maximum);
-    queued=maximum;
-    // The policy also recovers immediately after unavoidable starvation.
-    ahead.Observe(unsigned(maximum+128),-128);
-    assert(ahead.Target()==maximum);
-    // A second quiet interval converges again without clock discontinuities.
-    for (int i=0;i<rate*4/int(quantum);i++) {
-        queued-=quantum;
-        assert(queued>=0);
-        ahead.Observe(quantum,queued);
-        if (queued<ahead.Target()) queued=ahead.Target();
-    }
-    assert(ahead.Target()==minimum);
 }
 int main()
 {
     exercise(44100);
     exercise(48000);
     exercise(96000);
-    std::cout << "Browser audio writeahead: adaptive, bounded and suspension-safe\n";
+    exercise(192000);
+    std::cout << "Browser audio writeahead: jitter recovery, slow decay, bounded capacity\n";
 }
-
