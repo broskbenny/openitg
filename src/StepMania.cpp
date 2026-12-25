@@ -1869,7 +1869,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE void OpenITGInputPump()
     if(!g_browserInputPumpReady || g_bQuitting || BrowserPageDismissing() ||
        !SCREENMAN || !INPUTFILTER || !GAMESTATE) return;
     Screen *screen=SCREENMAN->GetTopScreen();
-    if(!screen || screen->IsFirstUpdate() || screen->GetName()!="ScreenGameplay")return;
+    if(!screen || screen->IsFirstUpdate())return;
+    if(screen->GetName()!="ScreenGameplay" && screen->GetName()!="ScreenTitleMenu")return;
     // Keep hold/repeat time advancement in GameFrame. The zero-delta
     // poll drains the normal input queue and timestamps, not a new
     // scoring path. Player::HandleStep interpolates the native music

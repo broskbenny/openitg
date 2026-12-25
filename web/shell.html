@@ -100,6 +100,12 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
     </div>
   </section>
   <pre id="diagnostics" hidden></pre>
+  <aside id="audio-debug" hidden style="position:absolute;z-index:5;left:4px;top:4px;max-width:min(94vw,400px);background:#101010ed;color:#ddd;padding:7px;border:1px solid #666;border-radius:4px;font:11px/1.35 monospace;pointer-events:none">
+    <strong>Audio diagnostics (local only)</strong>
+    <pre id="audio-debug-text" style="white-space:pre-wrap;margin:4px 0"></pre>
+    <button id="audio-debug-copy" style="pointer-events:auto;font:inherit">Copy</button>
+    <button id="audio-debug-ping" style="pointer-events:auto;font:inherit">Test click</button>
+  </aside>
 </main>
 <script>
 const canvas=document.getElementById("canvas"),stage=document.getElementById("stage");
@@ -112,6 +118,42 @@ const metrics=globalThis.openitgPerformance={
 };
 let stopped=false,presented=false,previousFrame=0,progress=0;
 const diagnostics=new URLSearchParams(location.search).has("diagnostics");
+globalThis.openitgAudioDebugEnabled=new URLSearchParams(location.search).has("audio-debug");
+if(globalThis.openitgAudioDebugEnabled){
+    const panel=document.getElementById("audio-debug"),label=document.getElementById("audio-debug-text");
+    panel.hidden=false;
+    const num=x=>Number.isFinite(x)?Math.round(x)+" ms":"n/a";
+    const refresh=()=>{
+        const a=globalThis.openitgAudio,c=a?.context,s=a?.snapshot?.(),h=a?.feedbackHistory||[];
+        const row=h.at(-1),v=globalThis.openitgEngineDownload?.version;
+        const lines=["Engine "+(v?.slice(0,12)||"loading")+" / "+(globalThis.openitgPages?.manifest?.version?.slice(0,12)||"local"),
+            "Audio "+(a?.backend||"loading")+" / "+(c?.state||"")+" / "+(c?.sampleRate||0)+" Hz",
+            "Device base "+num(c?.baseLatency*1000)+", output "+num(c?.outputLatency*1000),
+            "Music queue "+num(s?.queuedAheadMs)+" / output gaps "+(s?.underruns??"n/a"),
+            "Direct effects "+(a?.feedback?.played||0)];
+        if(row)lines.push(row.screen+": "+row.sound,"Route: "+row.route,
+            "Input→schedule "+num(row.inputToScheduleMs)+" (native "+num(row.nativeInputAgeMs)+")",
+            "Sample onset "+num(row.sampleOnsetMs)+", estimated heard "+num(row.estimatedInputToOutputMs));
+        else lines.push("Move the menu cursor or press Start.");
+        lines.push("Test click bypasses the game; compare its feel.");
+        label.textContent=lines.join("\n");
+    };
+    setInterval(refresh,200);
+    document.getElementById("audio-debug-copy").onclick=async()=>{
+        refresh();try{await navigator.clipboard.writeText(label.textContent);}catch(_){}
+    };
+    document.getElementById("audio-debug-ping").onclick=async()=>{
+        const c=globalThis.openitgAudio?.context;if(!c)return;
+        try{
+            if(c.state!=="running")await c.resume();
+            const t=c.currentTime,o=c.createOscillator(),g=c.createGain();
+            o.frequency.value=980;g.gain.setValueAtTime(.12,t);
+            g.gain.exponentialRampToValueAtTime(.001,t+.035);
+            o.connect(g);g.connect(c.destination);o.start();o.stop(t+.04);
+            o.onended=()=>{o.disconnect();g.disconnect();};
+        }catch(_){}
+    };
+}
 // Original OpenITG home-theme artwork, embedded byte-for-byte so it is
 // available before engine, pack, service worker or extra network requests.
 // Source: assets/game-data/Themes/home/BGAnimations/ScreenLogo background/oitg.png

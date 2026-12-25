@@ -702,12 +702,13 @@ EM_JS(int, BrowserPlayImmediateFeedback, (const char *pcm, int frames, int chann
         const left=buffer.getChannelData(0),right=buffer.getChannelData(1);
         // Preloaded bytes are not guaranteed to be int16-aligned.
         const view=new DataView(HEAPU8.buffer,pcm>>>0,frames*channels*2);
-        let nonzero=0;
+        let nonzero=0,firstAudible=-1;
         for(let i=0;i<frames;i++){
             const l=view.getInt16(i*channels*2,true);
             const r=channels===2?view.getInt16(i*4+2,true):l;
             left[i]=l/32768;right[i]=r/32768;
             if(l||r)nonzero++;
+            if(firstAudible<0 && Math.max(Math.abs(l),Math.abs(r))>200)firstAudible=i;
         }
         node=c.createBufferSource();
         node.buffer=buffer;
@@ -729,6 +730,14 @@ EM_JS(int, BrowserPlayImmediateFeedback, (const char *pcm, int frames, int chann
             f.played++;
             f.last={frames,nonzero,startedAt,stamp:performance.now(),
                     queuedAheadMs:state.snapshot?state.snapshot().queuedAheadMs:null};
+            if(globalThis.openitgAudioDebugEnabled||globalThis.openitgDiagnostics){
+                f.last.sampleOnsetMs=firstAudible<0?null:firstAudible*1000/rate;
+                const t=c.getOutputTimestamp?.();
+                const estimated=t?.performanceTime>0?
+                    t.performanceTime+(startedAt-t.contextTime)*1000:null;
+                f.last.estimatedOutputAtMs=estimated!==null&&firstAudible>=0?
+                    estimated+f.last.sampleOnsetMs:null;
+            }
         } catch(_) {}
         return 1;
     } catch(e) {
@@ -736,6 +745,25 @@ EM_JS(int, BrowserPlayImmediateFeedback, (const char *pcm, int frames, int chann
         if(gain){try{gain.disconnect();}catch(_){}}
         return 0;
     }
+});
+EM_JS(void, BrowserTraceFeedbackRoute, (const char *path, const char *route), {
+    if(!globalThis.openitgAudioDebugEnabled)return;
+    const state=globalThis.openitgAudio;
+    if(!state)return;
+    const now=performance.now(),kind=UTF8ToString(route);
+    const input=globalThis.openitgDiagnostics?.inputs?.findLast?.(e=>e.pressed&&
+        e.screen===Module.gameScreen&&e.stamp<=now&&now-e.stamp<1500);
+    const direct=kind==="direct"?state.feedback?.last:null;
+    const stamp=direct?.stamp??now;
+    const last={route:kind,sound:UTF8ToString(path).split(/[\\/]/).at(-1),
+        screen:Module.gameScreen,atMs:stamp,
+        inputToScheduleMs:input&&input.stamp<=stamp?stamp-input.stamp:null,
+        nativeInputAgeMs:input?.age??null,
+        sampleOnsetMs:direct?.sampleOnsetMs??null,
+        estimatedInputToOutputMs:input&&direct?.estimatedOutputAtMs!=null?
+            direct.estimatedOutputAtMs-input.stamp:null};
+    const history=state.feedbackHistory||(state.feedbackHistory=[]);
+    history.push(last);if(history.length>8)history.shift();
 });
 #endif
 
@@ -754,7 +782,9 @@ void RageSound::PlayFeedback( const RageSoundParams *params, bool copy )
     const RageSoundParams &p=params?*params:m_Param;
     // Never use this path for a timed, looped, faded, speed-adjusted,
     // positional or otherwise stateful sound. No file I/O or decode here.
-    if(emscripten_is_main_browser_thread() && !IsPlaying() &&
+    const bool browserMain=emscripten_is_main_browser_thread();
+    const char *fallback="timed/stateful or already playing";
+    if(browserMain && !IsPlaying() &&
        p.StartTime.IsZero() && p.m_StartSecond==0 && p.m_LengthSeconds==-1 &&
        p.m_FadeLength==0 && p.m_Balance==0 && !p.AccurateSync &&
        p.speed_input_samples==p.speed_output_samples &&
@@ -766,8 +796,14 @@ void RageSound::PlayFeedback( const RageSoundParams *params, bool copy )
         float volume=p.m_Volume==-1?SOUNDMAN->GetMixVolume():p.m_Volume;
         if(p.m_bIsCriticalSound)volume=PREFSMAN->GetSoundVolume();
         if(pcm && BrowserPlayImmediateFeedback(pcm,frames,preloaded->GetNumChannels(),
-                                               preloaded->GetSampleRate(),volume))return;
+                                               preloaded->GetSampleRate(),volume)){
+            BrowserTraceFeedbackRoute(m_sFilePath.c_str(),"direct");
+            return;
+        }
+        fallback=!preloaded?"not predecoded":!pcm?"not a bounded full sample":
+            "audio context not ready, rate mismatch or source limit";
     }
+    if(browserMain)BrowserTraceFeedbackRoute(m_sFilePath.c_str(),fallback);
 #endif
     if(copy)SOUNDMAN->PlayCopyOfSound(*this,params);
     else Play(params);

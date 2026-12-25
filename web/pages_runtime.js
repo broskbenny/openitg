@@ -93,7 +93,7 @@ async function loadPagesEngine() {
     // Emscripten accepts an ArrayBuffer and skips its fragile streaming-fetch
     // path. The pthreads receive the compiled module, not another download.
     Module.wasmBinary = bytes.buffer;
-    globalThis.openitgEngineDownload = {size:index.size, transferSize:wireTotal,
+    globalThis.openitgEngineDownload = {version:index.version,size:index.size, transferSize:wireTotal,
         parts:index.parts.length, compressedParts:index.parts.filter(p=>p.encoding==="gzip").length, verified:true};
     return index.version;
 }

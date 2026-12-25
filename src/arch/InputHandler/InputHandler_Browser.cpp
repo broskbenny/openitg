@@ -17,10 +17,14 @@ EM_JS(void, BrowserInputOpen, (), {
     const state = {keys: [], held: new Set(), sources:new Map(), pads: [], scheduled:false,
         hasPads:false,pendingDebounce:false,padChanged:false,poll:null};
     const diagnostics=new URLSearchParams(location.search).has("diagnostics");
+    const gameplay=()=>Module.gameScreen==="ScreenGameplay";
     const canPump=()=>globalThis.openitgInput===state&&!document.hidden&&
-        !globalThis.openitgPageDismissing&&Module.gameScreen==="ScreenGameplay";
+        !globalThis.openitgPageDismissing&&(gameplay()||
+        (Module.gameScreen==="ScreenTitleMenu"&&globalThis.openitgMenuState?.ready));
+    // Title-menu keys and touch edges use the same event microtask, but
+    // don't start the high-frequency gameplay poll timer in an idle menu.
     const statsForGameplay=()=>{
-        const metrics=diagnostics?globalThis.openitgPerformance?.gameplay:null;
+        const metrics=diagnostics&&gameplay()?globalThis.openitgPerformance?.gameplay:null;
         return metrics&&(metrics.inputPump||(metrics.inputPump={events:0,polls:0,idlePolls:0,idleChecks:0,totalMs:0,maxMs:0}));
     };
     const needsPoll=()=>state.hasPads||state.pendingDebounce;
@@ -44,7 +48,7 @@ EM_JS(void, BrowserInputOpen, (), {
     // needs it. Keyboard-only idle gameplay must not wake the Window at 250 Hz.
     // The native frame input scan also calls this after updating debounce state.
     state.syncPoll=()=>{
-        const active=canPump();
+        const active=canPump()&&gameplay();
         if(active&&needsPoll()){
             if(state.poll===null)state.poll=setInterval(()=>pump("poll"),4);
         } else {

@@ -1055,6 +1055,22 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             if skip_warm_gameplay:
                 assert expected_songs is None, "Stress tests require full cold and warm routes"
                 page.wait_for_function("() => window.openitgMenuState?.screen==='ScreenTitleMenu' && openitgMenuState.ready",timeout=60000)
+                # Exercise the actual shipped title sound, not only the
+                # generated click used by the standalone engine fixture.
+                page.locator("#canvas").click(position={"x":100,"y":100})
+                page.wait_for_function("() => openitgAudio?.context.state==='running'",timeout=15000)
+                start_choice=page.evaluate("() => openitgMenuState.choice")
+                count=page.evaluate("() => openitgAudio.feedback?.played||0")
+                page.locator("#controls-toggle").click()
+                page.locator("button[data-code='ArrowDown']").click()
+                page.wait_for_function("choice => openitgMenuState.choice!==choice",arg=start_choice,timeout=15000)
+                page.wait_for_function("n => openitgAudio.feedback?.played===n+1",arg=count,timeout=15000)
+                warm["actual_title_feedback"]=page.evaluate("() => openitgAudio.feedback.last")
+                assert warm["actual_title_feedback"]["nonzero"]>0,warm
+                page.locator("button[data-code='ArrowUp']").click()
+                page.wait_for_function("choice => openitgMenuState.choice===choice",arg=start_choice,timeout=15000)
+                page.wait_for_function("n => openitgAudio.feedback?.played===n+2",arg=count,timeout=15000)
+                page.locator("#controls-toggle").click()
                 before=arm_style_transition_regression(page)
                 page.keyboard.press("Enter",delay=80)
                 page.wait_for_function("() => window.openitgMenuAccepted?.screen==='ScreenTitleMenu'",timeout=15000)
