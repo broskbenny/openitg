@@ -18,6 +18,42 @@ from gameplay_browser import audio_stall_probe, FIRST_BEAT, TAP_COUNT
 from prepare_pages import confirm_fixture_song, OVERSIZED_TAPS
 
 
+# Exercise the exact same native screen transition in the existing route;
+# no extra browser launches or full song playthroughs are required.
+def arm_style_transition_regression(page):
+    viewport=page.viewport_size
+    page.set_viewport_size({"width":1024,"height":500})
+    bounds=page.locator("#canvas").bounding_box()
+    assert bounds and bounds["x"]>=-1 and bounds["y"]>=-1 and bounds["x"]+bounds["width"]<=1025 and bounds["y"]+bounds["height"]<=501,bounds
+    page.set_viewport_size(viewport)
+    return page.evaluate("""() => {
+        const prepare=openitgPages.prepareScreen;
+        window.releaseStyleGate=()=>{openitgPages.prepareScreen=prepare;};
+        openitgPages.prepareScreen=name=>{
+            const ready=prepare(name);
+            return name==='ScreenSelectStyle2'?false:ready;
+        };
+        return openitgPerformance.menuRendering?.blankFrames||0;
+    }""")
+
+
+def verify_style_transition_regression(page,before):
+    try:
+        page.wait_for_function("n => (openitgPerformance.menuRendering?.blankFrames||0)>n",arg=before,timeout=20000)
+        assert page.evaluate("() => Module.gameScreen==='ScreenTitleMenu'")
+        png=base64.b64encode(page.locator("#canvas").screenshot()).decode("ascii")
+        assert page.evaluate("""async png=>{
+            const image=await createImageBitmap(new Blob([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],{type:'image/png'}));
+            const canvas=document.createElement('canvas');canvas.width=canvas.height=10;
+            const ctx=canvas.getContext('2d');ctx.drawImage(image,image.width*.1,image.height*.15,image.width*.8,image.height*.7,0,0,10,10);
+            const pixels=ctx.getImageData(0,0,10,10).data;
+            return pixels.every((v,i)=>i%4===3||v<=5);
+        }""",png),"Outgoing menu flashed during dependency wait"
+    finally:
+        page.evaluate("() => releaseStyleGate()")
+
+
+
 class BrowserFrameTrace:
     """Browser-wide compositor/GPU/scheduler evidence, independent of Wasm timers."""
     def __init__(self, browser):
@@ -542,9 +578,12 @@ def run(site, output, oversized=False, multi_media=False, skip_frame_pacing_gate
                     # separate native round after the normal verification.
                     if not oversized and not multi_media:
                         page.wait_for_function("() => Module.libraryReady && openitgMenuState?.screen==='ScreenTitleMenu' && openitgMenuState.ready",timeout=180000)
+                        before=arm_style_transition_regression(page)
                         page.locator("#controls-toggle").click()
                         assert page.locator("#controls").is_visible()
                         page.locator('[data-code="Enter"]').click(delay=80)
+                        verify_style_transition_regression(page,before)
+                        result["viewport_fit"]=result["transition_blank"]=True
                         page.wait_for_function("() => openitgDiagnostics.screen==='ScreenSelectStyle2' && openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.ready",timeout=60000)
                         touch=page.context.new_cdp_session(page)
                         touch.send("Emulation.setTouchEmulationEnabled",{"enabled":True,"maxTouchPoints":5})
@@ -1015,9 +1054,12 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             if skip_warm_gameplay:
                 assert expected_songs is None, "Stress tests require full cold and warm routes"
                 page.wait_for_function("() => window.openitgMenuState?.screen==='ScreenTitleMenu' && openitgMenuState.ready",timeout=60000)
+                before=arm_style_transition_regression(page)
                 page.keyboard.press("Enter",delay=80)
                 page.wait_for_function("() => window.openitgMenuAccepted?.screen==='ScreenTitleMenu'",timeout=15000)
                 warm["title_acceptance"]=page.evaluate("() => openitgMenuAccepted")
+                verify_style_transition_regression(page,before)
+                warm["viewport_fit"]=warm["transition_blank"]=True
                 page.wait_for_function("() => Module.gameScreen==='ScreenSelectStyle2'",timeout=60000)
                 page.wait_for_function("() => openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.ready",timeout=60000)
                 choice=page.evaluate("() => openitgMenuState.choice")

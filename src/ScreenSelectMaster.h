@@ -31,6 +31,9 @@ public:
 	void TweenOnScreen();
 
 	virtual void HandleScreenMessage( const ScreenMessage SM );
+#ifdef __EMSCRIPTEN__
+    bool BrowserIdleMenu() { return m_fLockInputSecs<=0 && !m_bChosen[PLAYER_1] && !m_bChosen[PLAYER_2] && !IsTransitioning(); }
+#endif
 
 protected:
 	enum Page { PAGE_1, PAGE_2, NUM_PAGES };	// on PAGE_2, cursors are locked together

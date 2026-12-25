@@ -126,6 +126,9 @@ private:
     CString m_browserPreparingScreen;
     bool m_browserDeferringGameplayInit=false;
     float m_browserPrepareSeconds=0;
+    bool m_browserTransitionBlank=false;
+    double m_browserTitleActivityMs=0;
+    double m_browserLastTitleRenderMs=0;
 #endif
 	vector<Screen*>		m_vScreensToDelete;
 	

@@ -7,7 +7,7 @@
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:#ddd}
-#stage{position:fixed;inset:0;display:grid;place-items:center;overflow:hidden;background:#000}
+#stage{position:fixed;inset:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;overflow:hidden;background:#000}
 #stage.controls-visible{grid-template-rows:minmax(0,1fr) auto}
 #controls-toggle{position:absolute;z-index:3;top:max(6px,env(safe-area-inset-top));right:max(6px,env(safe-area-inset-right));padding:6px 9px;font-size:12px}
 #controls{width:100%;padding:5px max(6px,env(safe-area-inset-right)) max(5px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));background:#111;border-top:1px solid #444;color:#eee;font:13px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -40,7 +40,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
     #control-pads{gap:4px}.pad-grid{gap:2px;padding:2px}
     .control-pad{flex-basis:clamp(125px,calc(100vh - 120px),280px)}
 }
-#canvas{display:block;width:100%!important;height:100%!important;object-fit:contain;outline:none;background:#000}
+#canvas{display:block;min-width:0;min-height:0;width:100%!important;height:100%!important;object-fit:contain;outline:none;background:#000}
 #stage.controls-visible #canvas{min-width:0;min-height:0;touch-action:none}
 #boot{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

@@ -6,6 +6,13 @@ EM_JS(void, BrowserNativeMenuState, (const char *name,int ready,int choice), {
     if(!new URLSearchParams(location.search).has("diagnostics"))return;
     globalThis.openitgMenuState={screen:UTF8ToString(name),ready:!!ready,choice};
 });
+// Overlap the selected style screen's pack reads with the existing
+// outgoing menu animation. Do not fetch a speculative route on startup.
+EM_JS(void, BrowserPrefetchChosenStyle, (), {
+    setTimeout(()=>{
+        if(Module.gameScreen==='ScreenTitleMenu')globalThis.openitgPages?.prepareScreen?.('ScreenSelectStyle2');
+    },0);
+});
 EM_JS(void, BrowserNativeMenuAccepted, (const char *name,int pending), {
     if(!new URLSearchParams(location.search).has("diagnostics"))return;
     globalThis.openitgMenuAccepted={screen:UTF8ToString(name),libraryPending:!!pending,stamp:performance.now()};
@@ -769,6 +776,7 @@ void ScreenSelectMaster::MenuStart( PlayerNumber pn )
 	if( bAllDone )
     {
 #ifdef __EMSCRIPTEN__
+        if(m_sName=="ScreenTitleMenu" && mc.m_sScreen=="ScreenSelectStyle2")BrowserPrefetchChosenStyle();
         BrowserNativeMenuAccepted(m_sName.c_str(),SONGMAN->BrowserLibraryPending());
 #endif
 		this->PostScreenMessage( SM_BeginFadingOut, fSecs );// tell our owner it's time to move on

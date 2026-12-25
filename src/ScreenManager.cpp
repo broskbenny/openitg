@@ -29,6 +29,28 @@ EM_JS(void, BrowserScreenTraceBegin, (const char *name,const char *phase), {
 EM_JS(void, BrowserScreenTraceEnd, (), {
     globalThis.openitgPages?.traceScreenEnd?.();
 });
+// Software rasterizers spend CPU cores on every redraw, even in an idle
+// menu. Check once per graphics context, not once per frame.
+EM_JS(int, BrowserSoftwareRenderer, (), {
+    if(typeof GLctx==="undefined" || !GLctx)return 0;
+    if(GLctx.__openitgSoftwareRenderer===undefined){
+        const info=GLctx.getExtension('WEBGL_debug_renderer_info');
+        const name=info?GLctx.getParameter(info.UNMASKED_RENDERER_WEBGL):GLctx.getParameter(GLctx.RENDERER);
+        GLctx.__openitgSoftwareRenderer=/swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render/i.test(name||'');
+    }
+    return GLctx.__openitgSoftwareRenderer?1:0;
+});
+EM_JS(void, BrowserMenuDrawDiagnostic, (int drawn, int software, int blank), {
+    const performance=globalThis.openitgPerformance;
+    if(!performance)return;
+    const counters=performance.menuRendering||(performance.menuRendering={drawn:0,skipped:0,blankFrames:0,software:false});
+    if(blank)counters.blankFrames++;
+    else {
+        if(drawn)counters.drawn++;
+        else counters.skipped++;
+        counters.software=!!software;
+    }
+});
 struct BrowserScreenTrace {
     BrowserScreenTrace(const CString &name,const char *phase) { BrowserScreenTraceBegin(name.c_str(),phase); }
     ~BrowserScreenTrace() { BrowserScreenTraceEnd(); }
@@ -43,6 +65,7 @@ struct BrowserScreenTrace {
 #include "Screen.h"
 #ifdef __EMSCRIPTEN__
 #include "ScreenGameplay.h"
+#include "ScreenSelectMaster.h"
 #endif
 #include "ActorUtil.h"
 
@@ -182,6 +205,10 @@ void ScreenManager::Update( float fDeltaTime )
 	Screen* pScreen = m_ScreenStack.empty() ? NULL : GetTopScreen();
 #ifdef __EMSCRIPTEN__
     BrowserScreenTrace trace(pScreen?pScreen->GetName():CString(""),"update");
+    // Once an outgoing transition has chosen its next screen, keep the
+    // old screen alive only for texture ownership. It must not continue
+    // running its animations/messages during the asynchronous load.
+    if(!m_sDelayedScreen.empty())pScreen=NULL;
 #endif
 
 	bool bFirstUpdate = pScreen && pScreen->IsFirstUpdate();
@@ -275,6 +302,20 @@ void ScreenManager::Update( float fDeltaTime )
 
 void ScreenManager::Draw()
 {
+#ifdef __EMSCRIPTEN__
+    // Transition::EarlyAbortDraw stops drawing the finished fade before
+    // the browser's chunk/texture gate is ready. Never expose the old
+    // menu again: present black once, then leave that frame on-screen.
+    if(!m_sDelayedScreen.empty() && !m_ScreenStack.empty()) {
+        if(!m_browserTransitionBlank && DISPLAY->BeginFrame()) {
+            DISPLAY->EndFrame();
+            m_browserTransitionBlank=true;
+            BrowserMenuDrawDiagnostic(0,0,1);
+        }
+        return;
+    }
+    m_browserTransitionBlank=false;
+#endif
 	/* If it hasn't been updated yet, skip the render.  We can't call Update(0), since
 	 * that'll confuse the "zero out the next update after loading a screen logic.
 	 * If we don't render, don't call BeginFrame or EndFrame.  That way, we won't
@@ -282,6 +323,25 @@ void ScreenManager::Draw()
 	if( m_ScreenStack.size() && m_ScreenStack.back()->IsFirstUpdate() )
 		return;
 
+#ifdef __EMSCRIPTEN__
+    // Maintain full-rate game logic, input processing, audio and active
+    // transitions. Only a settled title menu on software rendering may
+    // redraw at ~30 Hz after a second without input. Hardware and all
+    // gameplay drawing retain the native rate.
+    Screen *menuTop=GetTopScreen();
+    if(m_ScreenStack.size()==1 && menuTop && menuTop->GetName()=="ScreenTitleMenu") {
+        const double now=emscripten_get_now();
+        const bool software=BrowserSoftwareRenderer()!=0;
+        ScreenSelectMaster *menu=dynamic_cast<ScreenSelectMaster*>(menuTop);
+        if(software && menu && menu->BrowserIdleMenu() && now-m_browserTitleActivityMs>=1000 &&
+            now-m_browserLastTitleRenderMs<32.0) {
+            BrowserMenuDrawDiagnostic(0,1,0);
+            return;
+        }
+        m_browserLastTitleRenderMs=now;
+        BrowserMenuDrawDiagnostic(1,software,0);
+    }
+#endif
 	if( !DISPLAY->BeginFrame() )
 		return;
 #ifdef __EMSCRIPTEN__
@@ -314,7 +374,10 @@ void ScreenManager::Input( const DeviceInput& DeviceI, const InputEventType type
 //	LOG->Trace( "ScreenManager::Input( %d-%d, %d-%d, %d-%d, %d-%d )", 
 //		DeviceI.device, DeviceI.button, GameI.controller, GameI.button, MenuI.player, MenuI.button, StyleI.player, StyleI.col );
 
-	// First, give overlay screens a shot at the input.  If OverlayInput returns
+	#ifdef __EMSCRIPTEN__
+    m_browserTitleActivityMs=emscripten_get_now();
+#endif
+    // First, give overlay screens a shot at the input.  If OverlayInput returns
 	// true, it handled the input, so don't pass it further.  OverlayInput could
 	// probably be merged with Input, but that would require changing all Input
 	// overloads, as well as all MenuLeft, etc. overloads.
@@ -502,6 +565,7 @@ void ScreenManager::SetNewScreen( const CString &sScreenName )
 	ASSERT( sScreenName != "" );
 	m_sDelayedScreen = sScreenName;
 #ifdef __EMSCRIPTEN__
+    m_browserTitleActivityMs=emscripten_get_now();
     if(TEXTUREMAN)TEXTUREMAN->BrowserDiscardOtherScreenTextures(sScreenName);
 #endif
 
