@@ -45,6 +45,15 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
 #boot{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #diagnostics{position:absolute;z-index:2;inset:12px 12px auto;max-height:65%;margin:0;padding:12px;background:#111;color:#ddd;border:1px solid #555;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}
+/* Keep diagnostic touch targets visible even in a short mobile viewport;
+   only readings scroll, and the dance pad remains independent. */
+#audio-debug{position:absolute;z-index:5;left:4px;top:4px;width:min(calc(100vw - 12px),400px);max-height:54vh;max-height:54dvh;display:flex;flex-direction:column;background:#101010ed;color:#ddd;padding:7px;border:1px solid #666;border-radius:4px;font:11px/1.35 monospace;pointer-events:none;overflow:hidden}
+#audio-debug-toolbar{display:flex;align-items:center;gap:6px;flex-shrink:0;pointer-events:auto}
+#audio-debug-toolbar button{min-height:44px;padding:4px 12px;font:600 13px system-ui,sans-serif;color:white;background:#2c3b4e;border:1px solid #8797aa;border-radius:6px;touch-action:manipulation;cursor:pointer}
+#audio-debug-toolbar button:active{background:#52799a}
+#audio-debug-result{margin:3px 0;min-height:1.35em;flex-shrink:0}
+#audio-debug-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;min-height:0;pointer-events:auto;touch-action:pan-y}
+@media (max-height:540px) and (orientation:landscape){#audio-debug{max-width:48vw;max-height:calc(100dvh - 8px)}}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -100,11 +109,13 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
     </div>
   </section>
   <pre id="diagnostics" hidden></pre>
-  <aside id="audio-debug" hidden style="position:absolute;z-index:5;left:4px;top:4px;max-width:min(94vw,400px);background:#101010ed;color:#ddd;padding:7px;border:1px solid #666;border-radius:4px;font:11px/1.35 monospace;pointer-events:none">
-    <strong>Audio diagnostics (local only)</strong>
-    <pre id="audio-debug-text" style="white-space:pre-wrap;margin:4px 0"></pre>
-    <button id="audio-debug-copy" style="pointer-events:auto;font:inherit">Copy</button>
-    <button id="audio-debug-ping" style="pointer-events:auto;font:inherit">Test click</button>
+  <aside id="audio-debug" hidden aria-label="Audio diagnostics (local only)">
+    <div id="audio-debug-toolbar">
+      <button id="audio-debug-ping" type="button">Test beep</button>
+      <button id="audio-debug-copy" type="button">Copy</button>
+    </div>
+    <div id="audio-debug-result" role="status">Tap Test beep.</div>
+    <pre id="audio-debug-text"></pre>
   </aside>
 </main>
 <script>
@@ -122,6 +133,22 @@ globalThis.openitgAudioDebugEnabled=new URLSearchParams(location.search).has("au
 if(globalThis.openitgAudioDebugEnabled){
     const panel=document.getElementById("audio-debug"),label=document.getElementById("audio-debug-text");
     panel.hidden=false;
+    const feedback=document.getElementById("audio-debug-result");
+    let testCount=0,testReport="";
+    // Some mobile event handlers suppress the synthesized click. Handle the
+    // real touch release as well; ignore a duplicate compatibility click.
+    const action=(id,fn)=>{
+        const button=document.getElementById(id);
+        let lastTouch=-Infinity;
+        button.addEventListener("pointerup",e=>{
+            if(e.pointerType!=="touch"&&e.pointerType!=="pen")return;
+            lastTouch=performance.now();e.preventDefault();e.stopPropagation();fn();
+        });
+        button.addEventListener("click",e=>{
+            if(e.detail&&performance.now()-lastTouch<800)return;
+            e.stopPropagation();fn();
+        });
+    };
     const num=x=>Number.isFinite(x)?Math.round(x)+" ms":"n/a";
     const refresh=()=>{
         const a=globalThis.openitgAudio,c=a?.context,s=a?.snapshot?.(),h=a?.feedbackHistory||[];
@@ -139,15 +166,20 @@ if(globalThis.openitgAudioDebugEnabled){
             "Input→schedule "+num(row.inputToScheduleMs)+" (native "+num(row.nativeInputAgeMs)+")",
             "Sample onset "+num(row.sampleOnsetMs)+", estimated heard "+num(row.estimatedInputToOutputMs));
         else lines.push("Move the menu cursor or press Start.");
-        lines.push("Test click bypasses the game; compare its feel.");
+        if(testReport)lines.push(testReport);
         label.textContent=lines.join("\n");
     };
     setInterval(refresh,200);
-    document.getElementById("audio-debug-copy").onclick=async()=>{
-        refresh();try{await navigator.clipboard.writeText(label.textContent);}catch(_){}
-    };
-    document.getElementById("audio-debug-ping").onclick=async()=>{
-        const c=globalThis.openitgAudio?.context;if(!c)return;
+    action("audio-debug-copy",async()=>{
+        refresh();
+        try{await navigator.clipboard.writeText(label.textContent);feedback.textContent="Copied diagnostics.";}
+        catch(_){feedback.textContent="Copy unavailable; screenshot the readings.";}
+    });
+    action("audio-debug-ping",async()=>{
+        const n=++testCount,begin=performance.now();
+        feedback.textContent="Test #"+n+": tapped";
+        const c=globalThis.openitgAudio?.context;
+        if(!c){feedback.textContent="Audio still loading; retry.";return;}
         try{
             if(c.state!=="running")await c.resume();
             const t=c.currentTime,o=c.createOscillator(),g=c.createGain();
@@ -155,8 +187,15 @@ if(globalThis.openitgAudioDebugEnabled){
             g.gain.exponentialRampToValueAtTime(.001,t+.035);
             o.connect(g);g.connect(c.destination);o.start();o.stop(t+.04);
             o.onended=()=>{o.disconnect();g.disconnect();};
-        }catch(_){}
-    };
+            const stamp=c.getOutputTimestamp?.();
+            const estimate=stamp?.performanceTime>0?
+                stamp.performanceTime+(t-stamp.contextTime)*1000-begin:null;
+            testReport="Test #"+n+": scheduled "+num(performance.now()-begin)+", estimated heard "+num(estimate);
+            feedback.textContent="Test #"+n+": beep scheduled";
+            feedback.dataset.count=String(n);
+            refresh();
+        }catch(e){feedback.textContent="Test failed: "+e.message;}
+    });
 }
 // Original OpenITG home-theme artwork, embedded byte-for-byte so it is
 // available before engine, pack, service worker or extra network requests.

@@ -5,6 +5,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import base64
 import gzip
+import hashlib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 import shutil
@@ -1012,12 +1013,33 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
                         response=context.request.get(urljoin(url,name)+"?verify="+data["version"],
                             headers={"Cache-Control":"no-cache"},timeout=15000)
                         matched=matched and response.ok and response.json()==data
+                    # Shell-only changes may retain the same WASM/pack
+                    # digests. Verify both HTML entry points as well.
+                    if matched:
+                        for name in ("index.html","audio-test.html"):
+                            body=(site/name).read_bytes()
+                            digest=hashlib.sha256(body).hexdigest()
+                            response=context.request.get(urljoin(url,name)+"?verify="+digest,
+                                headers={"Cache-Control":"no-cache"},timeout=15000)
+                            matched=matched and response.ok and response.body()==body
                     if matched:break
                 except Exception:
                     matched=False
                 if time.monotonic()>=deadline:
                     raise RuntimeError("Exact deployed manifests unavailable")
                 page.wait_for_timeout(2000)
+            # Real touch events on the isolated audio probe, with no game
+            # or content requests. This validates controls, not physical latency.
+            touch=browser.new_context(viewport={"width":393,"height":320},is_mobile=True,has_touch=True)
+            try:
+                probe=touch.new_page()
+                probe.goto(urljoin(url,"audio-test.html"),wait_until="domcontentloaded")
+                for mode in ("interactive","exact","media"):
+                    probe.locator(f'button[data-mode="{mode}"]').tap()
+                    probe.wait_for_function("mode => document.querySelector('#report').dataset.mode===mode",arg=mode,timeout=15000)
+                result["standalone_audio_test"]=probe.locator("#report").inner_text()
+            finally:
+                touch.close()
             link={"offline":False,"latency":80,"downloadThroughput":3*1024*1024,
                   "uploadThroughput":1024*1024}
             cdp.send("Network.emulateNetworkConditions",link)
@@ -1041,7 +1063,10 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             result["cold_transfers"]=transfer_summary(0)
             offset=len(transfers)
             start=time.monotonic()
-            page.reload(wait_until="commit")
+            if skip_warm_gameplay:
+                page.goto(url+"?diagnostics=1&audio-debug=1",wait_until="commit")
+            else:
+                page.reload(wait_until="commit")
             page.wait_for_function("() => Module?.gameScreen==='ScreenTitleMenu' || window.openitgPagesError",timeout=180000)
             assert not page.evaluate("() => window.openitgPagesError || null")
             result["warm_title_ms"]=round((time.monotonic()-start)*1000)
@@ -1055,6 +1080,13 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             if skip_warm_gameplay:
                 assert expected_songs is None, "Stress tests require full cold and warm routes"
                 page.wait_for_function("() => window.openitgMenuState?.screen==='ScreenTitleMenu' && openitgMenuState.ready",timeout=60000)
+                # The diagnostic toolbar must be tappable on a compact screen.
+                page.set_viewport_size({"width":393,"height":320})
+                page.locator("#audio-debug-ping").click()
+                page.wait_for_function("() => document.querySelector('#audio-debug-result').dataset.count==='1'",timeout=15000)
+                warm["diagnostic_beep"]=page.locator("#audio-debug-result").inner_text()
+                page.evaluate("() => document.getElementById('audio-debug').hidden=true")
+                page.set_viewport_size({"width":1280,"height":960})
                 # Exercise the actual shipped title sound, not only the
                 # generated click used by the standalone engine fixture.
                 page.locator("#canvas").click(position={"x":100,"y":100})
