@@ -270,7 +270,11 @@ function installPrefetch(pages) {
                 if(!Number.isSafeInteger(index)||index<0||expected<=0||bytes[0]!==1||bytes.length!==expected+1)return false;
                 if(!cache.has(key)){
                     cache.set(key,bytes);prefetched.add(bytes);
-                    while(cache.size>24)cache.delete(cache.keys().next().value);
+                    while(cache.size>24){
+                        const evict=[...cache.keys()].find(k=>!taskRequest?.keys?.has(k));
+                        if(evict===undefined)break;
+                        cache.delete(evict);
+                    }
                     io.prefetchedChunks++;io.prefetchedBytes+=bytes.length;
                 }
                 pages.sharedPack?.publish(index,cache.get(key),2);
@@ -287,13 +291,22 @@ function installPrefetch(pages) {
         if(!Array.isArray(plan)||!plan.length)return true;
         const keys=plan.filter(i=>Number.isSafeInteger(i)&&i>=0&&i*m.chunkSize<packSize)
             .slice(0,24).map(i=>prefix+i+".bin");
-        if(keys.every(k=>cache.has(k)))return true;
+        if(keys.every(k=>cache.has(k))){
+            Module.libraryFetchProblem?.(null);
+            return true;
+        }
         if(taskRequest?.key===key&&(taskRequest.running||performance.now()<taskRequest.retry))return false;
-        const request=taskRequest={key,running:true,retry:0};
+        const attempt=taskRequest?.key===key?taskRequest.attempt+1:1;
+        if(attempt>3){
+            Module.libraryFetchProblem?.("Unable to download part of the song library. Reload to retry.");
+            return false;
+        }
+        const request=taskRequest={key,keys:new Set(keys),attempt,running:true,retry:0};
         let next=0;
-        const run=async()=>{while(next<keys.length)await loadChunk(keys[next++],undefined,"high");};
+        const run=async()=>{while(next<keys.length)await loadChunk(keys[next++],undefined,"high",15000);};
         Promise.all(Array.from({length:Math.min(3,keys.length)},run)).finally(()=>{
             request.running=false;request.retry=performance.now()+500;
+            if(keys.some(k=>!cache.has(k)))Module.libraryFetchProblem?.("Connection interrupted. Retrying ("+attempt+"/3)…");
         });
         return false;
     };
@@ -824,7 +837,11 @@ function installPrefetch(pages) {
             manifest=privatePack.manifest;
             savePrivateState=local.savePrivateState;
         }
-        const pages = globalThis.openitgPages = {manifest, privatePack, pending:0, error:null};
+        const themeNames=Object.keys(manifest.files).filter(p=>/^Themes\/[^/]+\/metrics\.ini$/i.test(p))
+            .map(p=>p.split("/")[1]);
+        const themeParam=new URLSearchParams(location.search).get("theme");
+        const requestedTheme=themeNames.find(t=>t.toLowerCase()===themeParam?.toLowerCase())||"";
+        const pages = globalThis.openitgPages = {manifest, privatePack, pending:0, error:null, themeNames, requestedTheme};
         installPrefetch(pages);
         const scope = new URL("./", location.href).pathname;
         const dbName="openitg-pages:"+scope+(privatePack?":private:"+manifest.privateVersion:"");

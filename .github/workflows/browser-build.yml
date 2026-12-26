@@ -22,7 +22,7 @@ permissions:
 jobs:
   engine-plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -310,6 +310,9 @@ jobs:
       - name: Verify actual repository song in exact release before deployment
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: xvfb-run -a python web/playtest_live.py --site pages-site --output pages-evidence/repository-song --skip-frame-pacing-gates
+      - name: Verify native theme switching and library progress
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: xvfb-run -a python web/test_themes.py --site pages-site --output pages-evidence/themes
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -5,6 +5,13 @@
 #include "GameState.h"
 #include "InputMapper.h"
 #include "ScreenDimensions.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_JS(void, BrowserOptionState, (const char *screen, int row, int rows, const char *name, const char *choice, int ready), {
+    if(new URLSearchParams(location.search).has("diagnostics"))
+        globalThis.openitgOptionState={screen:UTF8ToString(screen),row,rows,name:UTF8ToString(name),choice:UTF8ToString(choice),ready:!!ready};
+});
+#endif
 
 
 /*
@@ -457,7 +464,20 @@ void ScreenOptions::Update( float fDeltaTime )
 
 	m_fLockInputSecs = max( 0, m_fLockInputSecs-fDeltaTime );
 
-	ScreenWithMenuElements::Update( fDeltaTime );
+    ScreenWithMenuElements::Update( fDeltaTime );
+#ifdef __EMSCRIPTEN__
+    if(m_sName=="ScreenOptionsMenu" || m_sName=="ScreenOpenITGOptions") {
+        int row=m_iCurrentRow[PLAYER_1];
+        if(row>=0 && row<(int)m_Rows.size()){
+            const OptionRow &r=*m_Rows[row];
+            const OptionRowDefinition &d=r.GetRowDef();
+            int choice=r.GetChoiceInRowWithFocus(PLAYER_1);
+            BrowserOptionState(m_sName.c_str(),row,m_Rows.size(),d.name.c_str(),
+                choice>=0&&choice<(int)d.choices.size()?d.choices[choice].c_str():"",
+                m_fLockInputSecs<=0&&!IsTransitioning());
+        }
+    }
+#endif
 }
 
 void ScreenOptions::DrawPrimitives()

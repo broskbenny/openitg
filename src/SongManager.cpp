@@ -47,6 +47,7 @@ SongManager::SongManager()
 #ifdef __EMSCRIPTEN__
     m_browserLibraryPending=false;
     m_browserLibraryNext=m_browserGroupStart=0;
+    m_browserSongsScanned=m_browserSongsTotal=m_browserCoursesScanned=m_browserCoursesTotal=0;
 #endif
 	LoadGroupColors();
 }
@@ -92,6 +93,7 @@ void SongManager::BeginBrowserLibrary()
     m_browserCourseNames.clear();
     m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::Discover));
     m_browserLibraryNext=m_browserGroupStart=0;
+    m_browserSongsScanned=m_browserSongsTotal=m_browserCoursesScanned=m_browserCoursesTotal=0;
     m_browserLibraryPending=true;
 }
 
@@ -124,6 +126,7 @@ bool SongManager::AdvanceBrowserLibrary()
             CStringArray songs;
             GetDirListing(root+groups[i]+"/*",songs,true,true);
             SortCStringArray(songs);
+            m_browserSongsTotal += songs.size();
             for(unsigned j=0;j<songs.size();++j)
                 m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::SongFile,songs[j],groups[i]));
             m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::GroupEnd,root,groups[i]));
@@ -135,6 +138,7 @@ bool SongManager::AdvanceBrowserLibrary()
         Song *song=new Song;
         if(song->LoadFromSongDir(task.path))m_pSongs.push_back(song);
         else delete song;
+        ++m_browserSongsScanned;
         break;
     }
     case BrowserLibraryTask::GroupEnd:
@@ -167,6 +171,7 @@ bool SongManager::AdvanceBrowserLibrary()
         m_sCourseGroupNames.clear();
         CStringArray courses;
         GetDirListing(COURSES_DIR+"*.crs",courses,false,true);
+        m_browserCoursesTotal += courses.size();
         for(unsigned i=0;i<courses.size();++i)
             m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::CourseFile,courses[i]));
         if(!courses.empty())m_sCourseGroupNames.push_back("");
@@ -176,6 +181,7 @@ bool SongManager::AdvanceBrowserLibrary()
             CStringArray paths;
             GetDirListing(COURSES_DIR+*group+"/*.crs",paths,false,true);
             SortCStringArray(paths);
+            m_browserCoursesTotal += paths.size();
             for(unsigned i=0;i<paths.size();++i)
                 m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::CourseFile,paths[i],*group));
         }
@@ -186,6 +192,7 @@ bool SongManager::AdvanceBrowserLibrary()
         Course *course=new Course;
         course->LoadFromCRSFile(task.path);
         m_pCourses.push_back(course);
+        ++m_browserCoursesScanned;
         break;
     }
     case BrowserLibraryTask::Autogen:

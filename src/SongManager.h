@@ -59,6 +59,10 @@ public:
     void BeginBrowserLibrary();
     bool AdvanceBrowserLibrary();
     bool BrowserLibraryPending() const { return m_browserLibraryPending; }
+    unsigned BrowserSongsScanned() const { return m_browserSongsScanned; }
+    unsigned BrowserSongsTotal() const { return m_browserSongsTotal; }
+    unsigned BrowserCoursesScanned() const { return m_browserCoursesScanned; }
+    unsigned BrowserCoursesTotal() const { return m_browserCoursesTotal; }
     void CompleteBrowserLibrary() { m_browserLibraryPending = false; m_browserLibraryTasks.clear(); }
 #endif
 	void Reload( LoadingWindow *ld=NULL );	// songs, courses, groups - everything.
@@ -133,6 +137,7 @@ protected:
     // and group symlinks are loaded. Preserve the native first-match order.
     std::map<CString, vector<Song*>, BrowserGroupLess> m_browserCourseNames;
     unsigned m_browserLibraryNext, m_browserGroupStart;
+    unsigned m_browserSongsScanned, m_browserSongsTotal, m_browserCoursesScanned, m_browserCoursesTotal;
     bool m_browserLibraryPending;
 #endif
 	void LoadStepManiaSongDir( CString sDir, LoadingWindow *ld );

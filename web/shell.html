@@ -9,6 +9,13 @@
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:#ddd}
 #stage{position:fixed;inset:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;overflow:hidden;background:#000}
 #stage.controls-visible{grid-template-rows:minmax(0,1fr) auto}
+#theme-picker{position:absolute;z-index:3;top:max(6px,env(safe-area-inset-top));left:max(6px,env(safe-area-inset-left));font:12px system-ui,sans-serif;max-width:55vw;color:#eee;background:#272727;border:1px solid #777;border-radius:6px;padding:5px;touch-action:manipulation}
+#library-progress{position:absolute;z-index:4;top:44px;left:50%;transform:translateX(-50%);width:min(360px,calc(100% - 24px));padding:8px 12px;color:#fff;background:#141a23ed;border:1px solid #5d7087;border-radius:8px;font:13px/1.35 system-ui,sans-serif;text-align:center;pointer-events:none}
+#library-progress strong,#library-progress small{display:block}
+#library-progress progress{display:block;width:100%;height:8px;margin:6px 0;accent-color:#82c3ff}
+#library-progress button{pointer-events:auto;color:#fff;background:#2c3b4e;border:1px solid #8797aa;border-radius:5px;padding:6px 10px;margin-top:5px}
+#launch-error{position:absolute;z-index:5;left:50%;top:65%;transform:translateX(-50%);width:min(600px,calc(100% - 24px));background:#191919;border:1px solid #666;padding:12px;border-radius:8px;font:14px/1.4 system-ui,sans-serif;text-align:center;overflow-wrap:anywhere}
+#launch-error a{display:inline-block;color:#9bd1ff;margin:8px}
 #controls-toggle{position:absolute;z-index:3;top:max(6px,env(safe-area-inset-top));right:max(6px,env(safe-area-inset-right));padding:6px 9px;font-size:12px}
 #controls{width:100%;padding:5px max(6px,env(safe-area-inset-right)) max(5px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));background:#111;border-top:1px solid #444;color:#eee;font:13px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
 #controls button,#controls-toggle{border:1px solid #777;border-radius:6px;background:#272727;color:#fff;font-family:system-ui,sans-serif;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent}
@@ -62,6 +69,14 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
   <canvas id="canvas" tabindex="0" aria-label="OpenITG game"></canvas>
   <canvas id="boot" aria-hidden="true"></canvas>
   <span id="status" role="status">Initializing</span>
+  <select id="theme-picker" aria-label="Game theme" hidden></select>
+  <div id="library-progress" role="status" hidden>
+    <strong id="library-heading">Loading song library…</strong>
+    <progress id="library-bar" aria-label="Song library scan"></progress>
+    <small id="library-detail"></small>
+    <button id="library-reload" type="button" hidden>Reload and retry</button>
+  </div>
+  <aside id="launch-error" role="alert" hidden><div id="launch-error-message"></div><a id="theme-recovery" href="?theme=home">Return to original theme</a></aside>
   <button id="controls-toggle" type="button" aria-controls="controls" aria-expanded="false" hidden>Controls</button>
   <section id="controls" aria-label="Mouse and touch game controls" hidden>
     <div id="controls-toolbar">
@@ -122,6 +137,51 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
 const canvas=document.getElementById("canvas"),stage=document.getElementById("stage");
 const boot=document.getElementById("boot"),status=document.getElementById("status");
 const logPanel=document.getElementById("diagnostics"),logs=[];
+const themePicker=document.getElementById("theme-picker");
+const libraryProgress=document.getElementById("library-progress"),libraryHeading=document.getElementById("library-heading"),libraryBar=document.getElementById("library-bar"),libraryDetail=document.getElementById("library-detail"),libraryReload=document.getElementById("library-reload");
+let libraryState=null,libraryProblem=null,themeSwitchPending=false;
+function refreshLibraryProgress(){
+    const r=libraryState;
+    libraryProgress.hidden=stopped||!r||r.ready;
+    if(libraryProgress.hidden)return;
+    const songs=r.total? r.scanned+" / "+r.total+" song folders scanned":"Discovering song folders…";
+    libraryHeading.textContent=r.finalPhase?"Finalizing song library…":"Loading song library…";
+    libraryDetail.textContent=songs+" · "+r.songs+" playable"+(r.courseTotal?" · "+r.courseScanned+" / "+r.courseTotal+" courses checked":"")+(libraryProblem?" · "+libraryProblem:"");
+    if(r.total){libraryBar.max=r.total+r.courseTotal;libraryBar.value=r.scanned+r.courseScanned;}
+    else libraryBar.removeAttribute("value");
+    libraryReload.hidden=!libraryProblem?.startsWith("Unable");
+}
+libraryReload.addEventListener("click",()=>location.reload());
+function refreshThemePicker(){
+    const names=globalThis.openitgPages?.themeNames||[];
+    const wanted=["home","itg2-legacy","itg1home","itg2fun","itg2ps2"];
+    const choices=wanted.map(t=>names.find(n=>n.toLowerCase()===t)).filter(Boolean);
+    const active=Module.activeTheme;
+    if(active&&!choices.some(t=>t.toLowerCase()===active.toLowerCase()))choices.unshift(active);
+    if(themePicker.options.length!==choices.length||choices.some((t,i)=>themePicker.options[i]?.value!==t)){
+        themePicker.replaceChildren(...choices.map(t=>new Option(t==="home"?"Theme: Original (home)":"Theme: "+t,t)));
+    }
+    const selected=choices.find(t=>t.toLowerCase()===active?.toLowerCase());
+    if(selected)themePicker.value=selected;
+    themePicker.hidden=stopped||!presented||choices.length<2||!/^Screen(Title|Options)/.test(Module.gameScreen);
+}
+function requestTheme(name){
+    const pages=globalThis.openitgPages;
+    if(!pages)return false;
+    const selected=pages.themeNames?.find(t=>t.toLowerCase()===name.toLowerCase());
+    if(!selected)return false;
+    if(selected.toLowerCase()===Module.activeTheme?.toLowerCase())return true;
+    if(themeSwitchPending)return true;
+    themeSwitchPending=true;
+    themePicker.disabled=true;
+    const url=new URL(location.href);url.searchParams.set("theme",selected);
+    const start=performance.now();
+    const reload=()=>{if(pages.pending&&performance.now()-start<2500)setTimeout(reload,50);else location.assign(url.href);};
+    setTimeout(reload,0);
+    return true;
+}
+themePicker.addEventListener("change",()=>requestTheme(themePicker.value));
+
 const metrics=globalThis.openitgPerformance={
     startup:{surfaceMs:performance.now()},
     gameplay:{frames:0,maxGapMs:0,over33ms:0,over50ms:0,elapsedMs:0,audioUnderruns:0,missingAudioFrames:0,lateAudioQueues:0,sourceMixUnderruns:0},
@@ -233,7 +293,12 @@ function writeLog(error,args){
     if(!logPanel.hidden){logPanel.textContent=logs.join("\n");logPanel.scrollTop=logPanel.scrollHeight;}
 }
 function stop(message){
-    stopped=true;setControls(false);controlsToggle.hidden=true;status.textContent=message;boot.hidden=false;paintBoot();
+    stopped=true;setControls(false);controlsToggle.hidden=true;themePicker.hidden=true;libraryProgress.hidden=true;status.textContent=message;boot.hidden=false;paintBoot();
+    const errorPanel=document.getElementById("launch-error");
+    document.getElementById("launch-error-message").textContent=message;
+    const recovery=new URL(location.href);recovery.searchParams.set("theme","home");
+    document.getElementById("theme-recovery").href=recovery.href;
+    errorPanel.hidden=false;
     if(diagnostics){logPanel.hidden=false;logPanel.textContent=logs.join("\n");}
 }
 const focusGame=()=>canvas.focus({preventScroll:true});
@@ -424,7 +489,10 @@ async function installAudioWorklet(state,memory,control,pcm,capacity){
     Atomics.store(c,0,1);
 }
 var Module={
-    installAudioWorklet,selectBrowserAudioContext,
+    installAudioWorklet,selectBrowserAudioContext,requestTheme,
+    updateActiveTheme:()=>refreshThemePicker(),
+    updateLibraryProgress:r=>{libraryState=r;refreshLibraryProgress();},
+    libraryFetchProblem:message=>{libraryProblem=message;refreshLibraryProgress();},
     canvas,gameScreen:"",
     print:(...args)=>writeLog(false,args),printErr:(...args)=>writeLog(true,args),
     setStatus:text=>{if(!stopped){status.textContent=text||"Initializing game";if(!presented)paintBoot();}},
@@ -447,6 +515,7 @@ var Module={
             // gameplay when the optional pointer controls are not in use.
             if(screen!==prior)controlsToggle.hidden=stopped||!presented;
             globalThis.openitgPages?.prioritize?.(screen,song);
+            refreshThemePicker();
         }
         if(Module.gameScreen==="ScreenTitleMenu"&&metrics.startup.titleMs===undefined)metrics.startup.titleMs=now;
         if(diagnostics&&Module.gameScreen==="ScreenGameplay"&&prior==="ScreenGameplay"&&previousFrame&&!document.hidden){
@@ -459,6 +528,10 @@ var Module={
     onAbort:reason=>{writeLog(true,["Engine aborted:",reason]);stop("Game stopped. Ctrl+Shift+F8 for diagnostics. Reload to retry.");},
     launchError:message=>stop(message)
 };
+window.addEventListener("error",event=>{
+    if(event.error instanceof WebAssembly.RuntimeError&&!stopped)
+        stop("Game stopped: "+event.error.message);
+});
 paintBoot();
 </script>
 {{{ SCRIPT }}}

@@ -19,6 +19,12 @@
 #include "GameSoundManager.h"
 #include "PlayerState.h"
 #include "RageFileManager.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_JS(int, BrowserRequestTheme, (const char *name), {
+    return Module.requestTheme?.(UTF8ToString(name))?1:0;
+});
+#endif
 
 void GameCommand::Init()
 {
@@ -686,6 +692,12 @@ CString GameCommand::GetAndClearScreen()
 
 void GameCommand::Apply( const vector<PlayerNumber> &vpns ) const
 {
+#ifdef __EMSCRIPTEN__
+    // Legacy actors cache metrics and GL resources; do not hot-swap them
+    // under a running browser frame. Start a fresh native runtime instead.
+    if(!m_sTheme.empty() && m_sTheme.CompareNoCase(THEME->GetCurThemeName()) &&
+       BrowserRequestTheme(m_sTheme.c_str()))return;
+#endif
 	if( m_Commands.v.size() )
 	{
 		// We were filled using a GameCommand from metrics.  Apply the options in order.

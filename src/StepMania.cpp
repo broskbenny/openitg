@@ -71,13 +71,22 @@ void FlushBrowserPagesState();
 #include "ScreenDimensions.h"
 #include "RageSurfaceUtils.h"
 #include <cmath>
+EM_JS(void, BrowserRequestedTheme, (char *out, int length), {
+    const name=globalThis.openitgPages?.requestedTheme||"";
+    stringToUTF8(name,out,length);
+});
+EM_JS(void, BrowserActiveTheme, (const char *name), {
+    Module.activeTheme=UTF8ToString(name);
+    Module.updateActiveTheme?.(Module.activeTheme);
+});
 EM_JS(int, BrowserProgressivePages, (), {
     return !!globalThis.openitgPages;
 });
-EM_JS(void, BrowserLibraryState, (int ready, int songs, int courses), {
+EM_JS(void, BrowserLibraryState, (int ready, int songs, int courses, int scanned, int total, int courseScanned, int courseTotal, int finalPhase), {
     Module.libraryReady=!!ready;
     const p=globalThis.openitgPerformance;
-    p.library={ready:!!ready,songs,courses};
+    p.library={ready:!!ready,songs,courses,scanned,total,courseScanned,courseTotal,finalPhase};
+    Module.updateLibraryProgress?.(p.library);
     if(ready)p.startup.libraryReadyMs=performance.now();
 });
 EM_JS(int, BrowserFinalizeTaskReady, (int phase), {
@@ -427,6 +436,17 @@ void ShutdownGame()
  * up the call stack, to avoid having to use exceptions. */
 void HandleException( CString error )
 {
+#ifdef __EMSCRIPTEN__
+    emscripten_cancel_main_loop();
+    EM_ASM({
+        const message=UTF8ToString($0);
+        globalThis.openitgPagesError=message;
+        Module.printErr("Native game error: "+message);
+        Module.launchError("Game stopped: "+message);
+        throw new Error(message);
+    },error.c_str());
+    abort(); // the JS exception above never returns
+#endif
 	if( g_bAutoRestart )
 		HOOKS->RestartProgram();
 
@@ -971,8 +991,14 @@ void ReadGamePrefsFromDisk( bool bSwitchToLastPlayedGame )
 	ini.GetValue( sGameName, "Announcer",			sAnnouncer );
 	ini.GetValue( sGameName, "Theme",				sTheme );
 	ini.GetValue( sGameName, "DefaultModifiers",	sDefaultModifiers );
-	PREFSMAN->m_sTheme.Set( sTheme );
-	PREFSMAN->m_sDefaultModifiers.Set( sDefaultModifiers );
+	#ifdef __EMSCRIPTEN__
+    char selectedTheme[128];
+    BrowserRequestedTheme(selectedTheme,sizeof(selectedTheme));
+    if(selectedTheme[0] && THEME->DoesThemeExist(selectedTheme))
+        sTheme=selectedTheme;
+#endif
+    PREFSMAN->m_sTheme.Set( sTheme );
+    PREFSMAN->m_sDefaultModifiers.Set( sDefaultModifiers );
 
 	// it's OK to call these functions with names that don't exist.
 	ANNOUNCER->SwitchAnnouncer( sAnnouncer );
@@ -1314,17 +1340,23 @@ int main(int argc, char* argv[])
 	SONGMAN		= new SongManager();
 
 #ifdef __EMSCRIPTEN__
+    BrowserActiveTheme(THEME->GetCurThemeName().c_str());
     g_browserDeferredLibrary=BrowserProgressivePages() &&
-        THEME->GetCurThemeName()=="home" && CString(INITIAL_SCREEN)=="ScreenTitleMenu" &&
+        THEME->GetMetric("ScreenTitleMenu","Class")=="ScreenTitleMenu" &&
         GAMESTATE->GetCoinMode()!=COIN_MODE_PAY &&
         !GetCommandlineArgument("player") && !GetCommandlineArgument("mode") &&
         !GetCommandlineArgument("netip");
     if(g_browserDeferredLibrary) {
         SONGMAN->BeginBrowserLibrary();
-        BrowserLibraryState(0,0,0);
+        BrowserLibraryState(0,0,0,0,0,0,0,0);
     } else
 #endif
 	SONGMAN->InitAll( loading_window );		// this takes a long time
+#ifdef __EMSCRIPTEN__
+    if(!g_browserDeferredLibrary)
+        BrowserLibraryState(1,SONGMAN->GetNumSongs(),SONGMAN->GetNumCourses(),
+            SONGMAN->GetNumSongs(),SONGMAN->GetNumSongs(),SONGMAN->GetNumCourses(),SONGMAN->GetNumCourses(),5);
+#endif
 
 	CRYPTMAN	= new CryptManager;	// need to do this before ProfileMan
 	MEMCARDMAN	= new MemoryCardManager;
@@ -1444,7 +1476,11 @@ int main(int argc, char* argv[])
 		HOOKS->BoostPriority();
 
 	ResetGame();
-	SCREENMAN->SetNewScreen( INITIAL_SCREEN );
+#ifdef __EMSCRIPTEN__
+    if(BrowserProgressivePages())SCREENMAN->SetNewScreen("ScreenTitleMenu");
+    else
+#endif
+    SCREENMAN->SetNewScreen( INITIAL_SCREEN );
 
 	CodeDetector::RefreshCacheItems();
 
@@ -2040,7 +2076,9 @@ static void BrowserAdvanceLibrary()
         BrowserFinalizeTaskEnd();
         ++g_browserLibraryFinishPhase;
     }
-    BrowserLibraryState(!g_browserDeferredLibrary,SONGMAN->GetNumSongs(),SONGMAN->GetNumCourses());
+    BrowserLibraryState(!g_browserDeferredLibrary,SONGMAN->GetNumSongs(),SONGMAN->GetNumCourses(),
+        SONGMAN->BrowserSongsScanned(),SONGMAN->BrowserSongsTotal(),
+        SONGMAN->BrowserCoursesScanned(),SONGMAN->BrowserCoursesTotal(),g_browserLibraryFinishPhase);
 }
 
 // A native animation callback must return before Chromium can submit its
