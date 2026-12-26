@@ -350,7 +350,7 @@ void RageTextureManager::GarbageCollect( GCType type )
 		if( t->m_iRefCount )
 			continue; /* Can't unload textures that are still referenced. */
 		if( t->GetPolicy() == RageTextureID::TEX_PERMANENT )
-			return; /* Never unload TEX_PERMANENT textures. */
+			continue; /* Keep permanent textures, but collect the other entries. */
 
 		bool bDeleteThis = false;
 		if( type==screen_changed )

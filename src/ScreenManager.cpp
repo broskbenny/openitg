@@ -23,6 +23,22 @@
 EM_JS(int, BrowserScreenDependenciesReady, (const char *name), {
     return globalThis.openitgPages?.prepareScreen?.(UTF8ToString(name))===false?0:1;
 });
+EM_JS(void, BrowserThemeActivated, (const char *name,const char *title,double elapsedMs), {
+    const theme=UTF8ToString(name);
+    Module.activeTheme=theme;
+    if(globalThis.openitgPages)openitgPages.requestedTheme=theme;
+    // Synchronize the URL without navigating or replacing the Wasm/GL/audio runtime.
+    const url=new URL(location.href);
+    url.searchParams.set("theme",theme);
+    history.replaceState(history.state,"",url.href);
+    document.title=UTF8ToString(title);
+    globalThis.openitgOptionState=null;
+    globalThis.openitgMenuState=null;
+    if(globalThis.openitgPerformance){
+        const previous=openitgPerformance.themeSwitch||{count:0};
+        openitgPerformance.themeSwitch={count:previous.count+1,theme,elapsedMs};
+    }
+});
 EM_JS(void, BrowserCancelScreenWarmup, (const char *name), {
     globalThis.openitgPages?.cancelScreenPreparation?.(UTF8ToString(name));
 });
@@ -104,6 +120,8 @@ struct BrowserScreenTrace {
 #ifdef __EMSCRIPTEN__
 #include "ScreenGameplay.h"
 #include "ScreenSelectMaster.h"
+#include "StepMania.h"
+#include "ScreenDimensions.h"
 #endif
 #include "ActorUtil.h"
 
@@ -260,6 +278,7 @@ void ScreenManager::Update( float fDeltaTime )
 	const bool bAsyncMenuAudio = pScreen &&
 		(pScreen->GetName()=="ScreenTitleMenu" || pScreen->GetName()=="ScreenSelectStyle2" ||
 		 pScreen->GetName()=="ScreenSelectMusic" || pScreen->GetName()=="ScreenSelectMusicCourse" ||
+         pScreen->GetName()=="ScreenOptionsMenu" || pScreen->GetName()=="ScreenOpenITGOptions" ||
          pScreen->GetName()=="ScreenStage" || pScreen->GetName()=="ScreenGameplay" ||
          pScreen->GetName().Left(16)=="ScreenEvaluation");
 #endif
@@ -514,6 +533,76 @@ bool ScreenManager::BrowserScreenReady(const CString &name)
         if(name==m_sDelayedScreen)BrowserStyleTransitionEvent(name.c_str(),"gate-textures");
         return false;
     }
+    return true;
+}
+
+bool ScreenManager::BrowserQueueTheme(const CString &name,const CString &destination)
+{
+    CStringArray themes;
+    THEME->GetThemeNames(themes);
+    for(size_t i=0;i<themes.size();++i){
+        if(themes[i].CompareNoCase(name))continue;
+        m_browserPendingTheme=themes[i];
+        m_browserPendingThemeScreen=destination.empty()?"ScreenOptionsMenu":destination;
+        return true;
+    }
+    return false;
+}
+
+bool ScreenManager::BrowserApplyPendingTheme()
+{
+    if(m_browserPendingTheme.empty())return false;
+    const CString name=m_browserPendingTheme;
+    const CString destination=m_browserPendingThemeScreen;
+    m_browserPendingTheme="";
+    m_browserPendingThemeScreen="";
+    if(!name.CompareNoCase(THEME->GetCurThemeName()))return false;
+
+    RageTimer cost;
+    LOG->Trace("Browser native theme switch: %s -> %s",THEME->GetCurThemeName().c_str(),name.c_str());
+    // This runs between engine updates, after the old option export and
+    // delayed GameCommand have returned. Destroy every old themed actor
+    // (including inactive and queued-for-deletion screens) with its old
+    // Lua state and metrics still valid. No live actor is re-registered
+    // against the new theme's Lua interpreter.
+    SOUND->StopMusic();
+    BrowserCancelStyleWarmup();
+    m_browserStylePresentingDestination="";
+    m_browserTransitionBlank=false;
+    m_sDelayedScreen="";
+    ClearScreenStack();
+    EmptyDeleteQueue();
+    DeletePreparedScreens();
+    for(size_t i=0;i<m_OverlayScreens.size();++i) SAFE_DELETE(m_OverlayScreens[i]);
+    m_OverlayScreens.clear();
+    SAFE_DELETE(m_pSharedBGA);
+    m_sLastLoadedBackgroundPath="";
+    m_sSystemMessage="";
+    m_sOverlayMessage="";
+    TEXTUREMAN->BrowserDiscardOtherScreenTextures("");
+    DISPLAY->ClearAllTextures();
+    TEXTUREMAN->DoDelayedDelete();
+
+    // Load the new metrics and scripts before constructing new overlays.
+    // The logical theme dimensions can change, but a theme is not a new
+    // physical video mode. In particular SDL_SetVideoMode would recreate
+    // the browser GL device and invalidate every live texture.
+    const CString language=THEME->GetCurLanguage();
+    THEME->SwitchThemeAndLanguage(name,language,false);
+    SONGMAN->LoadGroupColors();
+    DISPLAY->LoadMenuPerspective(0,SCREEN_CENTER_X,SCREEN_CENTER_Y);
+    DISPLAY->ChangeCentering(PREFSMAN->m_iCenterImageTranslateX,
+        PREFSMAN->m_iCenterImageTranslateY,PREFSMAN->m_iCenterImageAddWidth,
+        PREFSMAN->m_iCenterImageAddHeight);
+    m_pSharedBGA=new Actor;
+    ThemeChanged();
+    SetNewScreen(destination);
+    PREFSMAN->SaveGlobalPrefsToDisk();
+    SaveGamePrefsToDisk();
+    const CString title=THEME->GetMetric("Common","WindowTitle");
+    const double elapsed=cost.GetDeltaTime()*1000.0;
+    BrowserThemeActivated(name.c_str(),title.c_str(),elapsed);
+    LOG->Trace("Browser native theme ready: %s (%d ms)",name.c_str(),int(elapsed));
     return true;
 }
 

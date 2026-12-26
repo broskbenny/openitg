@@ -125,23 +125,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
 const canvas=document.getElementById("canvas"),stage=document.getElementById("stage");
 const boot=document.getElementById("boot"),status=document.getElementById("status");
 const logPanel=document.getElementById("diagnostics"),logs=[];
-let themeSwitchPending=false;
-// Only the native OpenITG Options theme row requests a change. Reload
-// the runtime rather than replacing live native actors and GL resources.
-function requestTheme(name){
-    const pages=globalThis.openitgPages;
-    if(!pages)return false;
-    const selected=pages.themeNames?.find(t=>t.toLowerCase()===name.toLowerCase());
-    if(!selected)return false;
-    if(selected.toLowerCase()===Module.activeTheme?.toLowerCase())return true;
-    if(themeSwitchPending)return true;
-    themeSwitchPending=true;
-    const url=new URL(location.href);url.searchParams.set("theme",selected);
-    const start=performance.now();
-    const reload=()=>{if(pages.pending&&performance.now()-start<2500)setTimeout(reload,50);else location.assign(url.href);};
-    setTimeout(reload,0);
-    return true;
-}
 
 const metrics=globalThis.openitgPerformance={
     startup:{surfaceMs:performance.now()},
@@ -450,7 +433,7 @@ async function installAudioWorklet(state,memory,control,pcm,capacity){
     Atomics.store(c,0,1);
 }
 var Module={
-    installAudioWorklet,selectBrowserAudioContext,requestTheme,
+    installAudioWorklet,selectBrowserAudioContext,
     libraryFetchProblem:message=>{Module.libraryProblem=message;},
     canvas,gameScreen:"",
     print:(...args)=>writeLog(false,args),printErr:(...args)=>writeLog(true,args),

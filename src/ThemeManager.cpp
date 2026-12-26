@@ -121,6 +121,8 @@ ThemeManager::ThemeManager()
 
 ThemeManager::~ThemeManager()
 {
+    for(size_t i=0;i<g_vThemes.size();++i) delete g_vThemes[i].iniMetrics;
+    g_vThemes.clear();
 }
 
 void ThemeManager::GetThemeNames( CStringArray& AddTo )
@@ -249,7 +251,7 @@ void ThemeManager::LoadThemeRecursive( deque<Theme> &theme, const CString &sThem
 	depth--;
 }
 
-void ThemeManager::SwitchThemeAndLanguage( const CString &sThemeName, const CString &sLanguage )
+void ThemeManager::SwitchThemeAndLanguage( const CString &sThemeName, const CString &sLanguage, bool reloadScreens )
 {
 	CString sTheme = sThemeName;
 	CString sLang = sLanguage;
@@ -272,6 +274,9 @@ void ThemeManager::SwitchThemeAndLanguage( const CString &sThemeName, const CStr
 	for( int i = 0; i < NUM_ElementCategory; ++i )
 		g_ThemePathCache[i].clear();
 
+    // Each fallback owns a metric file. Live switches must not leak the
+    // complete previous theme's parsed metrics on every selection.
+    for(size_t i=0;i<g_vThemes.size();++i) delete g_vThemes[i].iniMetrics;
 	g_vThemes.clear();
 
 	// load current theme
@@ -295,7 +300,7 @@ void ThemeManager::SwitchThemeAndLanguage( const CString &sThemeName, const CStr
 	LOG->MapLog("language", "Language: %s", sLang.c_str());
 
 	// reload common sounds
-	if ( SCREENMAN != NULL )
+	if ( reloadScreens && SCREENMAN != NULL )
 		SCREENMAN->ThemeChanged();
 
 	/* Lua globals can use metrics which are cached, and vice versa.  Update Lua

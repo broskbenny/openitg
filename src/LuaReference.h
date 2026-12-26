@@ -76,6 +76,7 @@ private:
 class LuaData: public LuaReference
 {
 public:
+    LuaData(): m_bWasSet(false), m_bSandboxed(false) {}
 	virtual CString Serialize() const;
 	virtual void LoadFromString( const CString &s, bool bSandbox = false );
 

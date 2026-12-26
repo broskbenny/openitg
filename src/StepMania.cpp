@@ -2014,6 +2014,14 @@ static void GameFrame( RageTimer &timer )
 	SOUND->Update( fDeltaTime );
 	TEXTUREMAN->Update( fDeltaTime );
 	GAMESTATE->Update( fDeltaTime );
+#ifdef __EMSCRIPTEN__
+    // Delayed GameCommand has now returned; no screen/Lua callback is
+    // on the stack. Commit queued theme changes at this safe boundary.
+    if(SCREENMAN->BrowserApplyPendingTheme()){
+        timer.Touch();
+        fDeltaTime=0;
+    }
+#endif
 	SCREENMAN->Update( fDeltaTime );
 	MEMCARDMAN->Update();
 	NSMAN->Update( fDeltaTime );

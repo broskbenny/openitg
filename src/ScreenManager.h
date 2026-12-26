@@ -56,6 +56,8 @@ public:
 #ifdef __EMSCRIPTEN__
     bool BrowserScreenReady(const CString &name);
     bool BrowserStyleExitReady(const CString &destination);
+    bool BrowserQueueTheme(const CString &name,const CString &destination);
+    bool BrowserApplyPendingTheme();
     bool BrowserPrepareScreen(const CString &name,float &elapsed);
     bool BrowserDefersGameplayInit() const { return m_browserDeferringGameplayInit; }
     bool BrowserGameplayPreparationInProgress() const { return !m_browserPreparingScreen.empty(); }
@@ -128,6 +130,7 @@ private:
     bool m_browserDeferringGameplayInit=false;
     float m_browserPrepareSeconds=0;
     bool m_browserTransitionBlank=false;
+    CString m_browserPendingTheme,m_browserPendingThemeScreen;
     CString m_browserWarmDestination;
     CString m_browserStylePresentingDestination;
     bool m_browserWarmReady=false;

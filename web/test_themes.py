@@ -77,6 +77,20 @@ def run(url, output):
             # -> Options -> OpenITG Options -> Theme -> Exit/confirm.
             wait_native("ScreenTitleMenu")
             active = page.evaluate("()=>Module.activeTheme")
+            # A theme is a resource change inside the running engine, not
+            # navigation. Hold references that cannot survive a reload.
+            page.evaluate("""() => {
+                window.nativeThemeSession={
+                    module:Module,pages:openitgPages,audio:openitgAudio.context,
+                    gl:Module.ctx||document.querySelector('#canvas').getContext('webgl')||
+                        document.querySelector('#canvas').getContext('webgl2'),
+                    origin:performance.timeOrigin,
+                    startup:openitgPerformance.startup.firstNativeFrameMs,
+                    catalog:openitgPerformance.catalogIndex,
+                    ready:Module.libraryReady,songs:openitgPerformance.library.songs,
+                    switches:openitgPerformance.themeSwitch?.count||0
+                };
+            }""")
             assert_native_theme_ui()
             page.locator("#canvas").focus()
             for _ in range(12):
@@ -112,8 +126,28 @@ def run(url, output):
                 key("ArrowDown")
             assert page.evaluate("()=>openitgOptionState.row===openitgOptionState.rows-1")
             key("Enter")
-            page.wait_for_function("name=>new URL(location.href).searchParams.get('theme')===name", arg=theme, timeout=30000)
             page.wait_for_function("name=>window.Module?.activeTheme?.toLowerCase()===name.toLowerCase()", arg=theme, timeout=90000)
+            assert page.evaluate("name=>new URL(location.href).searchParams.get('theme')===name",theme)
+            wait_native("ScreenOptionsMenu")
+            page.wait_for_function("()=>openitgOptionState?.screen==='ScreenOptionsMenu' && openitgOptionState.ready",timeout=30000)
+            same_session=page.evaluate("""() => {
+                const session=window.nativeThemeSession;
+                if(!session)return false;
+                const gl=Module.ctx||document.querySelector('#canvas').getContext('webgl')||
+                    document.querySelector('#canvas').getContext('webgl2');
+                return session.module===Module && session.pages===openitgPages &&
+                    session.audio===openitgAudio.context && session.gl===gl &&
+                    session.origin===performance.timeOrigin &&
+                    session.startup===openitgPerformance.startup.firstNativeFrameMs &&
+                    session.catalog===openitgPerformance.catalogIndex &&
+                    session.ready===Module.libraryReady && session.songs===openitgPerformance.library.songs &&
+                    openitgPerformance.themeSwitch?.count===session.switches+1;
+            }""")
+            assert same_session, "Theme change restarted page, engine, GPU, audio, or catalog"
+            switch=page.evaluate("()=>openitgPerformance.themeSwitch")
+            print("Native in-engine theme switch:", json.dumps(switch), flush=True)
+            assert_native_theme_ui()
+            key("Escape")
             wait_native("ScreenTitleMenu")
             return active
 
@@ -123,14 +157,14 @@ def run(url, output):
             row = results[theme] = {"passed": False}
             try:
                 # The first visit is cold. Every change, including the
-                # return to home below, goes through native Options and its
-                # safe runtime reload. No web picker, URL switch or fallback
-                # reload may mask a broken native change.
+                # return to home below, goes through native Options in
+                # the same engine, without navigation or reload.
                 if idx == 0:
                     page.goto(url.rstrip("/") + "/?diagnostics=1&theme=home&holdcourses=1", wait_until="commit")
                 else:
                     row["from_theme"] = native_switch(theme)
                     row["native_switch"] = True
+                    row["same_runtime"] = True
                 wait_native("ScreenTitleMenu")
                 assert_native_theme_ui()
                 assert page.evaluate("()=>Module.activeTheme").lower() == theme.lower()
@@ -227,6 +261,7 @@ def run(url, output):
             try:
                 row["from_theme"]=native_switch("home")
                 row["native_switch"]=True
+                row["same_runtime"]=True
                 assert_native_theme_ui()
                 row["activeTheme"]=page.evaluate("()=>Module.activeTheme")
                 row["library"]=wait_library()

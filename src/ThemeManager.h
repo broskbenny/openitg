@@ -41,7 +41,7 @@ public:
 	bool DoesThemeExist( const CString &sThemeName );
 	void GetLanguages( CStringArray& AddTo );
 	bool DoesLanguageExist( const CString &sLanguage );
-	void SwitchThemeAndLanguage( const CString &sThemeName, const CString &sLanguage );
+	void SwitchThemeAndLanguage( const CString &sThemeName, const CString &sLanguage, bool reloadScreens = true );
 	void UpdateLuaGlobals();
 	CString GetCurThemeName() const { return m_sCurThemeName; };
 	bool IsThemeLoaded() const { return !m_sCurThemeName.empty(); };
