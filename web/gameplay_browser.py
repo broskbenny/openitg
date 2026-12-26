@@ -158,6 +158,28 @@ def fixture(source, target, audio_format):
     with metrics.open("a") as out:
         out.write("\n[Common]\nInitialScreen=ScreenTitleMenu\n\n[ScreenGameplay]\nFailAfter30Misses=0\n")
 
+def require_native_banner(page, records, asset_path, timeout=10000):
+    """Prove the selected asset actually became a native texture and sprite.
+
+    A compact-index release fetches the selected full-resolution artwork
+    asynchronously instead of preloading the low-resolution banner cache.
+    Retain the old native cached-texture proof for non-index builds.
+    """
+    path = "/" + asset_path.strip("/")
+    indexed = page.evaluate("() => !!window.openitgPerformance?.catalogIndex?.used")
+    def uploaded():
+        texts = [m["text"] for m in records]
+        if indexed:
+            return (any("RageBitmapTexture: Loaded '" + path + "'" in t for t in texts) and
+                    any("Sprite::LoadFromTexture( " + path + " )" in t for t in texts))
+        return any("Browser cached banner ready:" in t and path in t for t in texts)
+    deadline=time.monotonic()+timeout/1000
+    while not uploaded() and time.monotonic()<deadline:
+        page.wait_for_timeout(100)
+    assert uploaded(), "Selected native banner texture was not uploaded: " + asset_path
+    return "on-demand full resolution" if indexed else "native cached banner"
+
+
 def audio_stall_probe(page):
     """Prove rendered, nonzero PCM advances while the game thread is blocked.
     Run during the generated sine song, before the first scored note.

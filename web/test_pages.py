@@ -15,7 +15,7 @@ import time
 from urllib.parse import urljoin
 
 from playwright.sync_api import sync_playwright
-from gameplay_browser import audio_stall_probe, FIRST_BEAT, TAP_COUNT
+from gameplay_browser import audio_stall_probe, FIRST_BEAT, TAP_COUNT, require_native_banner
 from prepare_pages import confirm_fixture_song, OVERSIZED_TAPS
 from private_pack import prepare as prepare_private_pack
 
@@ -358,8 +358,8 @@ def run(site, output, oversized=False, multi_media=False, skip_frame_pacing_gate
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenSelectMusic'", timeout=60000)
                     page.wait_for_timeout(1200)
                     assert page.evaluate("() => window.openitgDiagnostics.players") == [True, True]
-                    assert any("Browser cached banner ready:" in m["text"] and "clock-banner.png" in m["text"]
-                               for m in records), "Native banner texture was not uploaded"
+                    result["banner_upload"] = require_native_banner(
+                        page, records, "Songs/Browser Verification/Clock Test/clock-banner.png")
                     page.locator("#canvas").screenshot(path=str(output / "song-select.png"))
                     # Constrain the link during confirmed selection and stage
                     # preparation. Do not remove it before gameplay readiness.

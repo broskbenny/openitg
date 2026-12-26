@@ -10,6 +10,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
+from gameplay_browser import require_native_banner
 
 
 def run(url, output, skip_frame_pacing_gates=False):
@@ -106,8 +107,8 @@ def run(url, output, skip_frame_pacing_gates=False):
                 assert selected().rstrip("/") == target.rstrip("/"), "Uploaded song was not selected"
                 page.wait_for_timeout(2000)
                 result["selected_song"] = selected()
-                assert any("Browser cached banner ready:" in m["text"] and
-                           "Now U Do-banner.png" in m["text"] for m in records), "Uploaded banner was not uploaded to WebGL"
+                result["uploaded_banner_route"] = require_native_banner(
+                    page, records, target + "Now U Do-banner.png")
                 result["uploaded_banner_ready"] = True
             picture("song-select")
             print("Repository playtest: selected song; starting gameplay", flush=True)
