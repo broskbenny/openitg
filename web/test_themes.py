@@ -127,6 +127,19 @@ def run(url, output):
                 page.wait_for_timeout(1200)
                 assert not errors, errors
                 page.locator("#canvas").screenshot(path=str(output / (theme+"-next.png")))
+                if theme != "home":
+                    assert row["next_screen"] == "ScreenSelectStyle2", row
+                    page.wait_for_function("()=>openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.ready", timeout=20000)
+                    key("Enter")
+                    wait_native("ScreenSelectMusic")
+                    page.wait_for_function("()=>window.openitgWheelSelection && window.openitgSongChoice && !openitgSongChoice.transitioning", timeout=30000)
+                    row["song_select"] = True
+                    page.locator("#canvas").screenshot(path=str(output / (theme+"-song-select.png")))
+                    row["theme_textures"] = sorted(set(m["text"].split("'")[1] for m in logs
+                        if "RageBitmapTexture: Loaded '" in m["text"] and ("/Themes/"+theme+"/").lower() in m["text"].lower()))
+                    assert row["theme_textures"], "No native artwork loaded from selected theme"
+                    assert not errors, errors
+                    key("Escape")
                 row["passed"] = row.get("native_switch", True)
                 # Return via the native Back action. If a legacy screen has
                 # another back route, the visible picker remains the safe
@@ -138,6 +151,7 @@ def run(url, output):
                     page.reload(wait_until="commit")
                     wait_native("ScreenTitleMenu")
             except Exception as exc:
+                row["passed"] = False
                 row["failure"] = str(exc)
                 try:
                     row["screen"] = page.evaluate("()=>window.Module?.gameScreen")

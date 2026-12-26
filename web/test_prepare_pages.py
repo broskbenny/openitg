@@ -6,12 +6,44 @@ import unittest
 
 from prepare_pages import (merge_songs, pack, CHUNK_SIZE, strip_wasm_debug,
                            package_engine, publish, native_cache_path, repack_native_cache,
-                           write_startup_plan, validate_native_cache_index, remap_screen_ranges)
+                           write_startup_plan, validate_native_cache_index, remap_screen_ranges, adapt_imported_themes)
 import hashlib
 import gzip
 
 
 class TestPagesSongs(unittest.TestCase):
+    def test_imported_theme_compatibility_keeps_originals(self):
+        with tempfile.TemporaryDirectory() as root:
+            content = Path(root)
+            legacy = content / "Themes" / "itg2-legacy"
+            header = legacy / "Graphics" / "ScreenWithMenuElements header.xml"
+            header.parent.mkdir(parents=True)
+            header.write_text("original actor")
+            color = legacy / "Scripts" / "Colors.lua"
+            color.parent.mkdir()
+            color.write_text("original palette")
+            ps2 = content / "Themes" / "itg2ps2"
+            ps2.mkdir()
+            (ps2 / "metrics.ini").write_bytes(b"[Global]\nFallbackTheme=home\n[ScreenTitleMenu]\r\nPerChoiceScrollElement=0\r\n[ScreenEvaluationStage]\nSetting=1\n")
+            home = content / "Themes" / "itg1home"
+            background = home / "BGAnimations" / "_shared background base.png"
+            background.parent.mkdir(parents=True)
+            background.write_bytes(b"original image")
+            (home / "metrics.ini").write_text("original metrics")
+            adapt_imported_themes(content)
+            archive = content / "LegacyThemeData"
+            self.assertFalse(header.exists())
+            self.assertEqual((archive / "itg2-legacy" / "Graphics" / header.name).read_text(), "original actor")
+            self.assertEqual((archive / "itg2-legacy" / "Scripts/Colors.lua").read_text(), "original palette")
+            self.assertIn("return value", color.read_text())
+            self.assertNotIn("PerChoiceScrollElement", (ps2 / "metrics.ini").read_text())
+            self.assertIn("Setting=1", (ps2 / "metrics.ini").read_text())
+            self.assertIn("PerChoiceScrollElement", (archive / "itg2ps2/metrics.ini").read_text())
+            self.assertEqual((archive / "itg1home/metrics.ini").read_text(), "original metrics")
+            self.assertIn("FallbackTheme=home", (home / "metrics.ini").read_text())
+            self.assertEqual((home / "BGAnimations/_itg1 blue grid.png").read_bytes(), b"original image")
+            self.assertIn("_itg1 blue grid.png", (home / "BGAnimations/ScreenTitleMenu background.xml").read_text())
+
     def test_native_paths_and_same_size_updates(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

@@ -695,6 +695,113 @@ def add_course_fixture(content):
                       "#SONG:Browser Verification/Clock Second:Medium:;\n")
 
 
+def adapt_imported_themes(content):
+    """Keep the original theme data and stage bootable OpenITG visual variants.
+
+    ITG2's later Lua actors rely on Actor method inheritance, arbitrary
+    userdata fields and classes which this older engine does not have.
+    Preserve the archive-derived files outside the selectable theme where
+    needed instead of making a missing method fatal in an ordinary menu.
+    """
+    themes = content / "Themes"
+    legacy = content / "LegacyThemeData"
+
+    def preserve(path, theme):
+        if not path.exists():
+            return
+        target = legacy / theme / path.relative_to(themes / theme)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        path.rename(target)
+
+    # These three variants share an incompatible generic header: their
+    # Actor:header_init is not a BitmapText method in the native Lua API.
+    # Removing that override lets the parent's real, screen-specific text
+    # and animation run, including the actual title and style headers.
+    for name in ("itg2-legacy", "ITG2FUN", "itg2ps2"):
+        root = themes / name
+        if not root.is_dir():
+            continue
+        preserve(root / "Graphics" / "ScreenWithMenuElements header.xml", name)
+        colors = root / "Scripts" / "Colors.lua"
+        if colors.is_file():
+            data = colors.read_bytes()
+            preserve(colors, name)
+            # Native RageColor metrics accept a hex string, not a newer
+            # StepMania color object. Preserve the actual supplied palette.
+            colors.write_bytes(b"local function color(value) return value end\n" + data)
+        # Native Lua exposes the category-based GetPath method; these
+        # imported actor files use the newer convenience names.
+        scripts = root / "Scripts"
+        scripts.mkdir(exist_ok=True)
+        (scripts / "00 OpenITGCompatibility.lua").write_text(
+            "function ThemeManager:GetPathB(c,e) return self:GetPath(EC_BGANIMATIONS,c,e) end\n"
+            "function ThemeManager:GetPathG(c,e) return self:GetPath(EC_GRAPHICS,c,e) end\n"
+            "function ThemeManager:GetPathF(c,e) return self:GetPath(EC_FONTS,c,e) end\n"
+            "function ThemeManager:GetPathS(c,e) return self:GetPath(EC_SOUNDS,c,e) end\n"
+            "function color(value) return value end\n")
+        if name == "itg2ps2":
+            # The PS2 scroller uses a later GameCommand:GetText and
+            # arbitrary Actor userdata fields. Retain the PS2 background
+            # and graphics, but use native title-menu controls/choices.
+            preserve(root / "Graphics" / "ScreenTitleMenu scroll.redir", name)
+            preserve(root / "Graphics" / "_ScreenTitleMenu scroll choice", name)
+            preserve(scripts / "Other.lua", name)
+            metrics = root / "metrics.ini"
+            data = metrics.read_bytes()
+            preserve(metrics, name)
+            metrics.write_bytes(re.sub(rb"(?ms)^\[ScreenTitleMenu\][^\r\n]*\r?\n.*?(?=^\[|\Z)", b"", data, count=1))
+
+    # ITG1 Home is a much later PC theme with unknown ScreenStatsOverlay,
+    # missing judgment enum constants, unsupported actor properties,
+    # color(), and incompatible menu/branch scripts. Its original metrics
+    # and scripts remain in the release's LegacyThemeData and in the repo.
+    # Build a functional native variant from its artwork, not a second copy
+    # of the red home skin. Use native screen behavior and transition XML,
+    # swapping original image assets only when name/size match a parent.
+    name = "itg1home"
+    root = themes / name
+    if not root.is_dir():
+        return
+    original = legacy / name
+    original.parent.mkdir(parents=True, exist_ok=True)
+    root.rename(original)
+    root.mkdir()
+    (root / "metrics.ini").write_text("[Global]\nFallbackTheme=home\n[Common]\nWindowTitle=OpenITG - ITG1 Home\n")
+    info = original / "ThemeInfo.ini"
+    if info.is_file():
+        shutil.copy2(info, root / info.name)
+
+    def png_size(path):
+        with path.open("rb") as stream:
+            prefix = stream.read(24)
+        return prefix[16:24] if prefix[:8] == b"\x89PNG\r\n\x1a\n" else None
+
+    for image in (original / "Graphics").glob("*.png"):
+        for parent in ("home", "default", "fallback"):
+            existing = themes / parent / "Graphics" / image.name
+            if existing.is_file():
+                if png_size(image) and png_size(image) == png_size(existing):
+                    target = root / "Graphics" / image.name
+                    target.parent.mkdir(exist_ok=True)
+                    shutil.copy2(image, target)
+                break
+
+    # The distinct blue grid is the supplied ITG1 home background. Use
+    # ordinary native actor commands (no legacy Lua) for each main menu.
+    # File is colocated with the actor XML so no parent redirect is needed.
+    source = original / "BGAnimations" / "_shared background base.png"
+    if source.is_file():
+        bg = root / "BGAnimations"
+        bg.mkdir()
+        shutil.copy2(source, bg / "_itg1 blue grid.png")
+        actor = ('<ActorFrame><children><Layer File="_itg1 blue grid.png" '
+                 'OnCommand="stretchto,SCREEN_LEFT,SCREEN_TOP,SCREEN_RIGHT,SCREEN_BOTTOM" />'
+                 '</children></ActorFrame>\n')
+        for screen in ("ScreenTitleMenu", "ScreenSelectStyle2", "ScreenSelectMusic",
+                       "ScreenSelectMusicCourse", "ScreenOptionsMenu", "ScreenOpenITGOptions"):
+            (bg / (screen + " background.xml")).write_text(actor)
+
+
 def prepare(build, assets, output, songs, verification_output=None, native_cache=False,
             stress_output=None, oversized_output=None, course_output=None, multi_media_output=None):
     with tempfile.TemporaryDirectory() as tmp:
@@ -764,6 +871,7 @@ def prepare(build, assets, output, songs, verification_output=None, native_cache
         visual_overlay = assets / "itg2-visuals"
         if visual_overlay.is_dir():
             merge_songs(visual_overlay, tmp / "demo")
+            adapt_imported_themes(tmp / "demo")
         merge_songs(songs, tmp / "demo" / "Songs")
         if native_cache:
             publish_with_native_cache(build, tmp / "demo", output, screen_ranges=screen_ranges,screen_textures=screen_textures)

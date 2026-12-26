@@ -9,3 +9,9 @@ These legacy assets were supplied by the repository owner. They are separate fro
 * The Pages runtime serves content-addressed 1 MiB chunks on demand; the assets are not fetched wholesale at startup.
 
 The original private library is not part of this repository.
+
+## Browser theme compatibility
+
+The original imported theme trees remain in the repository. During Pages packaging, unsupported generic headers and legacy script/metric overrides are preserved in `LegacyThemeData/` instead of shadowing native components. The ITG2 variants retain their supplied graphics, animations and palettes, with native menu/header fallbacks where their later actor API is incompatible. The PS2 theme uses the native title-menu scroller because its original depends on arbitrary actor userdata fields.
+
+ITG1 Home uses a browser-compatible visual variant: its original blue grid backgrounds and matching native-size graphics are used with the OpenITG home menu behavior. Its complete original theme tree remains in `LegacyThemeData/itg1home/` in the packaged library, including the later PC-specific Lua, metrics and graphics. This is not a full port of the later PC-specific screen implementations.
