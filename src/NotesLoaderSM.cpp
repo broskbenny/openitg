@@ -238,6 +238,21 @@ bool SMLoader::LoadFromSMFile( CString sPath, Song &out )
 		return false;
 	}
 
+    return LoadFromMsd(msd,sPath,out,false);
+}
+
+#ifdef __EMSCRIPTEN__
+bool SMLoader::LoadBrowserMetadata(const CString &text,const CString &cachePath,Song &out)
+{
+    FromCache=true;
+    MsdFile msd;
+    msd.ReadFromString(text);
+    return LoadFromMsd(msd,cachePath,out,true);
+}
+#endif
+
+bool SMLoader::LoadFromMsd(const MsdFile &msd,const CString &sPath,Song &out,bool metadataOnly)
+{
 	out.m_Timing.m_sFile = sPath;
 	LoadTimingFromSMFile( msd, out.m_Timing );
 
@@ -416,8 +431,23 @@ bool SMLoader::LoadFromSMFile( CString sPath, Song &out )
 			}
 		}
 
+#ifdef __EMSCRIPTEN__
+        else if(metadataOnly && sValueName=="CACHENOTE") {
+            if(iNumParams!=7)return false;
+            const CString hashText=sParams[6];
+            char *end=NULL;
+            const unsigned long hash=strtoul(hashText.c_str(),&end,10);
+            if(hashText.empty() || !end || *end || hash>0xffffffffUL)return false;
+            Steps *step=new Steps;
+            LoadFromSMTokens(sParams[1],sParams[2],sParams[3],sParams[4],sParams[5],"",*step);
+            if(step->m_StepsType<0 || step->m_StepsType>=NUM_STEPS_TYPES) {delete step;return false;}
+            step->SetBrowserCachedHash(static_cast<unsigned>(hash));
+            out.AddSteps(step);
+        }
+#endif
 		else if( sValueName=="NOTES" || sValueName=="NOTES2" )
 		{
+            if(metadataOnly)return false;
 			if( iNumParams < 7 )
 			{
 				LOG->Trace( "The song file '%s' is has %d fields in a #NOTES tag, but should have at least %d.", sPath.c_str(), iNumParams, 7 );

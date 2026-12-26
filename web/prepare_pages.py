@@ -223,9 +223,9 @@ def publish(build, content, output, song_data_floor=0):
 
 
 def native_cache_path(path):
-    """Only derived native song/banner caches may enter public content."""
+    """Only derived native caches of this immutable release may enter public content."""
     return re.fullmatch(
-        r"Cache/(?:index\.cache|banners\.cache|(?:Songs|Banners)/[0-9]+)",
+        r"Cache/(?:index\.cache|banners\.cache|(?:Songs|Banners|Courses)/[0-9]+)",
         path, flags=re.IGNORECASE) is not None
 
 
@@ -296,6 +296,37 @@ def write_catalog_folder_index(output, results):
     path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"Native catalog index: {sum(results.values())} playable folders, "
           f"{len(results)-sum(results.values())} prevalidated unavailable folders", flush=True)
+
+
+def write_browser_catalog(output, records, folders):
+    """Ship native metadata only; the full charts remain in lazy cache files."""
+    path = output / "demo-manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    normalize = lambda name: "/".join(part for part in name.split("/") if part)
+    files = {name.casefold() for name in manifest["files"]}
+    accepted = {folder for folder, playable in folders.items() if playable}
+    visited = set()
+    for record in records:
+        if not isinstance(record, list) or len(record) != 6:
+            raise RuntimeError("Invalid native catalog record")
+        directory, group, banner, alias, cache, metadata = record
+        if not all(isinstance(s, str) for s in (directory, group, banner, cache, metadata)) or type(alias) is not bool:
+            raise RuntimeError("Invalid native catalog fields")
+        if (normalize(cache).casefold() not in files or not directory.endswith("/") or not group or
+                "#HASMUSIC:1;" not in metadata or re.search(r"(?m)^#NOTES2?:", metadata)):
+            raise RuntimeError("Native catalog entry is missing its lazy cache or contains note rows")
+        if not alias:
+            folder = normalize(directory)
+            if folder in visited or folder not in accepted:
+                raise RuntimeError("Duplicate or unknown native catalog folder")
+            visited.add(folder)
+    if visited != accepted:
+        raise RuntimeError("Native metadata catalog does not match the actual accepted folders")
+    manifest["catalogIndex"] = {"format": "native-sm-metadata-v1", "packVersion": manifest["version"],
+                                "folderCount": len(folders), "records": records}
+    path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"Compact native song catalog: {len(records)} records, "
+          f"{sum(len(item[5].encode('utf-8')) for item in records)} metadata bytes", flush=True)
 
 
 def remap_screen_ranges(manifest, traces):
@@ -399,7 +430,7 @@ def confirm_fixture_song(page):
         window.openitgSongChoice?.pending || window.openitgSongChoice?.chosen""", timeout=15000)
 
 
-def native_cache_boot(browser, url, content=None, trace_screens=False, expected_library=None):
+def native_cache_boot(browser, url, content=None, trace_screens=False, expected_library=None, expected_catalog=None):
     """Run the exact Pages engine in a fresh, isolated browser context.
 
     The first pass exports only generated cache files. The second pass
@@ -422,7 +453,11 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
     page.on("console", console)
     started = time.monotonic()
     try:
-        page.goto(url + ("?assettrace=1&diagnostics=1" if trace_screens else ""), wait_until="commit")
+        query = ["assettrace=1", "diagnostics=1"] if trace_screens else []
+        # The second pass reads the serialized native caches, which have
+        # exact persisted edit hashes. The third reconstructs the index.
+        if content is None: query.append("catalogbuild=1")
+        page.goto(url + ("?" + "&".join(query) if query else ""), wait_until="commit")
         page.wait_for_function(
             """() => window.Module?.gameScreen === 'ScreenTitleMenu' ||
                       window.openitgPagesError || window.openitgPages?.error""",
@@ -467,8 +502,8 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
         if stats["library"]["songs"] == 1000:
             if stats["catalog_xml"]["songs"] != 1000 or stats["catalog_xml"]["stressSongs"] != 999:
                 raise RuntimeError("Incomplete native stress catalog XML: "+json.dumps(stats["catalog_xml"]))
-        # Course radar caches depend on the user's actual song library.
-        # Deliberately keep them local; report their regeneration separately.
+        # Native course radar caches are release-specific. Private mounts
+        # remove all generated cache content and regenerate for their library.
         stats["local_course_cache_files"] = sum(
             name.lower().startswith("cache/courses/") for _, name, _, _ in rows)
         if content is None:
@@ -480,12 +515,26 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
             if sorted(k for k, v in folder_results.items() if not v) != manifest_rejected:
                 raise RuntimeError("Native folder acceptance differs from published decisions")
             regenerated = [name for name, _ in cache
-                           if name.lower().startswith(("cache/songs/", "cache/banners/")) or
+                           if name.lower().startswith(("cache/songs/", "cache/banners/", "cache/courses/")) or
                            name.lower() in ("cache/index.cache", "cache/banners.cache")]
             if regenerated:
                 raise RuntimeError("Published native cache missed: " + str(regenerated[:20]) +
                                    "; boot metrics: " + json.dumps(stats) +
                                    "; native cache log: " + str(cache_log))
+            records = page.evaluate("() => openitgPages.catalogExportRecords")
+            if len(records) != stats["library"]["songs"]:
+                raise RuntimeError("Native metadata export has missing songs")
+            if expected_catalog is not None:
+                index_stats = page.evaluate("() => openitgPerformance.catalogIndex")
+                if not index_stats["used"] or index_stats["fallback"] or index_stats["startupAssetReads"]:
+                    raise RuntimeError("Indexed catalog touched per-song assets or fell back: " + json.dumps(index_stats))
+                # Compare the native reserialization of every restored
+                # field: BPM/sample/timing, IDs, radar, difficulty, meter,
+                # paths, group aliases and exact persisted edit hashes.
+                if records != expected_catalog:
+                    first = next((i for i,(a,b) in enumerate(zip(records,expected_catalog)) if a!=b),None)
+                    raise RuntimeError("Indexed native catalog metadata differs from the cached scan at record " + str(first))
+                stats["catalog_index"] = index_stats
             stats["startup_chunks"] = page.evaluate("() => openitgPages.startupChunks")
             stats["published_plan"] = page.evaluate("() => openitgPages.manifest.startupChunks")
             print("Native cached boot:", json.dumps(stats), flush=True)
@@ -560,7 +609,7 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
                     raise RuntimeError("Native screen trace failed: " + str(errors + recent))
                 print("Native screen range counts:", json.dumps(
                     {name:len(rows) for name, rows in screen_ranges.items()}), flush=True)
-            return stats["startup_chunks"], library_traces, screen_ranges, screen_textures
+            return stats["startup_chunks"], library_traces, screen_ranges, screen_textures, records
         names = {name.lower() for name, _ in cache}
         if ("cache/index.cache" not in names or
                 "cache/banners.cache" not in names or
@@ -611,7 +660,7 @@ def publish_with_native_cache(build, content, output, trace_screens=False, scree
                     expected_library, folder_results = native_cache_boot(browser, url, content)
                     repack_native_cache(content, output, song_data_floor)
                     write_catalog_folder_index(output, folder_results)
-                    trace, library_tasks, measured_screens, measured_textures = native_cache_boot(
+                    trace, library_tasks, measured_screens, measured_textures, catalog_records = native_cache_boot(
                         browser, url, trace_screens=trace_screens, expected_library=expected_library)
                     if measured_screens is not None:
                         def merge_trace(previous, measured, limit):
@@ -626,11 +675,12 @@ def publish_with_native_cache(build, content, output, trace_screens=False, scree
                             return merged
                         screen_ranges = merge_trace(screen_ranges, measured_screens, 4096)
                         screen_textures = merge_trace(screen_textures, measured_textures, 128)
+                    write_browser_catalog(output, catalog_records, folder_results)
                     write_startup_plan(output, trace, library_tasks, screen_ranges, screen_textures)
                     # Verify the exact published trace in a third fresh
                     # context, after it actually exists in the manifest.
                     # The prior cached pass is the same-host no-plan baseline.
-                    planned_trace, _, _, _ = native_cache_boot(browser, url, expected_library=expected_library)
+                    planned_trace, _, _, _, _ = native_cache_boot(browser, url, expected_library=expected_library, expected_catalog=catalog_records)
                     if not set(trace) & set(planned_trace):
                         raise RuntimeError("Published startup plan did not match native reads")
                 finally:

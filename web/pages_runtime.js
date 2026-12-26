@@ -173,6 +173,29 @@ function installPrefetch(pages) {
     const normalizeFolder=path=>path.replace(/^\/+|\/+$/g,"").replace(/\/+/g,"/");
     const rejectedFolders=new Set(pages.privatePack?[]:(m.catalogRejectedSongFolders||[]));
     const folderResults=pages.catalogFolderResults=Object.create(null);
+    pages.catalogExportRecords=[];
+    const candidate=m.catalogIndex;
+    // The metadata must belong to this immutable public pack. Private
+    // overlays may supply additional tracks or replace cache semantics.
+    pages.catalogIndex=!pages.privatePack && candidate?.format==="native-sm-metadata-v1" &&
+        candidate.packVersion===m.version && Number.isSafeInteger(candidate.folderCount) &&
+        Array.isArray(candidate.records) && candidate.records.every(r=>Array.isArray(r)&&r.length===6&&
+            typeof r[0]==="string"&&typeof r[1]==="string"&&typeof r[2]==="string"&&
+            typeof r[3]==="boolean"&&typeof r[4]==="string"&&typeof r[5]==="string")
+        ? candidate : null;
+    const indexStats=globalThis.openitgPerformance.catalogIndex={
+        available:!!pages.catalogIndex,used:false,fallback:false,startupAssetReads:0,startupAssetBytes:0,files:[]};
+    pages.beginIndexedCatalog=()=>{
+        indexStats.used=true;
+        for(const folder of rejectedFolders)folderResults[folder]=false;
+        return rejectedFolders.size;
+    };
+    pages.disableIndexedCatalog=()=>{
+        pages.catalogIndex=null;indexStats.fallback=true;
+        for(const key of Object.keys(folderResults))delete folderResults[key];
+        pages.catalogExportRecords.length=0;
+    };
+
     pages.catalogKnownRejected=folder=>rejectedFolders.has(normalizeFolder(folder));
     pages.catalogFolderResult=(folder,accepted)=>{folderResults[normalizeFolder(folder)]=accepted;};
 
@@ -229,6 +252,18 @@ function installPrefetch(pages) {
             if(rows.length<4096&&!seen.has(key)){seen.add(key);rows.push([file,offset,length]);}
         };
     }
+    // Actual native read calls, including a cache hit, before the compact
+    // index is ready. This is stronger than counting network cache misses.
+    const traceRange=pages.traceNativeRange;
+    pages.traceNativeRange=(path,offset,length)=>{
+        const file=normalizeFolder(path);
+        if(pages.catalogIndex && !Module.songLibraryReady &&
+            /^(?:Songs\/|Cache\/(?:Songs|Banners)\/)/i.test(file)){
+            indexStats.startupAssetReads++;indexStats.startupAssetBytes+=length;
+            if(indexStats.files.length<12&&!indexStats.files.includes(file))indexStats.files.push(file);
+        }
+        traceRange?.(path,offset,length);
+    };
     pages.noteScreenMiss=(index,ms,fileStart,absolute,count)=>{
         const name=screenStack.at(-1)||Module.gameScreen||"core";
         const table=io.screenMisses||(io.screenMisses=Object.create(null));
@@ -344,6 +379,32 @@ function installPrefetch(pages) {
         }
         return [...keys];
     }
+    // One visible artwork file, not a bulk banner preload. Native
+    // texture decode is allowed only after its complete bytes are resident.
+    const manifestNames=new Map(Object.keys(m.files).map(name=>[name.toLowerCase(),name]));
+    let visibleRequest=null;
+    pages.prepareVisibleAsset=path=>{
+        if(!path)return true;
+        const name=manifestNames.get(normalizeFolder(path).toLowerCase());
+        if(!name)return true;
+        if(m.files[name][1]>m.chunkSize*23)return -1;
+        const keys=indices([name],24);
+        if(keys.every(key=>cache.has(key)))return true;
+        if(!visibleRequest || visibleRequest.path!==name){
+            visibleRequest={path:name,running:false,retry:0,attempts:0};
+        }
+        const request=visibleRequest;
+        if(request.running||performance.now()<request.retry)return false;
+        if(request.attempts>=3)return -1;
+        request.running=true;request.attempts++;
+        let next=0;
+        const fetchNext=async()=>{while(next<keys.length && visibleRequest===request)
+            await loadChunk(keys[next++],undefined,"low",15000);};
+        Promise.all(Array.from({length:Math.min(3,keys.length)},fetchNext)).finally(()=>{
+            request.running=false;request.retry=performance.now()+400;
+        });
+        return false;
+    };
     async function warm(keys,controller,parallel=1){
         if(running)return;
         running=true;

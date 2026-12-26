@@ -354,7 +354,11 @@ void Course::LoadFromCRSFile( CString sPath, bool bIsCustom )
 
 	/* Cache and load the course banner.  Only bother doing this if at least one
 	 * song was found in the course. */
-	if( m_sBannerPath != "" && !m_entries.empty() )
+	if( m_sBannerPath != "" && !m_entries.empty()
+#ifdef __EMSCRIPTEN__
+        && !SONGMAN->BrowserUsesIndexedCatalog()
+#endif
+      )
 		BANNERCACHE->CacheBanner( m_sBannerPath );
 
 	/* Cache each trail RadarValues that's slow to load, so we

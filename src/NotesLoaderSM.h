@@ -21,10 +21,14 @@ class SMLoader: public NotesLoader
 		Steps &out);
 
 	bool FromCache;
+    bool LoadFromMsd(const MsdFile &msd, const CString &path, Song &out, bool metadataOnly);
 
 public:
 	SMLoader() { FromCache = false; }
 	bool LoadFromSMFile( CString sPath, Song &out );
+#ifdef __EMSCRIPTEN__
+    bool LoadBrowserMetadata(const CString &text, const CString &cachePath, Song &out);
+#endif
 	bool LoadFromSMFile( CString sPath, Song &out, bool cache )
 	{
 		FromCache=cache;

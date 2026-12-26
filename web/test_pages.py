@@ -899,9 +899,18 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
             assert page.evaluate("() => Module.songLibraryReady === true && openitgDiagnostics.players.every(Boolean)")
             report["song_metadata_ready_ms"]=page.evaluate("() => openitgPerformance.startup.songLibraryReadyMs")
+            report["catalog_index"]=page.evaluate("() => openitgPerformance.catalogIndex")
+            if expected["demo-manifest.json"].get("catalogIndex"):
+                index=report["catalog_index"]
+                assert index["used"] and not index["fallback"] and index["startupAssetReads"]==0,index
             report["selection_before_full_catalog"]=page.evaluate("() => !Module.libraryReady")
-            page.wait_for_function("() => Module.libraryReady === true",timeout=180000)
-            report["library_ready_ms"]=page.evaluate("() => openitgPerformance.startup.libraryReadyMs")
+            held=page.evaluate("() => !!window.openitgHoldCatalog")
+            if held:
+                assert report["selection_before_full_catalog"], "Wheel waited for the held catalog"
+                assert not page.evaluate("()=>window.openitgHeldSongScan"), "Index attempted a full song scan"
+            else:
+                page.wait_for_function("() => Module.libraryReady === true",timeout=180000)
+                report["library_ready_ms"]=page.evaluate("() => openitgPerformance.startup.libraryReadyMs")
             if expected_songs is not None:
                 catalog=page.evaluate("""() => ({
                     songs:openitgPerformance.library.songs,courses:openitgPerformance.library.courses,io:{...openitgPerformance.io},
@@ -947,6 +956,13 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             page.wait_for_function("""() => Module.gameScreen==='ScreenGameplay' &&
                 openitgDiagnostics.music>0.3""",timeout=180000)
             report["gameplay_ready_ms"]=round((time.monotonic()-selection)*1000)
+            if held:
+                assert page.evaluate("()=>Module.songLibraryReady && !Module.libraryReady"), "Gameplay waited for catalog"
+                report["gameplay_before_full_catalog"]=True
+                # Release the artificial course hold in active gameplay.
+                # Native maintenance must remain suspended until a menu.
+                task_count=page.evaluate("()=>openitgPages.catalogTaskTimings.count")
+                page.evaluate("()=>{window.openitgHoldCatalog=false;}")
             assert page.evaluate("() => openitgDiagnostics.songDir.toLowerCase().replace(/\\/+/g,'/').replace(/^\\/|\\/$/g,'')")==target
             baseline=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot()})")
             page.locator("#canvas").screenshot(path=str(round_dir/"native-gameplay.png"))
@@ -974,6 +990,9 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             assert len(presses)==TAP_COUNT
             end=page.evaluate("() => ({audio:openitgAudio.snapshot(),io:{...openitgPerformance.io},shared:openitgPages.sharedPack.snapshot(),heapBytes:Module.HEAPU8.buffer.byteLength,performance:openitgPerformance})")
             report["gameplay"]=end
+            if held:
+                assert page.evaluate("()=>!Module.libraryReady && openitgPages.catalogTaskTimings.count") == task_count
+                report["catalog_paused_during_gameplay"]=True
             assert end["audio"]["missing"]==baseline["audio"]["missing"]
             assert end["audio"]["sourceUnderruns"]==baseline["audio"]["sourceUnderruns"]
             assert end["io"]["mainGameplayMisses"]==baseline["io"]["mainGameplayMisses"]
@@ -993,6 +1012,14 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             report["final_io"]=page.evaluate("() => ({...openitgPerformance.io})")
             report["final_heap_bytes"]=page.evaluate("() => Module.HEAPU8.buffer.byteLength")
             assert report["final_heap_bytes"]<=256*1024*1024,report["final_heap_bytes"]
+            if held:
+                page.keyboard.press("Enter",delay=80)
+                page.wait_for_function("()=>Module.gameScreen==='ScreenSelectMusic' || Module.gameScreen==='ScreenTitleMenu'",timeout=60000)
+                page.wait_for_function("()=>Module.libraryReady===true",timeout=180000)
+                report["library_ready_ms"]=page.evaluate("()=>openitgPerformance.startup.libraryReadyMs")
+                report["library_readiness_includes_deliberate_hold"]=True
+                page.evaluate("""()=>{const u=new URL(location.href);u.searchParams.delete('holdcatalog');
+                    history.replaceState(null,'',u.href);}""")
             if expected_songs is not None:
                 full=page.evaluate("() => window.openitgFullFrameProbe")
                 gaps=sorted(full.pop("gaps"))
@@ -1049,7 +1076,30 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             cdp.send("Network.emulateNetworkConditions",link)
             result["link"]=link
             start=time.monotonic()
-            page.goto(url+"?diagnostics=1",wait_until="commit")
+            # No extra gameplay round: use the actual cold scored release
+            # test to prove the native wheel and song remain playable while
+            # the rest of the catalog is unavailable. Stress run retains its
+            # original complete-catalog metrics.
+            hold_catalog=expected_songs is None and bool(expected["demo-manifest.json"].get("catalogIndex"))
+            if hold_catalog:
+                page.add_init_script("""(() => {
+                    if(!new URLSearchParams(location.search).has('holdcatalog'))return;
+                    let state;
+                    window.openitgHoldCatalog=true;
+                    Object.defineProperty(window,'openitgPages',{configurable:true,get(){return state;},set(p){
+                        state=p; let prepare;
+                        Object.defineProperty(p,'prepareLibraryTask',{configurable:true,get(){return prepare;},set(fn){
+                            prepare=key=>{
+                                if(window.openitgHoldCatalog && key.startsWith('1:')){
+                                    window.openitgHeldSongScan=key;return false;
+                                }
+                                if(window.openitgHoldCatalog && key.startsWith('4:'))return false;
+                                return fn(key);
+                            };
+                        }});
+                    }});
+                })()""")
+            page.goto(url+"?diagnostics=1"+("&holdcatalog=1" if hold_catalog else ""),wait_until="commit")
             page.wait_for_function("""() => Module?.gameScreen === 'ScreenTitleMenu' ||
                 window.openitgPagesError""",timeout=180000)
             assert not page.evaluate("() => window.openitgPagesError || null")

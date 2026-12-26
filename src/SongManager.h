@@ -60,6 +60,7 @@ public:
     bool AdvanceBrowserLibrary();
     bool BrowserLibraryPending() const { return m_browserLibraryPending; }
     bool BrowserSongScanDone() const { return m_browserSongScanDone; }
+    bool BrowserUsesIndexedCatalog() const { return m_browserUsingIndexedCatalog; }
     bool BrowserSongMetadataReady() const { return !m_browserLibraryPending || m_browserSongMetadataReady; }
     void BrowserCompleteSongMetadata() { m_browserSongMetadataReady=true; }
     bool BrowserBlocksScreen(const CString &screen) const;
@@ -127,11 +128,12 @@ public:
 protected:
 #ifdef __EMSCRIPTEN__
     struct BrowserLibraryTask {
-        enum Kind { Discover, SongFile, GroupEnd, DiscoverCourses, CourseFile, Autogen };
+        enum Kind { Discover, SongFile, GroupEnd, DiscoverCourses, CourseFile, Autogen, IndexedSong };
         Kind kind;
         CString path, group;
-        BrowserLibraryTask(Kind k, const CString &p="", const CString &g=""):
-            kind(k), path(p), group(g) {}
+        int record;
+        BrowserLibraryTask(Kind k, const CString &p="", const CString &g="",int i=-1):
+            kind(k), path(p), group(g), record(i) {}
     };
     vector<BrowserLibraryTask> m_browserLibraryTasks;
     struct BrowserGroupLess {
@@ -142,7 +144,7 @@ protected:
     std::map<CString, vector<Song*>, BrowserGroupLess> m_browserCourseNames;
     unsigned m_browserLibraryNext, m_browserGroupStart;
     unsigned m_browserSongsScanned, m_browserSongsTotal, m_browserCoursesScanned, m_browserCoursesTotal;
-    bool m_browserLibraryPending, m_browserSongScanDone, m_browserSongMetadataReady;
+    bool m_browserLibraryPending, m_browserSongScanDone, m_browserSongMetadataReady, m_browserUsingIndexedCatalog;
 #endif
 	void LoadStepManiaSongDir( CString sDir, LoadingWindow *ld );
 	void LoadDWISongDir( CString sDir );

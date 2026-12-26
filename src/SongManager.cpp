@@ -15,6 +15,9 @@
 #include "Sprite.h"
 #include "ProfileManager.h"
 #include "NotesLoaderSM.h"
+#ifdef __EMSCRIPTEN__
+#include "NotesWriterSM.h"
+#endif
 #include "RageFileManager.h"
 #include "UnlockManager.h"
 #include "StatsManager.h"
@@ -46,7 +49,7 @@ SongManager::SongManager()
 {
 #ifdef __EMSCRIPTEN__
     m_browserLibraryPending=false;
-    m_browserSongScanDone=m_browserSongMetadataReady=false;
+    m_browserSongScanDone=m_browserSongMetadataReady=m_browserUsingIndexedCatalog=false;
     m_browserLibraryNext=m_browserGroupStart=0;
     m_browserSongsScanned=m_browserSongsTotal=m_browserCoursesScanned=m_browserCoursesTotal=0;
 #endif
@@ -95,6 +98,53 @@ EM_JS(int, BrowserCatalogKnownRejected, (const char *folder), {
 EM_JS(void, BrowserCatalogFolderResult, (const char *folder,int accepted), {
     globalThis.openitgPages?.catalogFolderResult?.(UTF8ToString(folder),!!accepted);
 });
+EM_JS(int, BrowserIndexedSongCount, (), {
+    return globalThis.openitgPages?.catalogIndex?.records.length ?? -1;
+});
+EM_JS(int, BrowserIndexedFolderCount, (), {
+    return globalThis.openitgPages.catalogIndex.folderCount;
+});
+EM_JS(int, BrowserBeginIndexedCatalog, (), {
+    const p=globalThis.openitgPages;
+    return p.beginIndexedCatalog();
+});
+EM_JS(char*, BrowserIndexedSongField, (int i,int field), {
+    const value=String(globalThis.openitgPages.catalogIndex.records[i][field]);
+    const size=lengthBytesUTF8(value)+1;
+    const ptr=_malloc(size);
+    stringToUTF8(value,ptr,size);
+    return ptr;
+});
+EM_JS(int, BrowserIndexedSongIsAlias, (int i), {
+    return globalThis.openitgPages.catalogIndex.records[i][3]?1:0;
+});
+EM_JS(void, BrowserDisableCatalogIndex, (), {
+    globalThis.openitgPages.disableIndexedCatalog();
+});
+EM_JS(int, BrowserCatalogExportEnabled, (), {
+    return new URLSearchParams(location.search).has("catalogbuild")?1:0;
+});
+EM_JS(void, BrowserExportCatalogSong, (const char *dir,const char *group,const char *banner,int alias,const char *cache,const char *metadata), {
+    globalThis.openitgPages.catalogExportRecords.push([
+        UTF8ToString(dir),UTF8ToString(group),UTF8ToString(banner),!!alias,
+        UTF8ToString(cache),UTF8ToString(metadata)]);
+});
+static CString BrowserGetIndexedSongField(int record,int field)
+{
+    char *ptr=BrowserIndexedSongField(record,field);
+    CString value(ptr);
+    free(ptr);
+    return value;
+}
+static void BrowserMaybeExportSong(const Song &song,const CString &banner)
+{
+    if(!BrowserCatalogExportEnabled())return;
+    NotesWriterSM writer;
+    const CString metadata=writer.WriteBrowserMetadata(song);
+    BrowserExportCatalogSong(song.GetSongDir().c_str(),song.m_sGroupName.c_str(),
+        banner.c_str(),song.m_bIsSymLink,song.GetCacheFilePath().c_str(),metadata.c_str());
+}
+
 bool SongManager::BrowserBlocksScreen(const CString &screen) const
 {
     if(!m_browserLibraryPending)return false;
@@ -117,7 +167,7 @@ void SongManager::BeginBrowserLibrary()
     m_browserLibraryNext=m_browserGroupStart=0;
     m_browserSongsScanned=m_browserSongsTotal=m_browserCoursesScanned=m_browserCoursesTotal=0;
     m_browserLibraryPending=true;
-    m_browserSongScanDone=m_browserSongMetadataReady=false;
+    m_browserSongScanDone=m_browserSongMetadataReady=m_browserUsingIndexedCatalog=false;
 }
 
 // Main-thread catalog mutations are confined to individual tasks between
@@ -132,13 +182,27 @@ bool SongManager::AdvanceBrowserLibrary()
     unsigned completed=0;
     while (m_browserLibraryNext < m_browserLibraryTasks.size()) {
     const BrowserLibraryTask task=m_browserLibraryTasks[m_browserLibraryNext];
-    if(completed && (task.kind!=BrowserLibraryTask::SongFile ||
-                     completed>=32 || budget.Ago()>=0.002f))return false;
+    const bool songTask=task.kind==BrowserLibraryTask::SongFile || task.kind==BrowserLibraryTask::IndexedSong;
+    if(completed && (!songTask || completed>=32 || budget.Ago()>=0.002f))return false;
     const CString key=ssprintf("%d:%s:%s",int(task.kind),task.group.c_str(),task.path.c_str());
-    if (!BrowserCatalogTaskReady(key.c_str())) return false;
+    const bool memoryOnly=task.kind==BrowserLibraryTask::IndexedSong ||
+        (task.kind==BrowserLibraryTask::Discover && BrowserIndexedSongCount()>=0);
+    if (!memoryOnly && !BrowserCatalogTaskReady(key.c_str())) return false;
     BrowserCatalogTaskBegin(key.c_str());
     switch(task.kind) {
     case BrowserLibraryTask::Discover: {
+        const int indexed=BrowserIndexedSongCount();
+        if(indexed>=0) {
+            m_browserUsingIndexedCatalog=true;
+            // No directory walk or per-song file I/O. The complete compact
+            // metadata is already in the versioned static manifest.
+            m_browserSongsTotal=BrowserIndexedFolderCount();
+            m_browserSongsScanned=BrowserBeginIndexedCatalog();
+            for(int i=0;i<indexed;++i)
+                m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::IndexedSong,ssprintf("%i",i),"",i));
+            m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::DiscoverCourses));
+            break;
+        }
         CString root=SONGS_DIR;
         if(root.Right(1)!="/")root+="/";
         CStringArray groups;
@@ -175,11 +239,47 @@ bool SongManager::AdvanceBrowserLibrary()
         ++m_browserSongsScanned;
         break;
     }
+    case BrowserLibraryTask::IndexedSong: {
+        const CString dir=BrowserGetIndexedSongField(task.record,0);
+        const CString group=BrowserGetIndexedSongField(task.record,1);
+        const CString banner=BrowserGetIndexedSongField(task.record,2);
+        const bool alias=BrowserIndexedSongIsAlias(task.record)!=0;
+        const CString cache=BrowserGetIndexedSongField(task.record,4);
+        const CString metadata=BrowserGetIndexedSongField(task.record,5);
+        Song *song=new Song;
+        if(!song->LoadBrowserCatalogSong(dir,group,alias,metadata) || song->GetCacheFilePath()!=cache) {
+            // No song has been exposed to the wheel yet. Reject a malformed
+            // index as a unit and recover using the normal native scanner.
+            delete song;
+            BrowserCatalogTaskEnd();
+            LOG->Warn("Browser song catalog index invalid; recovering by scanning");
+            FreeSongs();
+            BrowserDisableCatalogIndex();
+            BeginBrowserLibrary();
+            return false;
+        }
+        if(find(m_sSongGroupNames.begin(),m_sSongGroupNames.end(),group)==m_sSongGroupNames.end()) {
+            m_sSongGroupNames.push_back(group);
+            m_sSongGroupBannerPaths.push_back(banner);
+        }
+        m_pSongs.push_back(song);
+        if(!alias) {
+            ++m_browserSongsScanned;
+            BrowserCatalogFolderResult(dir.c_str(),1);
+        }
+        BrowserMaybeExportSong(*song,banner);
+        break;
+    }
     case BrowserLibraryTask::GroupEnd:
         if(m_pSongs.size()>m_browserGroupStart) {
             AddGroup(task.path,task.group);
             BANNERCACHE->CacheBanner(GetGroupBannerPath(task.group));
             LoadGroupSymLinks(task.path,task.group);
+            if(BrowserCatalogExportEnabled()) {
+                const CString banner=GetGroupBannerPath(task.group);
+                for(unsigned i=m_browserGroupStart;i<m_pSongs.size();++i)
+                    BrowserMaybeExportSong(*m_pSongs[i],banner);
+            }
         }
         m_browserGroupStart=m_pSongs.size();
         break;
@@ -240,7 +340,7 @@ bool SongManager::AdvanceBrowserLibrary()
     BrowserCatalogTaskEnd();
     ++m_browserLibraryNext;
     ++completed;
-    if(task.kind!=BrowserLibraryTask::SongFile)break;
+    if(!songTask)break;
     }
     return m_browserLibraryNext>=m_browserLibraryTasks.size();
 }

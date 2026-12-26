@@ -42,6 +42,9 @@ public:
 	const RadarValues& GetRadarValues() const { return Real()->m_CachedRadarValues; }
 
 	void SetFile( CString fn );
+#ifdef __EMSCRIPTEN__
+    void SetBrowserCachedHash(unsigned hash) { m_uHash=hash; }
+#endif
 	void SetSavedToDisk( bool b ) { m_bSavedToDisk = b; }
 	bool GetSavedToDisk() { return m_bSavedToDisk; }
 	void SetDifficultyAndDescription( Difficulty dc, CString sDescription );

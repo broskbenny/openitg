@@ -19,6 +19,10 @@
 #include "BannerCache.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+EM_JS(int, BrowserVisibleAssetReady, (const char *path), {
+    const ready=globalThis.openitgPages?.prepareVisibleAsset?.(UTF8ToString(path));
+    return ready===-1?-1:ready===false?0:1;
+});
 EM_JS(void, BrowserCancelConfirmedSong, (), {
     globalThis.openitgPages?.cancelSong?.();
 });
@@ -716,6 +720,13 @@ void ScreenSelectMusic::CheckBackgroundRequests()
 {
 	if( g_bCDTitleWaiting )
 	{
+#ifdef __EMSCRIPTEN__
+        if(SONGMAN->BrowserUsesIndexedCatalog() && !g_sCDTitlePath.empty()) {
+            const int ready=BrowserVisibleAssetReady(g_sCDTitlePath.c_str());
+            if(!ready)return;
+            if(ready<0)g_sCDTitlePath="";
+        }
+#endif
 		/* The CDTitle is normally very small, so we don't bother waiting to display it. */
 		CString sPath;
 		if( m_BackgroundLoader.IsCacheFileFinished(g_sCDTitlePath, sPath) )
@@ -751,6 +762,18 @@ void ScreenSelectMusic::CheckBackgroundRequests()
 
 	if( g_bBannerWaiting )
 	{
+#ifdef __EMSCRIPTEN__
+        if(SONGMAN->BrowserUsesIndexedCatalog() && !g_sBannerPath.empty() &&
+            !TEXTUREMAN->IsTextureRegistered(Sprite::SongBannerTexture(g_sBannerPath))) {
+            const int ready=BrowserVisibleAssetReady(g_sBannerPath.c_str());
+            if(!ready)return;
+            if(ready<0) {
+                g_bBannerWaiting=false;
+                m_Banner.LoadFallback();
+                return;
+            }
+        }
+#endif
 		if( m_Banner.GetTweenTimeLeft() > 0 )
 			return;
 
@@ -2255,6 +2278,19 @@ void ScreenSelectMusic::AfterMusicChange()
 	if( bWantBanner )
 	{
 		LOG->Trace("LoadFromCachedBanner(%s)",g_sBannerPath .c_str());
+#ifdef __EMSCRIPTEN__
+        if(SONGMAN->BrowserUsesIndexedCatalog() && !g_sBannerPath.empty()) {
+            if(TEXTUREMAN->IsTextureRegistered(Sprite::SongBannerTexture(g_sBannerPath)))
+                m_Banner.Load(g_sBannerPath,true);
+            else {
+                // Async fetch selected artwork only. Never synchronously
+                // decode a different song's banner on a rapid wheel move.
+                m_Banner.LoadFallback();
+                m_BackgroundLoader.CacheFile(g_sBannerPath);
+                g_bBannerWaiting=true;
+            }
+        } else
+#endif
 		if( m_Banner.LoadFromCachedBanner( g_sBannerPath ) )
 		{
 			/* If the high-res banner is already loaded, just

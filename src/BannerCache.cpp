@@ -1,4 +1,7 @@
 #include "global.h"
+#ifdef __EMSCRIPTEN__
+#include "SongManager.h"
+#endif
 #include "RageDisplay.h"
 #include "RageLog.h"
 #include "RageSurface_Load.h"
@@ -57,6 +60,9 @@ void BannerCache::Demand()
 	++g_iDemandRefcount;
 	if( g_iDemandRefcount > 1 )
 		return;
+#ifdef __EMSCRIPTEN__
+    if(SONGMAN && SONGMAN->BrowserUsesIndexedCatalog())return;
+#endif
 	
 	if( PREFSMAN->m_BannerCache != PrefsManager::BNCACHE_LOW_RES_LOAD_ON_DEMAND )
 		return;

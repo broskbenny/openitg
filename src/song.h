@@ -63,6 +63,9 @@ public:
 	NotesLoader *MakeLoader( const CString &sDir ) const;
 
 	bool LoadFromSongDir( const CString &sDir );
+#ifdef __EMSCRIPTEN__
+    bool LoadBrowserCatalogSong(const CString &dir,const CString &group,bool alias,const CString &text);
+#endif
 	bool LoadFromCustomSongDir( const CString &sDir, const CString &sGroupName, PlayerNumber pn );
 
 	void TidyUpData();	// call after loading to clean up invalid data

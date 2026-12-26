@@ -5,13 +5,17 @@
 
 class Song;
 class Steps;
-class RageFile;
+class RageFileBasic;
 class NotesWriterSM
 {
-	void WriteGlobalTags( RageFile &f, const Song &out );
+	void WriteGlobalTags( RageFileBasic &f, const Song &out );
+    void WriteCacheTags( RageFileBasic &f, const Song &out );
 	static CString GetSMNotesTag( const Song &song, const Steps &in, bool bSavingCache );
 
 public:
+#ifdef __EMSCRIPTEN__
+    CString WriteBrowserMetadata(const Song &song);
+#endif
 	bool Write( CString sPath, const Song &out, bool bSavingCache );
 	static void GetEditFile( const Song *pSong, const Steps *pSteps, CString &sOut );
 };

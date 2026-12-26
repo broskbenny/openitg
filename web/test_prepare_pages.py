@@ -6,7 +6,7 @@ import unittest
 
 from prepare_pages import (merge_songs, pack, CHUNK_SIZE, strip_wasm_debug,
                            package_engine, publish, native_cache_path, repack_native_cache,
-                           write_startup_plan, validate_native_cache_index, remap_screen_ranges, adapt_imported_themes, write_catalog_folder_index)
+                           write_startup_plan, validate_native_cache_index, remap_screen_ranges, adapt_imported_themes, write_catalog_folder_index, write_browser_catalog)
 import hashlib
 import gzip
 
@@ -75,6 +75,28 @@ class TestPagesSongs(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 write_catalog_folder_index(out, {"Songs/Group/Chart only": False})
 
+    def test_metadata_catalog_bound_to_exact_native_cache(self):
+        with tempfile.TemporaryDirectory() as root:
+            content = Path(root) / "content"
+            folder = "Songs/Group/Track"
+            (content / folder).mkdir(parents=True)
+            cache = content / "Cache/Songs/123"
+            cache.parent.mkdir(parents=True)
+            cache.write_bytes(b"fixture")
+            out = Path(root) / "pack"
+            out.mkdir()
+            pack(content, out)
+            record = ["//" + folder + "/", "Group", "", False, "Cache/Songs/123",
+                      "#HASMUSIC:1;\n#CACHENOTE:dance-single::Easy:3:0,0,0,0,0:123;"]
+            write_browser_catalog(out, [record], {folder: True})
+            manifest = json.loads((out / "demo-manifest.json").read_text())
+            self.assertEqual(manifest["catalogIndex"]["packVersion"], manifest["version"])
+            self.assertEqual(manifest["catalogIndex"]["records"], [record])
+            bad = record[:]
+            bad[5] += "\n#NOTES:fixture;"
+            with self.assertRaises(RuntimeError):
+                write_browser_catalog(out, [bad], {folder: True})
+
     def test_native_paths_and_same_size_updates(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
@@ -114,11 +136,11 @@ class TestPagesSongs(unittest.TestCase):
             self.assertNotEqual(m["version"], n["version"])
 
     def test_native_cache_repack_keeps_song_hashes_and_excludes_state(self):
-        for name in ("Cache/index.cache", "Cache/banners.cache", "Cache/Songs/123", "Cache/Banners/456"):
+        for name in ("Cache/index.cache", "Cache/banners.cache", "Cache/Songs/123", "Cache/Banners/456", "Cache/Courses/123"):
             self.assertTrue(native_cache_path(name))
         for name in ("Data/Preferences.ini", "Save/Profiles/00000000/Stats.xml",
                      "Cache/Songs/../index.cache", "Cache/Songs/12/3",
-                     "Cache/Courses/123", "Cache/Songs/123.txt"):
+                     "Cache/Songs/123.txt"):
             self.assertFalse(native_cache_path(name))
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

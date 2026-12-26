@@ -4,6 +4,9 @@
 #include "GameManager.h"
 #include "RageLog.h"
 #include "RageFileManager.h"
+#ifdef __EMSCRIPTEN__
+#include "RageFileDriverMemory.h"
+#endif
 #include "song.h"
 #include <cstring>
 #include <cerrno>
@@ -30,7 +33,7 @@ static CString BackgroundChangeToString( const BackgroundChange &bgc )
 	return s;
 }
 
-void NotesWriterSM::WriteGlobalTags( RageFile &f, const Song &out )
+void NotesWriterSM::WriteGlobalTags( RageFileBasic &f, const Song &out )
 {
 	f.PutLine( ssprintf( "#TITLE:%s;", out.m_sMainTitle.c_str() ) );
 	f.PutLine( ssprintf( "#SUBTITLE:%s;", out.m_sSubTitle.c_str() ) );
@@ -182,6 +185,40 @@ CString NotesWriterSM::GetSMNotesTag( const Song &song, const Steps &in, bool bS
 	return JoinLineList( lines );
 }
 
+void NotesWriterSM::WriteCacheTags(RageFileBasic &f, const Song &out)
+{
+    f.PutLine(ssprintf("#FIRSTBEAT:%.3f;",out.m_fFirstBeat));
+    f.PutLine(ssprintf("#LASTBEAT:%.3f;",out.m_fLastBeat));
+    f.PutLine(ssprintf("#SONGFILENAME:%s;",out.m_sSongFileName.c_str()));
+    f.PutLine(ssprintf("#HASMUSIC:%i;",out.m_bHasMusic));
+    f.PutLine(ssprintf("#HASBANNER:%i;",out.m_bHasBanner));
+    f.PutLine(ssprintf("#MUSICLENGTH:%.3f;",out.m_fMusicLengthSeconds));
+}
+
+#ifdef __EMSCRIPTEN__
+// Native cache tags, but no note rows. The exact persisted chart hash is
+// necessary for StepsID resolution (especially edit charts).
+CString NotesWriterSM::WriteBrowserMetadata(const Song &song)
+{
+    RageFileObjMem f;
+    WriteGlobalTags(f,song);
+    WriteCacheTags(f,song);
+    const vector<Steps*> &steps=song.GetAllSteps();
+    for(unsigned i=0;i<steps.size();++i) {
+        const Steps &step=*steps[i];
+        if(step.IsAutogen() || step.WasLoadedFromProfile())continue;
+        CStringArray radar;
+        FOREACH_RadarCategory(r)radar.push_back(ssprintf("%.3f",step.GetRadarValues()[r]));
+        f.PutLine(ssprintf("#CACHENOTE:%s:%s:%s:%d:%s:%u;",
+            GameManager::StepsTypeToString(step.m_StepsType).c_str(),step.GetDescription().c_str(),
+            DifficultyToString(step.GetDifficulty()).c_str(),step.GetMeter(),
+            join(",",radar).c_str(),step.GetHash()));
+    }
+    f.Flush();
+    return f.GetString();
+}
+#endif
+
 bool NotesWriterSM::Write(CString sPath, const Song &out, bool bSavingCache)
 {
 	/* Flush dir cache when writing steps, so the old size isn't cached. */
@@ -205,14 +242,9 @@ bool NotesWriterSM::Write(CString sPath, const Song &out, bool bSavingCache)
 	WriteGlobalTags( f, out );
 	if( bSavingCache )
 	{
-		f.PutLine( ssprintf( "// cache tags:" ) );
-		f.PutLine( ssprintf( "#FIRSTBEAT:%.3f;", out.m_fFirstBeat ) );
-		f.PutLine( ssprintf( "#LASTBEAT:%.3f;", out.m_fLastBeat ) );
-		f.PutLine( ssprintf( "#SONGFILENAME:%s;", out.m_sSongFileName.c_str() ) );
-		f.PutLine( ssprintf( "#HASMUSIC:%i;", out.m_bHasMusic ) );
-		f.PutLine( ssprintf( "#HASBANNER:%i;", out.m_bHasBanner ) );
-		f.PutLine( ssprintf( "#MUSICLENGTH:%.3f;", out.m_fMusicLengthSeconds ) );
-		f.PutLine( ssprintf( "// end cache tags" ) );
+        f.PutLine("// cache tags:");
+        WriteCacheTags(f,out);
+        f.PutLine("// end cache tags");
 	}
 
 	//

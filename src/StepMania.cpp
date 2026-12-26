@@ -2081,7 +2081,7 @@ static void BrowserAdvanceLibrary()
             SONGMAN->UpdateRankingCourses();
             break;
         case 3:
-            SONGMAN->PreloadSongImages();
+            if(!SONGMAN->BrowserUsesIndexedCatalog())SONGMAN->PreloadSongImages();
             break;
         case 4:
             if(!AdvanceBrowserCatalogXml()) {

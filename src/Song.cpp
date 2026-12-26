@@ -315,6 +315,31 @@ bool Song::LoadFromSongDir( const CString &sDir_ )
 	return true;	// do load this song
 }
 
+#ifdef __EMSCRIPTEN__
+// The release already verified every indexed chart with the exact native
+// cache parser. Instantiate only metadata, keeping Steps tied to that
+// immutable cache for lazy Decompress when the selected chart is played.
+bool Song::LoadBrowserCatalogSong(const CString &dir,const CString &group,bool alias,const CString &text)
+{
+    if(dir.empty() || group.empty() || dir.Right(1)!="/")return false;
+    m_sSongDir=dir;
+    m_sGroupName=group;
+    m_bIsSymLink=alias;
+    SMLoader loader;
+    if(!loader.LoadBrowserMetadata(text,GetCacheFilePath(),*this) || !m_bHasMusic ||
+       m_sMusicFile.empty() || m_sSongFileName.empty())return false;
+    loader.TidyUpData(*this,true);
+    FOREACH(Steps*,m_vpSteps,s) {
+        (*s)->SetFile(GetCacheFilePath());
+        (*s)->Compress();
+    }
+    if(!alias)AddAutoGenNotes();
+    m_sGameplayMusic=GetMusicPath();
+    m_fStepsLengthSeconds=m_Timing.GetElapsedTimeFromBeat(m_fLastBeat);
+    return true;
+}
+#endif
+
 bool Song::LoadFromCustomSongDir( const CString &sDir_, const CString &sGroupName, PlayerNumber pn )
 {
 	CString sDir = sDir_;

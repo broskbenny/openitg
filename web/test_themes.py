@@ -29,6 +29,9 @@ def run(url, output):
                 Object.defineProperty(p,'prepareLibraryTask',{configurable:true,
                     get(){return prepare;},set(fn){
                         prepare=key=>{
+                            if(window.openitgHoldCourses && key.startsWith('1:')){
+                                window.openitgHeldSongScan=key;return false;
+                            }
                             if(window.openitgHoldCourses && key.startsWith('4:')){
                                 window.openitgHeldCourseTask=key;return false;
                             }
@@ -137,6 +140,10 @@ def run(url, output):
                         page.locator("#canvas").screenshot(path=str(output / (theme+"-progress.png")))
                 if idx==0:
                     page.wait_for_function("()=>window.openitgHeldCourseTask && Module.songLibraryReady && !Module.libraryReady",timeout=60000)
+                    assert not page.evaluate("()=>!!window.openitgHeldSongScan"), "Public song index attempted a per-song scan"
+                    index=page.evaluate("()=>openitgPerformance.catalogIndex")
+                    assert index["used"] and not index["fallback"] and index["startupAssetReads"]==0,index
+                    row["compact_catalog"]=index
                     # Options must be usable while the course catalog is held.
                     page.locator("#canvas").focus()
                     for _ in range(12):
