@@ -897,7 +897,10 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             page.wait_for_function("choice => openitgMenuState.choice!==choice",arg=choice,timeout=15000)
             page.keyboard.press("Enter",delay=80)
             page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
-            assert page.evaluate("() => Module.libraryReady === true && openitgDiagnostics.players.every(Boolean)")
+            assert page.evaluate("() => Module.songLibraryReady === true && openitgDiagnostics.players.every(Boolean)")
+            report["song_metadata_ready_ms"]=page.evaluate("() => openitgPerformance.startup.songLibraryReadyMs")
+            report["selection_before_full_catalog"]=page.evaluate("() => !Module.libraryReady")
+            page.wait_for_function("() => Module.libraryReady === true",timeout=180000)
             report["library_ready_ms"]=page.evaluate("() => openitgPerformance.startup.libraryReadyMs")
             if expected_songs is not None:
                 catalog=page.evaluate("""() => ({
@@ -1117,7 +1120,9 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
                 page.wait_for_function("choice => openitgMenuState.choice!==choice",arg=choice,timeout=15000)
                 page.keyboard.press("Enter",delay=80)
                 page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
-                assert page.evaluate("() => Module.libraryReady === true && openitgDiagnostics.players.every(Boolean)")
+                assert page.evaluate("() => Module.songLibraryReady === true && openitgDiagnostics.players.every(Boolean)")
+                warm["selection_before_full_catalog"]=page.evaluate("() => !Module.libraryReady")
+                page.wait_for_function("() => Module.libraryReady === true",timeout=180000)
                 warm["library_ready_ms"]=page.evaluate("() => openitgPerformance.startup.libraryReadyMs")
                 result["warm_gameplay_skipped"]=True
             else:

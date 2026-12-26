@@ -46,6 +46,7 @@ SongManager::SongManager()
 {
 #ifdef __EMSCRIPTEN__
     m_browserLibraryPending=false;
+    m_browserSongScanDone=m_browserSongMetadataReady=false;
     m_browserLibraryNext=m_browserGroupStart=0;
     m_browserSongsScanned=m_browserSongsTotal=m_browserCoursesScanned=m_browserCoursesTotal=0;
 #endif
@@ -86,6 +87,27 @@ EM_JS(void, BrowserCatalogTaskEnd, (), {
     globalThis.openitgPages?.endLibraryTask?.();
 });
 
+// The publication scanner supplies exact rejected folders for this immutable
+// pack. Private/local content cannot reuse those decisions.
+EM_JS(int, BrowserCatalogKnownRejected, (const char *folder), {
+    return globalThis.openitgPages?.catalogKnownRejected?.(UTF8ToString(folder)) ? 1 : 0;
+});
+EM_JS(void, BrowserCatalogFolderResult, (const char *folder,int accepted), {
+    globalThis.openitgPages?.catalogFolderResult?.(UTF8ToString(folder),!!accepted);
+});
+bool SongManager::BrowserBlocksScreen(const CString &screen) const
+{
+    if(!m_browserLibraryPending)return false;
+    // Options, title, style, stage, gameplay and return routes are not
+    // blocked by maintenance/export work. Only real data dependencies wait.
+    if(screen.find("Course")!=CString::npos || screen=="ScreenRanking" || screen=="ScreenEditMenu" ||
+       (screen=="ScreenSelectMusic" && GAMESTATE->IsCourseMode()))return true;
+    if(screen=="ScreenSelectMusic" || screen=="ScreenJukeboxMenu" ||
+       screen=="ScreenSelectGroup" ||
+       screen=="ScreenJukebox")return !m_browserSongMetadataReady;
+    return false;
+}
+
 void SongManager::BeginBrowserLibrary()
 {
     ASSERT(m_pSongs.empty() && m_pCourses.empty());
@@ -95,6 +117,7 @@ void SongManager::BeginBrowserLibrary()
     m_browserLibraryNext=m_browserGroupStart=0;
     m_browserSongsScanned=m_browserSongsTotal=m_browserCoursesScanned=m_browserCoursesTotal=0;
     m_browserLibraryPending=true;
+    m_browserSongScanDone=m_browserSongMetadataReady=false;
 }
 
 // Main-thread catalog mutations are confined to individual tasks between
@@ -127,8 +150,17 @@ bool SongManager::AdvanceBrowserLibrary()
             GetDirListing(root+groups[i]+"/*",songs,true,true);
             SortCStringArray(songs);
             m_browserSongsTotal += songs.size();
-            for(unsigned j=0;j<songs.size();++j)
-                m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::SongFile,songs[j],groups[i]));
+            for(unsigned j=0;j<songs.size();++j) {
+                if(BrowserCatalogKnownRejected(songs[j].c_str())) {
+                    // This exact folder was rejected by the native packaging
+                    // scanner. Count its completed validation, not a local
+                    // media read; a new release or private pack scans anew.
+                    ++m_browserSongsScanned;
+                    BrowserCatalogFolderResult(songs[j].c_str(),0);
+                } else {
+                    m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::SongFile,songs[j],groups[i]));
+                }
+            }
             m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::GroupEnd,root,groups[i]));
         }
         m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::DiscoverCourses));
@@ -136,7 +168,9 @@ bool SongManager::AdvanceBrowserLibrary()
     }
     case BrowserLibraryTask::SongFile: {
         Song *song=new Song;
-        if(song->LoadFromSongDir(task.path))m_pSongs.push_back(song);
+        const bool accepted=song->LoadFromSongDir(task.path);
+        BrowserCatalogFolderResult(task.path.c_str(),accepted);
+        if(accepted)m_pSongs.push_back(song);
         else delete song;
         ++m_browserSongsScanned;
         break;
@@ -186,6 +220,9 @@ bool SongManager::AdvanceBrowserLibrary()
                 m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::CourseFile,paths[i],*group));
         }
         m_browserLibraryTasks.push_back(BrowserLibraryTask(BrowserLibraryTask::Autogen));
+        // Alias lookup has captured original scan order now. MusicWheel may
+        // sort the stable Song pointers only after this boundary.
+        m_browserSongScanDone=true;
         break;
     }
     case BrowserLibraryTask::CourseFile: {

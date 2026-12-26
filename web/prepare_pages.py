@@ -282,6 +282,22 @@ def repack_native_cache(content, output, song_data_floor=0):
         shutil.rmtree(output / "packs" / previous["version"])
 
 
+def write_catalog_folder_index(output, results):
+    """Use only the exact native scanner's decisions for immutable folders."""
+    path = output / "demo-manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    folders = {r[1] for r in manifest["rows"] if r[2] is None
+               and len(r[1].split("/")) == 3 and r[1].split("/")[0].casefold() == "songs"}
+    if not isinstance(results, dict) or set(results) != folders or any(
+            type(v) is not bool for v in results.values()):
+        raise RuntimeError("Published native folder decisions do not cover the exact song directories")
+    manifest["catalogRejectedSongFolders"] = sorted(folder for folder, accepted in results.items()
+                                                     if not accepted)
+    path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"Native catalog index: {sum(results.values())} playable folders, "
+          f"{len(results)-sum(results.values())} prevalidated unavailable folders", flush=True)
+
+
 def remap_screen_ranges(manifest, traces):
     """Translate native file-relative reads into this pack's chunk numbers."""
     files = {name.casefold(): (offset, size)
@@ -428,6 +444,10 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
         stats["title_io"] = title_io
         stats["library_wall_ms"] = round((time.monotonic() - started) * 1000)
         stats["library"] = page.evaluate("() => openitgPerformance.library || null")
+        folder_results = page.evaluate("() => openitgPages.catalogFolderResults")
+        if len(folder_results) != stats["library"]["total"]:
+            raise RuntimeError("Native folder decisions incomplete")
+
         # A complete persisted native catalog, not just a ready flag, is
         # required after the incremental export. Parse using browser XML.
         stats["catalog_xml"] = page.evaluate("""async () => {
@@ -456,6 +476,9 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
                 raise RuntimeError("Published native catalog differs from uncached catalog: "
                                    + json.dumps({"expected": expected_library, "actual": stats["library"]})
                                    + "; native cache log: " + str(cache_log))
+            manifest_rejected = page.evaluate("() => openitgPages.manifest.catalogRejectedSongFolders || []")
+            if sorted(k for k, v in folder_results.items() if not v) != manifest_rejected:
+                raise RuntimeError("Native folder acceptance differs from published decisions")
             regenerated = [name for name, _ in cache
                            if name.lower().startswith(("cache/songs/", "cache/banners/")) or
                            name.lower() in ("cache/index.cache", "cache/banners.cache")]
@@ -562,7 +585,7 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
         print(f"Native uncached boot: {json.dumps(stats)}; exported {len(cache)} cache files", flush=True)
-        return stats["library"]
+        return stats["library"], folder_results
     except Exception as error:
         raise RuntimeError("Native cache generation/verification failed: " + str(recent)) from error
     finally:
@@ -585,8 +608,9 @@ def publish_with_native_cache(build, content, output, trace_screens=False, scree
                     "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
                 try:
                     url = f"http://127.0.0.1:{server.server_port}/"
-                    expected_library = native_cache_boot(browser, url, content)
+                    expected_library, folder_results = native_cache_boot(browser, url, content)
                     repack_native_cache(content, output, song_data_floor)
+                    write_catalog_folder_index(output, folder_results)
                     trace, library_tasks, measured_screens, measured_textures = native_cache_boot(
                         browser, url, trace_screens=trace_screens, expected_library=expected_library)
                     if measured_screens is not None:

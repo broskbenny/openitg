@@ -59,6 +59,10 @@ public:
     void BeginBrowserLibrary();
     bool AdvanceBrowserLibrary();
     bool BrowserLibraryPending() const { return m_browserLibraryPending; }
+    bool BrowserSongScanDone() const { return m_browserSongScanDone; }
+    bool BrowserSongMetadataReady() const { return !m_browserLibraryPending || m_browserSongMetadataReady; }
+    void BrowserCompleteSongMetadata() { m_browserSongMetadataReady=true; }
+    bool BrowserBlocksScreen(const CString &screen) const;
     unsigned BrowserSongsScanned() const { return m_browserSongsScanned; }
     unsigned BrowserSongsTotal() const { return m_browserSongsTotal; }
     unsigned BrowserCoursesScanned() const { return m_browserCoursesScanned; }
@@ -138,7 +142,7 @@ protected:
     std::map<CString, vector<Song*>, BrowserGroupLess> m_browserCourseNames;
     unsigned m_browserLibraryNext, m_browserGroupStart;
     unsigned m_browserSongsScanned, m_browserSongsTotal, m_browserCoursesScanned, m_browserCoursesTotal;
-    bool m_browserLibraryPending;
+    bool m_browserLibraryPending, m_browserSongScanDone, m_browserSongMetadataReady;
 #endif
 	void LoadStepManiaSongDir( CString sDir, LoadingWindow *ld );
 	void LoadDWISongDir( CString sDir );

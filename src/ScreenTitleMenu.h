@@ -19,6 +19,7 @@ public:
 #ifdef __EMSCRIPTEN__
     virtual void Update(float delta);
     bool m_browserLibraryWasPending;
+    bool m_browserSongMetadataWasReady;
     CString m_browserSongCountText;
 #endif
 	virtual ~ScreenTitleMenu();

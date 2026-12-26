@@ -167,6 +167,15 @@ function installPrefetch(pages) {
     let active=null,timer=null,running=false,startup=true;
     const startupReads=new Set();
     const libraryTraces=Object.create(null), libraryPlan=m.libraryTasks||{};
+    // Decisions originate in the native cache-generation run for this exact
+    // immutable public pack. Private overlays can supply missing music, so
+    // never inherit a negative decision into a private library.
+    const normalizeFolder=path=>path.replace(/^\/+|\/+$/g,"").replace(/\/+/g,"/");
+    const rejectedFolders=new Set(pages.privatePack?[]:(m.catalogRejectedSongFolders||[]));
+    const folderResults=pages.catalogFolderResults=Object.create(null);
+    pages.catalogKnownRejected=folder=>rejectedFolders.has(normalizeFolder(folder));
+    pages.catalogFolderResult=(folder,accepted)=>{folderResults[normalizeFolder(folder)]=accepted;};
+
     let taskKey=null,taskReads=null,taskRequest=null,taskStarted=0;
     const taskTimings=pages.catalogTaskTimings={count:0,totalMs:0,maxMs:0,slowest:[]};
     const inFlight=new Map();
@@ -303,7 +312,7 @@ function installPrefetch(pages) {
         }
         const request=taskRequest={key,keys:new Set(keys),attempt,running:true,retry:0};
         let next=0;
-        const run=async()=>{while(next<keys.length)await loadChunk(keys[next++],undefined,"high",15000);};
+        const run=async()=>{while(next<keys.length)await loadChunk(keys[next++],undefined,Module.songLibraryReady?"low":"high",15000);};
         Promise.all(Array.from({length:Math.min(3,keys.length)},run)).finally(()=>{
             request.running=false;request.retry=performance.now()+500;
             if(keys.some(k=>!cache.has(k)))Module.libraryFetchProblem?.("Connection interrupted. Retrying ("+attempt+"/3)…");

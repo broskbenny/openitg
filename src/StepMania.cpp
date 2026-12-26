@@ -47,6 +47,7 @@ void FlushBrowserPagesState();
 #include "SongManager.h"
 #ifdef __EMSCRIPTEN__
 #include "song.h"
+#include "ScreenSelectMusic.h"
 #endif
 #include "GameState.h"
 #include "AnnouncerManager.h"
@@ -84,9 +85,9 @@ EM_JS(int, BrowserProgressivePages, (), {
 });
 EM_JS(void, BrowserLibraryState, (int ready, int songs, int courses, int scanned, int total, int courseScanned, int courseTotal, int finalPhase), {
     Module.libraryReady=!!ready;
+    if(ready)Module.songLibraryReady=true;
     const p=globalThis.openitgPerformance;
     p.library={ready:!!ready,songs,courses,scanned,total,courseScanned,courseTotal,finalPhase};
-    Module.updateLibraryProgress?.(p.library);
     if(ready)p.startup.libraryReadyMs=performance.now();
 });
 EM_JS(int, BrowserFinalizeTaskReady, (int phase), {
@@ -97,6 +98,10 @@ EM_JS(void, BrowserFinalizeTaskBegin, (int phase), {
 });
 EM_JS(void, BrowserFinalizeTaskEnd, (), {
     globalThis.openitgPages?.endLibraryTask?.();
+});
+EM_JS(void, BrowserSongMetadataReady, (), {
+    Module.songLibraryReady=true;
+    globalThis.openitgPerformance.startup.songLibraryReadyMs=performance.now();
 });
 static bool g_browserDeferredLibrary=false;
 static int g_browserLibraryFinishPhase=0;
@@ -2044,14 +2049,28 @@ static void BrowserAdvanceLibrary()
 {
     if(!g_browserDeferredLibrary)return;
     if(g_browserLibraryFinishPhase==0) {
-        if(SONGMAN->AdvanceBrowserLibrary())++g_browserLibraryFinishPhase;
+        if(SONGMAN->BrowserSongScanDone() && !SONGMAN->BrowserSongMetadataReady()) {
+            // Profile edits can invalidate Steps pointers. Finish this work
+            // before the wheel sees a song, rather than after a game starts.
+            if(!BrowserFinalizeTaskReady(6))return;
+            BrowserFinalizeTaskBegin(6);
+            PROFILEMAN->LoadMachineEdits();
+            UNLOCKMAN->UpdateCachedPointers();
+            GAMESTATE->BrowserResolveDefaultSong();
+            SONGMAN->UpdateBest();
+            SONGMAN->UpdateShuffled();
+            SONGMAN->BrowserCompleteSongMetadata();
+            BrowserSongMetadataReady();
+            BrowserFinalizeTaskEnd();
+        } else if(SONGMAN->AdvanceBrowserLibrary())++g_browserLibraryFinishPhase;
     } else {
         const int phase=g_browserLibraryFinishPhase;
         if(!BrowserFinalizeTaskReady(phase))return;
         BrowserFinalizeTaskBegin(phase);
         switch(phase) {
         case 1:
-            PROFILEMAN->LoadMachineEdits();
+            // Fixed courses now exist. Refresh their unlock pointers; do
+            // not reload machine edits a second time on an active wheel.
             UNLOCKMAN->UpdateCachedPointers();
             break;
         case 2:
@@ -2086,12 +2105,26 @@ static void BrowserAdvanceLibrary()
 // tasks) used to extend that callback after GL submission. Run one bounded
 // catalog slice in a subsequent main-thread task instead. All native data
 // mutations still execute on the engine thread; no parallel engine access.
+static bool BrowserCatalogCanAdvance()
+{
+    Screen *top=SCREENMAN ? SCREENMAN->GetTopScreen() : NULL;
+    if(!top)return true;
+    const CString name=top->GetName();
+    if(ScreenSelectMusic *music=dynamic_cast<ScreenSelectMusic*>(top))
+        return music->BrowserCatalogCanAdvance();
+    // Never compete with a stage, player/song options, gameplay, scoring
+    // or evaluation. Menus can resume maintenance later.
+    return name=="ScreenTitleMenu" || name=="ScreenSelectStyle2" ||
+           name=="ScreenSelectGroup" || name=="ScreenOptionsMenu" ||
+           name=="ScreenOpenITGOptions";
+}
+
 static bool g_browserCatalogTaskPending=false;
 static double g_browserLastCatalogMs=0;
 extern "C" EMSCRIPTEN_KEEPALIVE void OpenITGCatalogTask()
 {
     g_browserCatalogTaskPending=false;
-    if(g_bQuitting || BrowserPageDismissing() || !g_browserDeferredLibrary)return;
+    if(g_bQuitting || BrowserPageDismissing() || !g_browserDeferredLibrary || !BrowserCatalogCanAdvance())return;
     RageTimer cost;
     BrowserAdvanceLibrary();
     g_browserLastCatalogMs=cost.GetDeltaTime()*1000.0;
@@ -2134,7 +2167,7 @@ static void BrowserGameFrame( void *pTimer )
         g_browserInputPumpReady=true;
         // Preserve the first native presentation before starting catalog work.
         static bool corePresented=false;
-        if(corePresented && !g_bQuitting && g_browserDeferredLibrary && !g_browserCatalogTaskPending) {
+        if(corePresented && !g_bQuitting && g_browserDeferredLibrary && !g_browserCatalogTaskPending && BrowserCatalogCanAdvance()) {
             g_browserCatalogTaskPending=true;
             BrowserScheduleCatalogTask();
         }

@@ -42,6 +42,9 @@ public:
 
 	virtual void MenuStart( PlayerNumber pn );
 	virtual void MenuBack( PlayerNumber pn );
+#ifdef __EMSCRIPTEN__
+    bool BrowserCatalogCanAdvance() { return !m_bMadeChoice && !m_browserSongPending && !IsTransitioning(); }
+#endif
 protected:
 	void TweenOnScreen();
 	void TweenOffScreen();

@@ -6,7 +6,7 @@ import unittest
 
 from prepare_pages import (merge_songs, pack, CHUNK_SIZE, strip_wasm_debug,
                            package_engine, publish, native_cache_path, repack_native_cache,
-                           write_startup_plan, validate_native_cache_index, remap_screen_ranges, adapt_imported_themes)
+                           write_startup_plan, validate_native_cache_index, remap_screen_ranges, adapt_imported_themes, write_catalog_folder_index)
 import hashlib
 import gzip
 
@@ -59,6 +59,21 @@ class TestPagesSongs(unittest.TestCase):
             self.assertIn("FallbackTheme=home", (home / "metrics.ini").read_text())
             self.assertEqual((home / "BGAnimations/_itg1 blue grid.png").read_bytes(), b"original image")
             self.assertIn("_itg1 blue grid.png", (home / "BGAnimations/ScreenTitleMenu background.xml").read_text())
+
+    def test_native_rejected_folder_index_is_exact(self):
+        with tempfile.TemporaryDirectory() as root:
+            content = Path(root) / "content"
+            for name in ("Song with audio", "Chart only"):
+                (content / "Songs" / "Group" / name).mkdir(parents=True)
+            out = Path(root) / "pack"
+            out.mkdir()
+            pack(content, out)
+            decisions = {"Songs/Group/Song with audio": True, "Songs/Group/Chart only": False}
+            write_catalog_folder_index(out, decisions)
+            manifest = json.loads((out / "demo-manifest.json").read_text())
+            self.assertEqual(manifest["catalogRejectedSongFolders"], ["Songs/Group/Chart only"])
+            with self.assertRaises(RuntimeError):
+                write_catalog_folder_index(out, {"Songs/Group/Chart only": False})
 
     def test_native_paths_and_same_size_updates(self):
         with tempfile.TemporaryDirectory() as root:

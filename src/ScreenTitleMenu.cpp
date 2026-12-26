@@ -73,6 +73,7 @@ void ScreenTitleMenu::Init()
 	m_textSongs.SetText( text );
 #ifdef __EMSCRIPTEN__
     m_browserLibraryWasPending=SONGMAN->BrowserLibraryPending();
+    m_browserSongMetadataWasReady=SONGMAN->BrowserSongMetadataReady();
 #endif
 	this->AddChild( &m_textSongs );
 	SET_XY_AND_ON_COMMAND( m_textSongs );
@@ -110,8 +111,12 @@ void ScreenTitleMenu::Update(float delta)
             SONGMAN->GetNumSongs(),SONGMAN->GetNumGroups(),SONGMAN->GetNumCourses(),
             pending?" (loading)":"");
         if(PREFSMAN->m_bUseUnlockSystem)text+=ssprintf(", %d unlocks",UNLOCKMAN->GetNumUnlocks());
-        if(text!=m_browserSongCountText) {m_textSongs.SetText(text);m_browserSongCountText=text;}
-        if(!pending)UpdateSelectableChoices();
+        if(text!=m_browserSongCountText) {
+            m_textSongs.SetText(text);m_browserSongCountText=text;
+        }
+        const bool songReady=SONGMAN->BrowserSongMetadataReady();
+        if(!pending || songReady!=m_browserSongMetadataWasReady)UpdateSelectableChoices();
+        m_browserSongMetadataWasReady=songReady;
         m_browserLibraryWasPending=pending;
     }
     ScreenSelectMaster::Update(delta);

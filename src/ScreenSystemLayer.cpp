@@ -8,11 +8,28 @@
 #include "RageDisplay.h"
 #include "RageLog.h"
 #include "ScreenDimensions.h"
+#ifdef __EMSCRIPTEN__
+#include "SongManager.h"
+#include <emscripten/emscripten.h>
+EM_JS(int, BrowserLibraryFetchStatus, (), {
+    const problem=Module.libraryProblem;
+    return problem ? (problem.startsWith("Unable") ? 2 : 1) : 0;
+});
+EM_JS(void, BrowserNativeLibraryMessage, (const char* text), {
+    if(globalThis.openitgPerformance)
+        globalThis.openitgPerformance.libraryMessageBar=text ? UTF8ToString(text) : null;
+});
+#endif
 
 
 REGISTER_SCREEN_CLASS( ScreenSystemLayer );
 ScreenSystemLayer::ScreenSystemLayer( const CString &sName ) : Screen(sName)
 {
+#ifdef __EMSCRIPTEN__
+    m_browserLibraryMessageVisible=false;
+    m_browserOrdinaryMessage=false;
+    m_browserLibraryMessagePoll=0;
+#endif
 	SubscribeToMessage( "RefreshCreditText" );
 	SubscribeToMessage( "SystemMessage" );
 	SubscribeToMessage( "SystemMessageNoAnimate" );
@@ -106,6 +123,12 @@ void ScreenSystemLayer::Init()
 
 void ScreenSystemLayer::ReloadCreditsText()
 {
+#ifdef __EMSCRIPTEN__
+    m_browserLibraryMessageVisible=false;
+    m_browserOrdinaryMessage=false;
+    m_browserLibraryMessagePoll=0;
+    BrowserNativeLibraryMessage(NULL);
+#endif
 	if( m_sprMessageFrame.IsLoaded() )
 		this->RemoveChild( m_sprMessageFrame );
 	m_sprMessageFrame.Load( THEME->GetPathG(m_sName,"MessageFrame") );
@@ -245,6 +268,11 @@ void ScreenSystemLayer::HandleMessage( const CString &sMessage )
 	}
 	else if( sMessage == "SystemMessage" )
 	{
+#ifdef __EMSCRIPTEN__
+        m_browserLibraryMessageVisible=false;
+        m_browserOrdinaryMessage=true;
+        BrowserNativeLibraryMessage(NULL);
+#endif
 		m_sprMessageFrame->SetHidden( false );
 		m_sprMessageFrame->PlayCommand( "On" );
 		m_sprMessageFrame->PlayCommand( "Off" );
@@ -256,6 +284,11 @@ void ScreenSystemLayer::HandleMessage( const CString &sMessage )
 	}
 	else if( sMessage == "SystemMessageNoAnimate" )
 	{
+#ifdef __EMSCRIPTEN__
+        m_browserLibraryMessageVisible=false;
+        m_browserOrdinaryMessage=true;
+        BrowserNativeLibraryMessage(NULL);
+#endif
 		m_sprMessageFrame->SetHidden( false );
 		m_sprMessageFrame->PlayCommand( "On" );
 		m_sprMessageFrame->FinishTweening();
@@ -269,6 +302,11 @@ void ScreenSystemLayer::HandleMessage( const CString &sMessage )
 	}
 	else if( sMessage == "HideSystemMessage" )
 	{
+#ifdef __EMSCRIPTEN__
+        m_browserLibraryMessageVisible=false;
+        m_browserOrdinaryMessage=false;
+        BrowserNativeLibraryMessage(NULL);
+#endif
 		m_sprMessageFrame->SetHidden( true );
 		m_textMessage.SetHidden( true );
 	}
@@ -349,9 +387,67 @@ void ScreenSystemLayer::UpdateSkips()
 	}
 }
 
+#ifdef __EMSCRIPTEN__
+// Use the original themed system-message frame and font. A catalog status is
+// lower priority than a genuine SystemMessage (e.g. preparing selected media)
+// and is never drawn over the dance playfield.
+void ScreenSystemLayer::UpdateBrowserLibraryMessage(float delta)
+{
+    const bool pending=SONGMAN && SONGMAN->BrowserLibraryPending();
+    const Screen* top=pending ? SCREENMAN->GetTopScreen() : NULL;
+    const bool relevant=top && (top->GetName()=="ScreenTitleMenu" || top->GetName().Left(12)=="ScreenSelect");
+    if(!pending || !relevant) {
+        if(m_browserLibraryMessageVisible) {
+            m_sprMessageFrame->SetHidden(true);
+            m_textMessage.SetHidden(true);
+            m_browserLibraryMessageVisible=false;
+            BrowserNativeLibraryMessage(NULL);
+        }
+        m_browserLibraryMessagePoll=0;
+        return;
+    }
+    if(m_browserOrdinaryMessage) {
+        if(m_sprMessageFrame->GetTweenTimeLeft()>0 || m_textMessage.GetTweenTimeLeft()>0)
+            return;
+        m_browserOrdinaryMessage=false;
+    }
+    m_browserLibraryMessagePoll-=delta;
+    if(m_browserLibraryMessageVisible && m_browserLibraryMessagePoll>0)
+        return;
+    m_browserLibraryMessagePoll=0.25f;
+    const unsigned total=SONGMAN->BrowserSongsTotal();
+    CString text=total ? ssprintf("Loading song library: %u/%u song folders, %d playable",
+        SONGMAN->BrowserSongsScanned(),total,SONGMAN->GetNumSongs()) : CString("Discovering song folders...");
+    if(SONGMAN->BrowserSongMetadataReady() && SONGMAN->BrowserCoursesTotal())
+        text=ssprintf("Songs: %u/%u, %d playable; courses: %u/%u",total,total,SONGMAN->GetNumSongs(),
+            SONGMAN->BrowserCoursesScanned(),SONGMAN->BrowserCoursesTotal());
+    const int problem=BrowserLibraryFetchStatus();
+    if(problem==2)text+=" - reload to retry";
+    else if(problem==1)text+=" - retrying";
+    if(!m_browserLibraryMessageVisible) {
+        m_sprMessageFrame->SetHidden(false);
+        m_sprMessageFrame->PlayCommand("On");
+        m_sprMessageFrame->FinishTweening();
+        m_textMessage.SetHidden(false);
+        m_textMessage.SetText(text);
+        m_textMessage.PlayCommand("On");
+        m_textMessage.FinishTweening();
+    } else if(text!=m_browserLibraryMessage) {
+        m_textMessage.SetText(text);
+    }
+    if(!m_browserLibraryMessageVisible || text!=m_browserLibraryMessage)
+        BrowserNativeLibraryMessage(m_textMessage.GetText().c_str());
+    m_browserLibraryMessageVisible=true;
+    m_browserLibraryMessage=text;
+}
+#endif
+
 void ScreenSystemLayer::Update( float fDeltaTime )
 {
 	Screen::Update(fDeltaTime);
+#ifdef __EMSCRIPTEN__
+    UpdateBrowserLibraryMessage(fDeltaTime);
+#endif
 
 	if( PREFSMAN  &&  (bool)PREFSMAN->m_bShowStats )
 	{

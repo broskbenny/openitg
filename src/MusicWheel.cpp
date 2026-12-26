@@ -1047,6 +1047,11 @@ void MusicWheel::ChangeMusic(int dist)
 bool MusicWheel::ChangeSort( SortOrder new_so )	// return true if change successful
 {
 	ASSERT( new_so < NUM_SORT_ORDERS );
+#ifdef __EMSCRIPTEN__
+    if(SONGMAN->BrowserLibraryPending() &&
+       (new_so==SORT_ALL_COURSES || new_so==SORT_NONSTOP_COURSES ||
+        new_so==SORT_ONI_COURSES || new_so==SORT_ENDLESS_COURSES))return false;
+#endif
 	if( GAMESTATE->m_SortOrder == new_so )
 		return false;
 
@@ -1163,6 +1168,18 @@ bool MusicWheel::Select()	// return true if this selection ends the screen
 	case TYPE_COURSE:
 		return true;
 	case TYPE_SORT:
+#ifdef __EMSCRIPTEN__
+        if(SONGMAN->BrowserLibraryPending()) {
+            const PlayMode mode=m_CurWheelItemData[m_iSelection]->m_Action.m_pm;
+            const SortOrder sort=m_CurWheelItemData[m_iSelection]->m_Action.m_SortOrder;
+            if(mode==PLAY_MODE_NONSTOP || mode==PLAY_MODE_ONI || mode==PLAY_MODE_ENDLESS ||
+               sort==SORT_ALL_COURSES || sort==SORT_NONSTOP_COURSES ||
+               sort==SORT_ONI_COURSES || sort==SORT_ENDLESS_COURSES) {
+                SCREENMAN->SystemMessage("Loading courses, please wait.");
+                return false;
+            }
+        }
+#endif
 		LOG->Trace("New sort order selected: %s - %s", 
 			m_CurWheelItemData[m_iSelection]->m_sLabel.c_str(), 
 			SortOrderToString(m_CurWheelItemData[m_iSelection]->m_Action.m_SortOrder).c_str() );

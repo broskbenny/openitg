@@ -260,9 +260,7 @@ void ScreenManager::Update( float fDeltaTime )
 	if(m_sDelayedScreen.size() != 0)
 	{
 #ifdef __EMSCRIPTEN__
-        if(SONGMAN->BrowserLibraryPending() &&
-            m_sDelayedScreen!="ScreenTitleMenu" && m_sDelayedScreen!="ScreenSelectStyle2" &&
-            m_sDelayedScreen!="ScreenExit")return;
+        if(SONGMAN->BrowserBlocksScreen(m_sDelayedScreen))return;
         // Only gate measured, ordinary menu transitions here. Branch
         // constructors may recursively change screens; do not defer them.
         if((m_sDelayedScreen=="ScreenSelectStyle2"||m_sDelayedScreen=="ScreenSelectMusic"||
@@ -575,9 +573,7 @@ void ScreenManager::SetNewScreen( const CString &sScreenName )
 	if(!PREFSMAN->m_bDelayedScreenLoad) // || m_ScreenStack.empty() )
     {
 #ifdef __EMSCRIPTEN__
-        if(SONGMAN->BrowserLibraryPending() && !m_ScreenStack.empty() &&
-            sScreenName!="ScreenTitleMenu" && sScreenName!="ScreenSelectStyle2" &&
-            sScreenName!="ScreenExit")return;
+        if(!m_ScreenStack.empty() && SONGMAN->BrowserBlocksScreen(sScreenName))return;
         if(!m_ScreenStack.empty()&&
             (sScreenName=="ScreenSelectStyle2"||sScreenName=="ScreenSelectMusic"||
              sScreenName=="ScreenSelectMusicCourse"||sScreenName=="ScreenStage"||

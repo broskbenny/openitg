@@ -40,6 +40,13 @@ private:
 	void AddTimestampLine( const CString &txt, const RageColor &color );
 	void UpdateSkips();
 	CString GetCreditsMessage( PlayerNumber pn ) const;
+#ifdef __EMSCRIPTEN__
+    void UpdateBrowserLibraryMessage(float delta);
+    bool m_browserLibraryMessageVisible;
+    bool m_browserOrdinaryMessage;
+    float m_browserLibraryMessagePoll;
+    CString m_browserLibraryMessage;
+#endif
 
 	ThemeMetric<CString> CREDITS_PRESS_START;
 	ThemeMetric<CString> CREDITS_INSERT_CARD;

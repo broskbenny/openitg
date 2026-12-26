@@ -17,6 +17,26 @@ def run(url, output):
             "--no-sandbox", "--disable-dev-shm-usage", "--use-gl=angle",
             "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         context = browser.new_context(viewport={"width": 1024, "height": 768})
+        # Deterministically keep course work pending on the cold home
+        # route. Block only its native task prerequisites, never song/media
+        # fetches or the engine itself.
+        context.add_init_script("""(() => {
+            if(!new URLSearchParams(location.search).has('holdcourses'))return;
+            let state;
+            window.openitgHoldCourses=true;
+            Object.defineProperty(window,'openitgPages',{configurable:true,get(){return state;},set(p){
+                state=p; let prepare;
+                Object.defineProperty(p,'prepareLibraryTask',{configurable:true,
+                    get(){return prepare;},set(fn){
+                        prepare=key=>{
+                            if(window.openitgHoldCourses && key.startsWith('4:')){
+                                window.openitgHeldCourseTask=key;return false;
+                            }
+                            return fn(key);
+                        };
+                    }});
+            }});
+        })()""")
         page = context.new_page()
         logs, errors = [], []
         page.on("console", lambda m: logs.append({"type": m.type, "text": m.text}))
@@ -33,7 +53,8 @@ def run(url, output):
         def wait_library():
             page.wait_for_function("()=>Module.libraryReady===true || window.openitgPagesError", timeout=90000)
             assert page.evaluate("()=>Module.libraryReady===true"), logs[-20:]
-            assert page.locator("#library-progress").is_hidden()
+            assert page.locator("#library-progress").count()==0
+            page.wait_for_function("()=>!openitgPerformance.libraryMessageBar", timeout=10000)
             result = page.evaluate("()=>openitgPerformance.library")
             assert result["total"] == result["scanned"], result
             assert result["courseTotal"] == result["courseScanned"], result
@@ -86,7 +107,7 @@ def run(url, output):
                 # The first visit is cold. All subsequent changes go through
                 # the exact user's visible control, not a synthetic theme mock.
                 if idx == 0:
-                    page.goto(url.rstrip("/") + "/?diagnostics=1&theme=home", wait_until="commit")
+                    page.goto(url.rstrip("/") + "/?diagnostics=1&theme=home&holdcourses=1", wait_until="commit")
                 elif idx == 1 and results["home"]["passed"]:
                     try:
                         native_switch()
@@ -106,15 +127,34 @@ def run(url, output):
                 wait_native("ScreenTitleMenu")
                 assert page.evaluate("()=>Module.activeTheme").lower() == theme.lower()
                 row["activeTheme"] = page.evaluate("()=>Module.activeTheme")
+                assert page.locator("#library-progress").count()==0, "Catalog must use the native message bar"
                 if not page.evaluate("()=>Module.libraryReady"):
-                    assert page.locator("#library-progress").is_visible(), "No visible library progress"
-                    row["progress"] = page.locator("#library-progress").inner_text()
-                    page.wait_for_function("()=>Module.libraryReady||openitgPerformance.library?.total>0", timeout=30000)
+                    page.wait_for_function("""()=>Module.libraryReady ||
+                        /(?:Loading song library:.*song folders|Songs:.*playable; courses:)/.test(openitgPerformance.libraryMessageBar||'')""", timeout=30000)
                     if not page.evaluate("()=>Module.libraryReady"):
-                        row["progress"] = page.locator("#library-progress").inner_text()
-                        assert " / " in row["progress"], row
-                        page.screenshot(path=str(output / (theme+"-progress.png")))
-                row["library"] = wait_library()
+                        row["progress"] = page.evaluate("()=>openitgPerformance.libraryMessageBar")
+                        assert "/" in row["progress"], row
+                        page.locator("#canvas").screenshot(path=str(output / (theme+"-progress.png")))
+                if idx==0:
+                    page.wait_for_function("()=>window.openitgHeldCourseTask && Module.songLibraryReady && !Module.libraryReady",timeout=60000)
+                    # Options must be usable while the course catalog is held.
+                    page.locator("#canvas").focus()
+                    for _ in range(12):
+                        if page.evaluate("()=>openitgMenuState.choice")==6:break
+                        key("ArrowDown")
+                    assert page.evaluate("()=>openitgMenuState.choice")==6
+                    key("Enter")
+                    wait_native("ScreenOptionsMenu")
+                    assert page.evaluate("()=>!Module.libraryReady"), "Options waited for catalog"
+                    row["options_while_pending"]=True
+                    key("Escape")
+                    wait_native("ScreenTitleMenu")
+                    for _ in range(12):
+                        if page.evaluate("()=>openitgMenuState.choice")==0:break
+                        key("ArrowUp")
+                    assert page.evaluate("()=>openitgMenuState.choice")==0
+                else:
+                    row["library"] = wait_library()
                 page.locator("#canvas").screenshot(path=str(output / (theme+"-title.png")))
                 # An actual native keypress must reach another native screen
                 # without a trap, proving the new theme is interactive.
@@ -127,19 +167,26 @@ def run(url, output):
                 page.wait_for_timeout(1200)
                 assert not errors, errors
                 page.locator("#canvas").screenshot(path=str(output / (theme+"-next.png")))
-                if theme != "home":
-                    assert row["next_screen"] == "ScreenSelectStyle2", row
-                    page.wait_for_function("()=>openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.ready", timeout=20000)
-                    key("Enter")
-                    wait_native("ScreenSelectMusic")
-                    page.wait_for_function("()=>window.openitgWheelSelection && window.openitgSongChoice && !openitgSongChoice.transitioning", timeout=30000)
-                    row["song_select"] = True
-                    page.locator("#canvas").screenshot(path=str(output / (theme+"-song-select.png")))
-                    row["theme_textures"] = sorted(set(m["text"].split("'")[1] for m in logs
-                        if "RageBitmapTexture: Loaded '" in m["text"] and ("/Themes/"+theme+"/").lower() in m["text"].lower()))
-                    assert row["theme_textures"], "No native artwork loaded from selected theme"
-                    assert not errors, errors
-                    key("Escape")
+                assert row["next_screen"] == "ScreenSelectStyle2", row
+                page.wait_for_function("()=>openitgMenuState?.screen==='ScreenSelectStyle2' && openitgMenuState.ready", timeout=20000)
+                key("Enter")
+                wait_native("ScreenSelectMusic")
+                page.wait_for_function("()=>window.openitgWheelSelection && window.openitgSongChoice && !openitgSongChoice.transitioning", timeout=30000)
+                row["song_select"] = True
+                if idx==0:
+                    assert page.evaluate("()=>Module.songLibraryReady && !Module.libraryReady"), "Song selection waited for full catalog"
+                    row["song_select_while_pending"]=True
+                    page.locator("#canvas").screenshot(path=str(output/"native-early-song-selection.png"))
+                    page.evaluate("""()=>{window.openitgHoldCourses=false;
+                        const u=new URL(location.href);u.searchParams.delete('holdcourses');
+                        history.replaceState(null,'',u.href);}""")
+                    row["library"]=wait_library()
+                page.locator("#canvas").screenshot(path=str(output / (theme+"-song-select.png")))
+                row["theme_textures"] = sorted(set(m["text"].split("'")[1] for m in logs
+                    if "RageBitmapTexture: Loaded '" in m["text"] and ("/Themes/"+theme+"/").lower() in m["text"].lower()))
+                if idx!=0:assert row["theme_textures"], "No native artwork loaded from selected theme"
+                assert not errors, errors
+                key("Escape")
                 row["passed"] = row.get("native_switch", True)
                 # Return via the native Back action. If a legacy screen has
                 # another back route, the visible picker remains the safe
