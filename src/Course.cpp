@@ -98,15 +98,19 @@ void Course::LoadFromCRSFile( CString sPath, bool bIsCustom )
 
 	if ( bUseCache )
 	{
-		/* First look in the cache for this course.  Don't bother
-		 * honoring FastLoad for checking the course hash, since
-		 * courses are normally grouped into a few directories, not
-		 * one directory per course. XXX: if !FastLoad, regen
-		 * cache if the used songs have changed */
+		/* Cache identity is the individual CRS file. Save() records
+		 * GetHashForFile(m_sPath), so checking a directory hash here
+		 * invalidates every otherwise valid course cache on cold boot.
+		 * Browser publication binds these caches to the exact song
+		 * library; private mounts discard generated public caches. */
 		unsigned uHash = SONGINDEX->GetCacheHash( m_sPath );
 		if( !DoesFileExist(GetCacheFilePath()) )
 			bUseCache = false;
-		if( !PREFSMAN->m_bFastLoad && GetHashForDirectory(m_sPath) != uHash )
+#ifdef __EMSCRIPTEN__
+        if( !PREFSMAN->m_bFastLoad && GetHashForFile(m_sPath) != uHash )
+#else
+        if( !PREFSMAN->m_bFastLoad && GetHashForDirectory(m_sPath) != uHash )
+#endif
 			bUseCache = false; // this cache is out of date 
 	}
 

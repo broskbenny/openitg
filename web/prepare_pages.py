@@ -533,7 +533,17 @@ def native_cache_boot(browser, url, content=None, trace_screens=False, expected_
                 # paths, group aliases and exact persisted edit hashes.
                 if records != expected_catalog:
                     first = next((i for i,(a,b) in enumerate(zip(records,expected_catalog)) if a!=b),None)
-                    raise RuntimeError("Indexed native catalog metadata differs from the cached scan at record " + str(first))
+                    details = {}
+                    if first is not None:
+                        a,b=records[first],expected_catalog[first]
+                        details["fields"]=[i for i,(x,y) in enumerate(zip(a,b)) if x!=y]
+                        for x,y in zip(a[5].splitlines(),b[5].splitlines()):
+                            if x!=y:
+                                details["first_metadata_tag"]=[x.split(":",1)[0],y.split(":",1)[0]]
+                                details["line_lengths"]=[len(x),len(y)]
+                                break
+                        details["metadata_line_counts"]=[len(a[5].splitlines()),len(b[5].splitlines())]
+                    raise RuntimeError("Indexed native catalog metadata differs from the cached scan at record " + str(first) + ": " + json.dumps(details))
                 stats["catalog_index"] = index_stats
             stats["startup_chunks"] = page.evaluate("() => openitgPages.startupChunks")
             stats["published_plan"] = page.evaluate("() => openitgPages.manifest.startupChunks")
