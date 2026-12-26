@@ -5,6 +5,7 @@
 
 #include "RageTypes.h"
 #include "ActorCommands.h"
+#include "ActorEffectTiming.h"
 #include <deque>
 #include <map>
 struct XNode;
@@ -254,7 +255,8 @@ public:
 
 	void SetEffectColor1( RageColor c )			{ m_effectColor1 = c; }
 	void SetEffectColor2( RageColor c )			{ m_effectColor2 = c; }
-	void SetEffectPeriod( float fSecs )			{ m_fEffectPeriodSeconds = fSecs; } 
+	void SetEffectPeriod( float fSecs )            { m_fEffectPeriodSeconds = fSecs; m_EffectTiming = ActorEffectTiming(); }
+    bool SetEffectTiming(float rise,float half,float fall,float zero);
 	void SetEffectDelay( float fTime )			{ m_fEffectDelay = fTime; }
 	void SetEffectOffset( float fPercent )		{ m_fEffectOffset = fPercent; }
 	void SetEffectClock( EffectClock c )		{ m_EffectClock = c; }
@@ -416,6 +418,7 @@ protected:
 	CString m_sEffectCommand; // effect_lua
 	float m_fSecsIntoEffect, m_fEffectDelta;
 	float m_fEffectPeriodSeconds;
+    ActorEffectTiming m_EffectTiming;
 	float m_fEffectDelay;
 	float m_fEffectOffset;
 	EffectClock m_EffectClock;
@@ -545,6 +548,12 @@ public:
 	static int effectcolor1( T* p, lua_State *L )		{ p->SetEffectColor1( RageColor(FArg(1),FArg(2),FArg(3),FArg(4)) ); return 0; }
 	static int effectcolor2( T* p, lua_State *L )		{ p->SetEffectColor2( RageColor(FArg(1),FArg(2),FArg(3),FArg(4)) ); return 0; }
 	static int effectperiod( T* p, lua_State *L )		{ p->SetEffectPeriod(FArg(1)); return 0; }
+    static int effecttiming( T* p, lua_State *L )
+    {
+        if(!p->SetEffectTiming(FArg(1),FArg(2),FArg(3),FArg(4)))
+            return luaL_error(L,"effecttiming requires four nonnegative durations and a positive cycle");
+        return 0;
+    }
 	static int effectoffset( T* p, lua_State *L )		{ p->SetEffectOffset(FArg(1)); return 0; }
 	static int effectdelay( T* p, lua_State *L )		{ p->SetEffectDelay(FArg(1)); return 0; }
 	static int effectclock( T* p, lua_State *L )		{ p->SetEffectClockString(SArg(1)); return 0; }
@@ -674,6 +683,7 @@ public:
 		ADD_METHOD( effectcolor1 )
 		ADD_METHOD( effectcolor2 )
 		ADD_METHOD( effectperiod )
+        ADD_METHOD( effecttiming )
 		ADD_METHOD( effectoffset )
 		ADD_METHOD( effectdelay )
 		ADD_METHOD( effectclock )

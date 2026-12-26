@@ -52,7 +52,7 @@ void Actor::Reset()
 	m_Effect =  no_effect;
 	m_fSecsIntoEffect = 0;
 	m_fEffectDelta = 0;
-	m_fEffectPeriodSeconds = 1;
+	SetEffectPeriod(1);
 	m_fEffectDelay = 0;
 	m_fEffectOffset = 0;
 	m_EffectClock = CLOCK_TIMER;
@@ -118,10 +118,9 @@ Actor::Actor( const Actor &cpy ):
 	CPY( m_Effect );
 	CPY( m_fSecsIntoEffect );
 	CPY( m_fEffectDelta );
-	//CPY( m_fEffectRampUp );
-	//CPY( m_fEffectHoldAtHalf );
-	//CPY( m_fEffectRampDown );
-	//CPY( m_fEffectHoldAtZero );
+    CPY( m_fEffectPeriodSeconds );
+    CPY( m_fEffectDelay );
+    CPY( m_EffectTiming );
 	CPY( m_fEffectOffset );
 	CPY( m_EffectClock );
 
@@ -273,7 +272,9 @@ void Actor::BeginDraw()		// set the world matrix and calculate actor properties
 		const float fSecsIntoPeriod = fmodfp( m_fSecsIntoEffect+m_fEffectOffset, fTotalPeriod );
 		//CHECKPOINT_M( ssprintf("%f = fmodfp(%f + %f, %f)", fSecsIntoPeriod, m_fSecsIntoEffect, m_fEffectOffset, fTotalPeriod) );
 
-		float fPercentThroughEffect = SCALE( fSecsIntoPeriod, 0, m_fEffectPeriodSeconds, 0, 1 );
+		float fPercentThroughEffect = m_EffectTiming.Duration()>0
+            ?m_EffectTiming.Phase(fSecsIntoPeriod)
+            :SCALE( fSecsIntoPeriod, 0, m_fEffectPeriodSeconds, 0, 1 );
 		//CHECKPOINT_M( ssprintf("%f = SCALE(%f, 0, %f, 0, 1)", fPercentThroughEffect, fSecsIntoPeriod, m_fEffectPeriodSeconds) );
 		fPercentThroughEffect = clamp( fPercentThroughEffect, 0, 1 );
 		ASSERT_M( fPercentThroughEffect >= 0 && fPercentThroughEffect <= 1,
@@ -760,6 +761,14 @@ void Actor::StretchTo( const RectF &r )
 
 // effect "macros"
 
+bool Actor::SetEffectTiming(float rise,float half,float fall,float zero)
+{
+    if(!m_EffectTiming.Set(rise,half,fall,zero))return false;
+    m_fEffectPeriodSeconds=m_EffectTiming.Duration();
+    m_fEffectDelay=0;
+    return true;
+}
+
 void Actor::SetEffectLua( const CString &sCommand )
 {
 	m_Effect = effect_lua;
@@ -771,7 +780,7 @@ void Actor::SetEffectDiffuseBlink( float fEffectPeriodSeconds, RageColor c1, Rag
 	if( m_Effect != diffuse_blink )
 	{
 		m_Effect = diffuse_blink;
-		m_fEffectPeriodSeconds = fEffectPeriodSeconds;
+		SetEffectPeriod(fEffectPeriodSeconds);
 		m_fSecsIntoEffect = 0;
 	}
 	m_effectColor1 = c1;
@@ -783,7 +792,7 @@ void Actor::SetEffectDiffuseShift( float fEffectPeriodSeconds, RageColor c1, Rag
 	if( m_Effect != diffuse_shift )
 	{
 		m_Effect = diffuse_shift;
-		m_fEffectPeriodSeconds = fEffectPeriodSeconds;
+		SetEffectPeriod(fEffectPeriodSeconds);
 		m_fSecsIntoEffect = 0;
 	}
 	m_effectColor1 = c1;
@@ -795,7 +804,7 @@ void Actor::SetEffectDiffuseRamp( float fEffectPeriodSeconds, RageColor c1, Rage
 	if( m_Effect != diffuse_ramp )
 	{
 		m_Effect = diffuse_ramp;
-		m_fEffectPeriodSeconds = fEffectPeriodSeconds;
+		SetEffectPeriod(fEffectPeriodSeconds);
 		m_fSecsIntoEffect = 0;
 	}
 	m_effectColor1 = c1;
@@ -807,7 +816,7 @@ void Actor::SetEffectGlowBlink( float fEffectPeriodSeconds, RageColor c1, RageCo
 	if( m_Effect != glow_blink )
 	{
 		m_Effect = glow_blink;
-		m_fEffectPeriodSeconds = fEffectPeriodSeconds;
+		SetEffectPeriod(fEffectPeriodSeconds);
 		m_fSecsIntoEffect = 0;
 	}
 	m_effectColor1 = c1;
@@ -819,7 +828,7 @@ void Actor::SetEffectGlowShift( float fEffectPeriodSeconds, RageColor c1, RageCo
 	if( m_Effect != glow_shift )
 	{
 		m_Effect = glow_shift;
-		m_fEffectPeriodSeconds = fEffectPeriodSeconds;
+		SetEffectPeriod(fEffectPeriodSeconds);
 		m_fSecsIntoEffect = 0;
 	}
 	m_effectColor1 = c1;
@@ -829,7 +838,7 @@ void Actor::SetEffectGlowShift( float fEffectPeriodSeconds, RageColor c1, RageCo
 void Actor::SetEffectRainbow( float fEffectPeriodSeconds )
 {
 	m_Effect = rainbow;
-	m_fEffectPeriodSeconds = fEffectPeriodSeconds;
+	SetEffectPeriod(fEffectPeriodSeconds);
 	m_fSecsIntoEffect = 0;
 }
 
@@ -840,14 +849,14 @@ void Actor::SetEffectWag( float fPeriod, RageVector3 vect )
 		m_Effect = wag;
 		m_fSecsIntoEffect = 0;
 	}
-	m_fEffectPeriodSeconds = fPeriod;
+	SetEffectPeriod(fPeriod);
 	m_vEffectMagnitude = vect;
 }
 
 void Actor::SetEffectBounce( float fPeriod, RageVector3 vect )
 {
 	m_Effect = bounce;
-	m_fEffectPeriodSeconds = fPeriod;
+	SetEffectPeriod(fPeriod);
 	m_vEffectMagnitude = vect;
 	m_fSecsIntoEffect = 0;
 }
@@ -857,7 +866,7 @@ void Actor::SetEffectBob( float fPeriod, RageVector3 vect )
 	if( m_Effect!=bob || m_fEffectPeriodSeconds!=fPeriod )
 	{
 		m_Effect = bob;
-		m_fEffectPeriodSeconds = fPeriod;
+		SetEffectPeriod(fPeriod);
 		m_fSecsIntoEffect = 0;
 	}
 	m_vEffectMagnitude = vect;
@@ -878,7 +887,7 @@ void Actor::SetEffectVibrate( RageVector3 vect )
 void Actor::SetEffectPulse( float fPeriod, float fMinZoom, float fMaxZoom )
 {
 	m_Effect = pulse;
-	m_fEffectPeriodSeconds = fPeriod;
+	SetEffectPeriod(fPeriod);
 	m_vEffectMagnitude[0] = fMinZoom;
 	m_vEffectMagnitude[1] = fMaxZoom;
 }

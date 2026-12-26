@@ -58,6 +58,16 @@ inline float clamp(float x, int lo, int hi) {
 
 
 class ResamplerRegressionTest(unittest.TestCase):
+    def test_native_actor_effect_timing(self):
+        cxx = shlex.split(os.environ.get("CXX", "c++"))
+        with tempfile.TemporaryDirectory(prefix="openitg-actor-effect-") as directory:
+            executable = Path(directory) / "effect_timing_regression"
+            subprocess.run(cxx + ["-std=c++11", "-O2",
+                "-I", str(ROOT / "src"),
+                str(ROOT / "web/effect_timing_regression.cpp"),
+                "-o", str(executable)], check=True, timeout=30)
+            subprocess.run([str(executable)], check=True, timeout=10)
+
     def test_browser_audio_writeahead(self):
         cxx = shlex.split(os.environ.get("CXX", "c++"))
         with tempfile.TemporaryDirectory(prefix="openitg-audio-writeahead-") as directory:

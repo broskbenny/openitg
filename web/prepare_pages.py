@@ -746,10 +746,14 @@ def adapt_imported_themes(content):
             preserve(root / "Graphics" / "ScreenTitleMenu scroll.redir", name)
             preserve(root / "Graphics" / "_ScreenTitleMenu scroll choice", name)
             preserve(scripts / "Other.lua", name)
+            # Its later evaluation actors use player(...) and percentage
+            # display methods not present here, and hide native score rows.
+            # Keep results readable using the native evaluation screen.
+            preserve(root / "BGAnimations" / "ScreenEvaluation underlay", name)
             metrics = root / "metrics.ini"
             data = metrics.read_bytes()
             preserve(metrics, name)
-            metrics.write_bytes(re.sub(rb"(?ms)^\[ScreenTitleMenu\][^\r\n]*\r?\n.*?(?=^\[|\Z)", b"", data, count=1))
+            metrics.write_bytes(re.sub(rb"(?ms)^\[(?:ScreenTitleMenu|ScreenEvaluationStage)\][^\r\n]*\r?\n.*?(?=^\[|\Z)", b"", data))
 
     # ITG1 Home is a much later PC theme with unknown ScreenStatsOverlay,
     # missing judgment enum constants, unsupported actor properties,

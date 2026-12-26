@@ -24,7 +24,7 @@ class TestPagesSongs(unittest.TestCase):
             color.write_text("original palette")
             ps2 = content / "Themes" / "itg2ps2"
             ps2.mkdir()
-            (ps2 / "metrics.ini").write_bytes(b"[Global]\nFallbackTheme=home\n[ScreenTitleMenu]\r\nPerChoiceScrollElement=0\r\n[ScreenEvaluationStage]\nSetting=1\n")
+            (ps2 / "metrics.ini").write_bytes(b"[Global]\nFallbackTheme=home\n[ScreenTitleMenu]\r\nPerChoiceScrollElement=0\r\n[ScreenEvaluationStage]\nHiddenNativeScores=1\n[Other]\nSetting=1\n")
             home = content / "Themes" / "itg1home"
             background = home / "BGAnimations" / "_shared background base.png"
             background.parent.mkdir(parents=True)
@@ -37,6 +37,7 @@ class TestPagesSongs(unittest.TestCase):
             self.assertEqual((archive / "itg2-legacy" / "Scripts/Colors.lua").read_text(), "original palette")
             self.assertIn("return value", color.read_text())
             self.assertNotIn("PerChoiceScrollElement", (ps2 / "metrics.ini").read_text())
+            self.assertNotIn("HiddenNativeScores", (ps2 / "metrics.ini").read_text())
             self.assertIn("Setting=1", (ps2 / "metrics.ini").read_text())
             self.assertIn("PerChoiceScrollElement", (archive / "itg2ps2/metrics.ini").read_text())
             self.assertEqual((archive / "itg1home/metrics.ini").read_text(), "original metrics")
