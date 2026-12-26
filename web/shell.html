@@ -9,7 +9,6 @@
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:#ddd}
 #stage{position:fixed;inset:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;overflow:hidden;background:#000}
 #stage.controls-visible{grid-template-rows:minmax(0,1fr) auto}
-#theme-picker{position:absolute;z-index:3;top:max(6px,env(safe-area-inset-top));left:max(6px,env(safe-area-inset-left));font:12px system-ui,sans-serif;max-width:55vw;color:#eee;background:#272727;border:1px solid #777;border-radius:6px;padding:5px;touch-action:manipulation}
 #launch-error{position:absolute;z-index:5;left:50%;top:65%;transform:translateX(-50%);width:min(600px,calc(100% - 24px));background:#191919;border:1px solid #666;padding:12px;border-radius:8px;font:14px/1.4 system-ui,sans-serif;text-align:center;overflow-wrap:anywhere}
 #launch-error a{display:inline-block;color:#9bd1ff;margin:8px}
 #controls-toggle{position:absolute;z-index:3;top:max(6px,env(safe-area-inset-top));right:max(6px,env(safe-area-inset-right));padding:6px 9px;font-size:12px}
@@ -65,7 +64,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
   <canvas id="canvas" tabindex="0" aria-label="OpenITG game"></canvas>
   <canvas id="boot" aria-hidden="true"></canvas>
   <span id="status" role="status">Initializing</span>
-  <select id="theme-picker" aria-label="Game theme" hidden></select>
   <aside id="launch-error" role="alert" hidden><div id="launch-error-message"></div><a id="theme-recovery" href="?theme=home">Return to original theme</a></aside>
   <button id="controls-toggle" type="button" aria-controls="controls" aria-expanded="false" hidden>Controls</button>
   <section id="controls" aria-label="Mouse and touch game controls" hidden>
@@ -127,21 +125,9 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:
 const canvas=document.getElementById("canvas"),stage=document.getElementById("stage");
 const boot=document.getElementById("boot"),status=document.getElementById("status");
 const logPanel=document.getElementById("diagnostics"),logs=[];
-const themePicker=document.getElementById("theme-picker");
 let themeSwitchPending=false;
-function refreshThemePicker(){
-    const names=globalThis.openitgPages?.themeNames||[];
-    const wanted=["home","itg2-legacy","itg1home","itg2fun","itg2ps2"];
-    const choices=wanted.map(t=>names.find(n=>n.toLowerCase()===t)).filter(Boolean);
-    const active=Module.activeTheme;
-    if(active&&!choices.some(t=>t.toLowerCase()===active.toLowerCase()))choices.unshift(active);
-    if(themePicker.options.length!==choices.length||choices.some((t,i)=>themePicker.options[i]?.value!==t)){
-        themePicker.replaceChildren(...choices.map(t=>new Option(t==="home"?"Theme: Original (home)":"Theme: "+t,t)));
-    }
-    const selected=choices.find(t=>t.toLowerCase()===active?.toLowerCase());
-    if(selected)themePicker.value=selected;
-    themePicker.hidden=stopped||!presented||choices.length<2||!/^Screen(Title|Options)/.test(Module.gameScreen);
-}
+// Only the native OpenITG Options theme row requests a change. Reload
+// the runtime rather than replacing live native actors and GL resources.
 function requestTheme(name){
     const pages=globalThis.openitgPages;
     if(!pages)return false;
@@ -150,14 +136,12 @@ function requestTheme(name){
     if(selected.toLowerCase()===Module.activeTheme?.toLowerCase())return true;
     if(themeSwitchPending)return true;
     themeSwitchPending=true;
-    themePicker.disabled=true;
     const url=new URL(location.href);url.searchParams.set("theme",selected);
     const start=performance.now();
     const reload=()=>{if(pages.pending&&performance.now()-start<2500)setTimeout(reload,50);else location.assign(url.href);};
     setTimeout(reload,0);
     return true;
 }
-themePicker.addEventListener("change",()=>requestTheme(themePicker.value));
 
 const metrics=globalThis.openitgPerformance={
     startup:{surfaceMs:performance.now()},
@@ -270,7 +254,7 @@ function writeLog(error,args){
     if(!logPanel.hidden){logPanel.textContent=logs.join("\n");logPanel.scrollTop=logPanel.scrollHeight;}
 }
 function stop(message){
-    stopped=true;setControls(false);controlsToggle.hidden=true;themePicker.hidden=true;status.textContent=message;boot.hidden=false;paintBoot();
+    stopped=true;setControls(false);controlsToggle.hidden=true;status.textContent=message;boot.hidden=false;paintBoot();
     const errorPanel=document.getElementById("launch-error");
     document.getElementById("launch-error-message").textContent=message;
     const recovery=new URL(location.href);recovery.searchParams.set("theme","home");
@@ -467,7 +451,6 @@ async function installAudioWorklet(state,memory,control,pcm,capacity){
 }
 var Module={
     installAudioWorklet,selectBrowserAudioContext,requestTheme,
-    updateActiveTheme:()=>refreshThemePicker(),
     libraryFetchProblem:message=>{Module.libraryProblem=message;},
     canvas,gameScreen:"",
     print:(...args)=>writeLog(false,args),printErr:(...args)=>writeLog(true,args),
@@ -491,7 +474,6 @@ var Module={
             // gameplay when the optional pointer controls are not in use.
             if(screen!==prior)controlsToggle.hidden=stopped||!presented;
             globalThis.openitgPages?.prioritize?.(screen,song);
-            refreshThemePicker();
         }
         if(Module.gameScreen==="ScreenTitleMenu"&&metrics.startup.titleMs===undefined)metrics.startup.titleMs=now;
         if(diagnostics&&Module.gameScreen==="ScreenGameplay"&&prior==="ScreenGameplay"&&previousFrame&&!document.hidden){

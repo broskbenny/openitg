@@ -8,6 +8,7 @@ All I ask is that you keep this notice intact and don't redistribute in bytecode
 --]]
 
 local function IsBlacklisted( name )
+	name = string.lower(name)
 	-- never display fallback folders
 	if string.find( name, "fallback" ) then return true end
 
@@ -27,11 +28,12 @@ local function GetThemesFiltered()
 	local ret = {}
 	local themes = THEME:GetThemeNames()
 
-	-- lowercase all themes, so we can guarantee case matching.
+	-- Keep the actual directory spelling (for example ITG2FUN). Compare
+	-- case-insensitively when loading the selected choice below.
 	for i=1,table.getn(themes) do
 		if not IsBlacklisted(themes[i]) then
 			Debug( "Adding theme: " .. themes[i] )
-			ret[table.getn(ret)+1] = string.lower(themes[i])
+			ret[table.getn(ret)+1] = themes[i]
 		else
 			Debug( "Threw out theme: " .. themes[i] )
 		end
@@ -49,7 +51,7 @@ function ThemeSwitcher( next_screen )
 	local amt = table.getn(Names)
 
 	local function Load(self, list, pn)
-		local theme = THEME:GetCurThemeName()
+		local theme = string.lower(THEME:GetCurThemeName())
 		for i=1,amt do
 			if string.lower(Names[i]) == theme then list[i] = true return end
 		end

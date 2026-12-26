@@ -257,6 +257,12 @@ function installPrefetch(pages) {
     const traceRange=pages.traceNativeRange;
     pages.traceNativeRange=(path,offset,length)=>{
         const file=normalizeFolder(path);
+        if(timingEnabled && screenStack.includes("ScreenSelectStyle2") &&
+            screenStack.some(name=>name==="ScreenSelectMusic"||name==="ScreenSelectMusicCourse") &&
+            /^(?:Songs\/|Cache\/(?:Songs|Banners)\/)/i.test(file)){
+            const row=globalThis.openitgPerformance?.styleTransitions?.at(-1);
+            if(row && row.requestedAt===undefined && !row.cancelled)row.earlySongReads++;
+        }
         if(pages.catalogIndex && !Module.songLibraryReady &&
             /^(?:Songs\/|Cache\/(?:Songs|Banners)\/)/i.test(file)){
             indexStats.startupAssetReads++;indexStats.startupAssetBytes+=length;
@@ -471,6 +477,12 @@ function installPrefetch(pages) {
     const pinnedHas=key=>{
         const slot=residentSlots.indexOf(key);
         return slot>=0&&pages.pinnedPack?.has(slot,Number(key.slice(prefix.length,-4)));
+    };
+    // A canceled style choice may leave a few bounded in-flight
+    // requests shared by the catalog. Stop scheduling any more chunks
+    // for the discarded static UI, without aborting shared transfers.
+    pages.cancelScreenPreparation=name=>{
+        if(screenRequest?.name===name)screenRequest=null;
     };
     pages.prepareScreen=name=>{
         if(screenRequest&&screenRequest.name!==name)screenRequest=null;
@@ -910,7 +922,8 @@ function installPrefetch(pages) {
         const themeNames=Object.keys(manifest.files).filter(p=>/^Themes\/[^/]+\/metrics\.ini$/i.test(p))
             .map(p=>p.split("/")[1]);
         const themeParam=new URLSearchParams(location.search).get("theme");
-        const requestedTheme=themeNames.find(t=>t.toLowerCase()===themeParam?.toLowerCase())||"";
+        const requestedTheme=themeNames.find(t=>t.toLowerCase()===themeParam?.toLowerCase())||
+            (themeParam!==null?themeNames.find(t=>t.toLowerCase()==="home")||"":"");
         const pages = globalThis.openitgPages = {manifest, privatePack, pending:0, error:null, themeNames, requestedTheme};
         installPrefetch(pages);
         const scope = new URL("./", location.href).pathname;

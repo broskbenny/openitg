@@ -57,6 +57,56 @@ def verify_style_transition_regression(page,before):
 
 
 
+def arm_song_screen_dependency_hold(page):
+    # Exercise a slow target on the existing pre-deployment fixture route.
+    # Installed before style entry so the first speculative call is held.
+    page.evaluate("""() => {
+        const prepare=openitgPages.prepareScreen;
+        window.releaseSongScreenGate=()=>{openitgPages.prepareScreen=prepare;};
+        openitgPages.prepareScreen=name=>{
+            const ready=prepare(name);
+            return name==="ScreenSelectMusic"?false:ready;
+        };
+    }""")
+
+
+def verify_song_screen_dependency_hold(page):
+    try:
+        page.wait_for_function("""() => openitgPerformance.styleTransitions?.some(
+            row=>row.to==="ScreenSelectMusic" && row.exitHoldStartedAt!==undefined)""",timeout=15000)
+        # The accepted choice has not faded to the old anti-flash black
+        # hold. Native style remains the actual submitted screen.
+        assert page.evaluate("""() => Module.gameScreen==="ScreenSelectStyle2" &&
+            openitgMenuAccepted?.screen==="ScreenSelectStyle2" &&
+            !openitgPerformance.styleTransitions.at(-1).blankStartedAt &&
+            !openitgPerformance.styleTransitions.at(-1).requestedAt""")
+        png=base64.b64encode(page.locator("#canvas").screenshot()).decode("ascii")
+        assert page.evaluate("""async png=>{
+            const image=await createImageBitmap(new Blob([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],{type:'image/png'}));
+            const canvas=document.createElement('canvas');canvas.width=canvas.height=10;
+            const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,10,10);
+            return ctx.getImageData(0,0,10,10).data.some((v,i)=>i%4!==3 && v>10);
+        }""",png),"Style screen went black before its real exit fade"
+        return True
+    finally:
+        page.evaluate("() => releaseSongScreenGate()")
+
+
+def verify_style_song_transition(page):
+    # Module.gameScreen is a state flag, not proof the first target frame
+    # was submitted. Wait for the native Draw/EndFrame marker.
+    page.wait_for_function("""() => openitgPerformance.styleTransitions?.some(
+        row=>row.to==="ScreenSelectMusic" && row.firstDrawAt!==undefined)""",timeout=15000)
+    row=page.evaluate("""() => openitgPerformance.styleTransitions.filter(
+        row=>row.to==="ScreenSelectMusic" && row.firstDrawAt!==undefined).at(-1)""")
+    assert row["warmStartAt"]<=row["acceptedAt"]<=row["requestedAt"],row
+    assert row["warmReadyAt"]<=row["requestedAt"]<=row["firstDrawAt"],row
+    assert row["earlySongReads"]==0,row
+    assert row["blankMs"]==0 and "blankStartedAt" not in row,row
+    print("Native style-to-song transition:",json.dumps(row),flush=True)
+    return row
+
+
 def arm_preview_artwork_gate(page):
     # Hold the selected fixture's artwork, not audio bytes. Do not start
     # another browser or chart to prove independence of these paths.
@@ -389,6 +439,8 @@ def run(site, output, oversized=False, multi_media=False, skip_frame_pacing_gate
                     def key(name):
                         page.keyboard.press(name, delay=80)
                         page.wait_for_timeout(500)
+                    hold_song_screen=not oversized and not multi_media
+                    if hold_song_screen: arm_song_screen_dependency_hold(page)
                     key("Enter")
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenSelectStyle2'", timeout=60000)
                     page.wait_for_timeout(1200)
@@ -397,7 +449,10 @@ def run(site, output, oversized=False, multi_media=False, skip_frame_pacing_gate
                         "() => !!openitgPerformance.catalogIndex?.used") and audio_file=="clock.ogg"
                     if hold_preview_art: arm_preview_artwork_gate(page)
                     key("Enter")
+                    if hold_song_screen:
+                        result["style_held_visible"]=verify_song_screen_dependency_hold(page)
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenSelectMusic'", timeout=60000)
+                    result["style_to_music"]=verify_style_song_transition(page)
                     page.wait_for_timeout(1200)
                     if hold_preview_art:
                         result["preview_while_artwork_held"]=verify_preview_artwork_gate(page,records)
@@ -943,6 +998,7 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             if hold_preview_art: arm_preview_artwork_gate(page)
             page.keyboard.press("Enter",delay=80)
             page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
+            report["style_to_music"]=verify_style_song_transition(page)
             assert page.evaluate("() => Module.songLibraryReady === true && openitgDiagnostics.players.every(Boolean)")
             report["song_metadata_ready_ms"]=page.evaluate("() => openitgPerformance.startup.songLibraryReadyMs")
             report["catalog_index"]=page.evaluate("() => openitgPerformance.catalogIndex")
@@ -1218,6 +1274,7 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
                 page.wait_for_function("choice => openitgMenuState.choice!==choice",arg=choice,timeout=15000)
                 page.keyboard.press("Enter",delay=80)
                 page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
+                warm["style_to_music"]=verify_style_song_transition(page)
                 assert page.evaluate("() => Module.songLibraryReady === true && openitgDiagnostics.players.every(Boolean)")
                 warm["selection_before_full_catalog"]=page.evaluate("() => !Module.libraryReady")
                 page.wait_for_function("() => Module.libraryReady === true",timeout=180000)

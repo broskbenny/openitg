@@ -276,6 +276,22 @@ void ScreenSelectMaster::Init()
 
 }
 
+#ifdef __EMSCRIPTEN__
+CString ScreenSelectMaster::BrowserAnticipatedDestination() const
+{
+    // Use the native style's actual GameCommand, including course modes.
+    // No early game state mutation or construction of the destination.
+    if(m_sName!="ScreenSelectStyle2"||m_Cancel.IsTransitioning())return "";
+    // Before joining, all style choices have the same menu destination.
+    const PlayerNumber master=GAMESTATE->m_MasterPlayerNumber;
+    const PlayerNumber pn=(master>=0 && master<NUM_PLAYERS)?master:PLAYER_1;
+    const int choice=m_iChoice[pn];
+    if(choice<0 || size_t(choice)>=m_aGameCommands.size())return "";
+    const CString &screen=m_aGameCommands[choice].m_sScreen;
+    return screen=="ScreenSelectMusic"||screen=="ScreenSelectMusicCourse"?screen:CString("");
+}
+#endif
+
 void ScreenSelectMaster::Update( float fDelta )
 {
 	ScreenSelect::Update( fDelta );
@@ -296,6 +312,21 @@ void ScreenSelectMaster::Update( float fDelta )
 
 void ScreenSelectMaster::HandleScreenMessage( const ScreenMessage SM )
 {
+#ifdef __EMSCRIPTEN__
+    if(SM==SM_BeginFadingOut && m_sName=="ScreenSelectStyle2"){
+        // A confirmed choice keeps the native style screen visible until
+        // its static destination UI is ready. Don't begin a fade whose
+        // target is still missing, and don't replay the confirmation sound.
+        // If Back has begun its native cancellation transition, drop this
+        // retry; the ordinary cancel route releases the speculative warmup.
+        if(m_Cancel.IsTransitioning()||m_Out.IsTransitioning())return;
+        if(!SCREENMAN->BrowserStyleExitReady(BrowserAnticipatedDestination())){
+            StopTimer();
+            PostScreenMessage(SM_BeginFadingOut,0.05f);
+            return;
+        }
+    }
+#endif
 	ScreenSelect::HandleScreenMessage( SM );
 
 	if( SM == SM_PlayPostSwitchPage )

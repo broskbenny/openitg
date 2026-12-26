@@ -33,6 +33,7 @@ public:
 	virtual void HandleScreenMessage( const ScreenMessage SM );
 #ifdef __EMSCRIPTEN__
     bool BrowserIdleMenu() { return m_fLockInputSecs<=0 && !m_bChosen[PLAYER_1] && !m_bChosen[PLAYER_2] && !IsTransitioning(); }
+    CString BrowserAnticipatedDestination() const;
 #endif
 
 protected:

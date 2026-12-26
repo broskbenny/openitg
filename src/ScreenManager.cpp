@@ -23,6 +23,44 @@
 EM_JS(int, BrowserScreenDependenciesReady, (const char *name), {
     return globalThis.openitgPages?.prepareScreen?.(UTF8ToString(name))===false?0:1;
 });
+EM_JS(void, BrowserCancelScreenWarmup, (const char *name), {
+    globalThis.openitgPages?.cancelScreenPreparation?.(UTF8ToString(name));
+});
+// Diagnostic timestamps mark actual native draw submissions (not the
+// screen-name flag, which can change before the screen's first Draw).
+EM_JS(void, BrowserStyleTransitionEvent, (const char *target,const char *event), {
+    const metrics=globalThis.openitgPerformance;
+    if(!metrics || !new URLSearchParams(location.search).has("diagnostics"))return;
+    const to=UTF8ToString(target),kind=UTF8ToString(event),now=performance.now();
+    const rows=metrics.styleTransitions||(metrics.styleTransitions=[]);
+    let row=rows.at(-1);
+    if(kind==="warm-start" && (!row||row.to!==to||row.firstDrawAt!==undefined||row.cancelled)){
+        row={to,warmStartAt:now,gateFrames:{},earlySongReads:0};
+        rows.push(row);
+        if(rows.length>16)rows.shift();
+    }
+    if(!row||row.to!==to||row.cancelled||row.firstDrawAt!==undefined)return;
+    if(kind==="warm-ready")row.warmReadyAt=now;
+    else if(kind==="cancel")row.cancelled=true;
+    else if(kind==="exit-hold"){
+        if(row.exitHoldStartedAt===undefined)row.exitHoldStartedAt=now;
+    }else if(kind==="exit-ready"){
+        if(row.exitHoldStartedAt!==undefined)row.exitHoldMs=now-row.exitHoldStartedAt;
+    }else if(kind==="requested"){
+        row.requestedAt=now;
+        const accepted=globalThis.openitgMenuAccepted;
+        if(accepted?.screen==="ScreenSelectStyle2")row.acceptedAt=accepted.stamp;
+    }else if(kind==="blank")row.blankStartedAt=now;
+    else if(kind==="first-draw"){
+        if(row.requestedAt===undefined)return;
+        row.firstDrawAt=now;
+        row.blankMs=row.blankStartedAt===undefined?0:now-row.blankStartedAt;
+        if(row.acceptedAt!==undefined)row.acceptedToDrawMs=now-row.acceptedAt;
+    }else if(row.requestedAt!==undefined && kind.startsWith("gate-")){
+        const gate=kind.slice(5);
+        row.gateFrames[gate]=(row.gateFrames[gate]||0)+1;
+    }
+});
 EM_JS(void, BrowserScreenTraceBegin, (const char *name,const char *phase), {
     globalThis.openitgPages?.traceScreenBegin?.(UTF8ToString(name),UTF8ToString(phase));
 });
@@ -120,6 +158,9 @@ ScreenManager::~ScreenManager()
 void ScreenManager::ThemeChanged()
 {
 	LOG->Trace( "ScreenManager::ThemeChanged" );
+#ifdef __EMSCRIPTEN__
+    BrowserCancelStyleWarmup();
+#endif
 
 	// reload common sounds
 	m_soundStart.LoadFeedback( THEME->GetPathS("Common","start") );
@@ -254,13 +295,21 @@ void ScreenManager::Update( float fDeltaTime )
 #ifdef __EMSCRIPTEN__
     if(pScreen && bFirstUpdate)
         TEXTUREMAN->BrowserFinishScreenTextures(pScreen->GetName());
+    // Prepare the next static menu incrementally while the style actors
+    // are still visible. Leave all catalog and selected-song work lazy.
+    if(m_sDelayedScreen.empty() && pScreen && pScreen==GetTopScreen() &&
+        pScreen->GetName()=="ScreenSelectStyle2")
+        BrowserWarmStyleDestination(pScreen);
 #endif
 	EmptyDeleteQueue();
 
 	if(m_sDelayedScreen.size() != 0)
 	{
 #ifdef __EMSCRIPTEN__
-        if(SONGMAN->BrowserBlocksScreen(m_sDelayedScreen))return;
+        if(SONGMAN->BrowserBlocksScreen(m_sDelayedScreen)){
+            BrowserStyleTransitionEvent(m_sDelayedScreen.c_str(),"gate-catalog");
+            return;
+        }
         // Only gate measured, ordinary menu transitions here. Branch
         // constructors may recursively change screens; do not defer them.
         if((m_sDelayedScreen=="ScreenSelectStyle2"||m_sDelayedScreen=="ScreenSelectMusic"||
@@ -309,6 +358,7 @@ void ScreenManager::Draw()
             DISPLAY->EndFrame();
             m_browserTransitionBlank=true;
             BrowserMenuDrawDiagnostic(0,0,1);
+            BrowserStyleTransitionEvent(m_sDelayedScreen.c_str(),"blank");
         }
         return;
     }
@@ -364,6 +414,13 @@ void ScreenManager::Draw()
 
 
 	DISPLAY->EndFrame();
+#ifdef __EMSCRIPTEN__
+    if(top && !m_browserStylePresentingDestination.empty() &&
+        top->GetName()==m_browserStylePresentingDestination){
+        BrowserStyleTransitionEvent(m_browserStylePresentingDestination.c_str(),"first-draw");
+        m_browserStylePresentingDestination="";
+    }
+#endif
 }
 
 
@@ -449,8 +506,52 @@ Screen* ScreenManager::MakeNewScreen( const CString &sScreenName )
 bool ScreenManager::BrowserScreenReady(const CString &name)
 {
     BrowserScreenTrace trace(name,"prepare");
-    return BrowserScreenDependenciesReady(name.c_str())!=0 &&
-        TEXTUREMAN->BrowserPrepareScreenTextures(name);
+    if(!BrowserScreenDependenciesReady(name.c_str())){
+        if(name==m_sDelayedScreen)BrowserStyleTransitionEvent(name.c_str(),"gate-chunks");
+        return false;
+    }
+    if(!TEXTUREMAN->BrowserPrepareScreenTextures(name)){
+        if(name==m_sDelayedScreen)BrowserStyleTransitionEvent(name.c_str(),"gate-textures");
+        return false;
+    }
+    return true;
+}
+
+bool ScreenManager::BrowserStyleExitReady(const CString &destination)
+{
+    if(destination.empty())return true;
+    const bool ready=destination==m_browserWarmDestination && m_browserWarmReady;
+    BrowserStyleTransitionEvent(destination.c_str(),ready?"exit-ready":"exit-hold");
+    return ready;
+}
+
+void ScreenManager::BrowserCancelStyleWarmup()
+{
+    if(m_browserWarmDestination.empty())return;
+    BrowserCancelScreenWarmup(m_browserWarmDestination.c_str());
+    BrowserStyleTransitionEvent(m_browserWarmDestination.c_str(),"cancel");
+    if(TEXTUREMAN)TEXTUREMAN->BrowserDiscardOtherScreenTextures("");
+    m_browserWarmDestination="";
+    m_browserWarmReady=false;
+}
+
+void ScreenManager::BrowserWarmStyleDestination(Screen *screen)
+{
+    ScreenSelectMaster *style=dynamic_cast<ScreenSelectMaster*>(screen);
+    const CString next=style?style->BrowserAnticipatedDestination():CString("");
+    if(next!=m_browserWarmDestination){
+        BrowserCancelStyleWarmup();
+        m_browserWarmDestination=next;
+        if(!next.empty())BrowserStyleTransitionEvent(next.c_str(),"warm-start");
+    }
+    if(next.empty()||m_browserWarmReady)return;
+    // BrowserScreenReady limits missing-data copies to one chunk and
+    // newly decoded GPU images to one per update, with existing caps.
+    BrowserScreenTrace trace(next,"style-warmup");
+    if(BrowserScreenReady(next)){
+        m_browserWarmReady=true;
+        BrowserStyleTransitionEvent(next.c_str(),"warm-ready");
+    }
 }
 
 // Keep the ordinary native PrepareScreen path for every other class.
@@ -564,6 +665,18 @@ void ScreenManager::SetNewScreen( const CString &sScreenName )
 	m_sDelayedScreen = sScreenName;
 #ifdef __EMSCRIPTEN__
     m_browserTitleActivityMs=emscripten_get_now();
+    if(sScreenName!=m_browserWarmDestination){
+        BrowserCancelStyleWarmup();
+        m_browserStylePresentingDestination="";
+    }
+    else if(!m_browserWarmDestination.empty()) {
+        BrowserStyleTransitionEvent(sScreenName.c_str(),"requested");
+        m_browserStylePresentingDestination=sScreenName;
+        // Ownership passes to the real pending screen, which revalidates
+        // readiness. Do not cancel its requests or release its textures.
+        m_browserWarmDestination="";
+        m_browserWarmReady=false;
+    }
     if(TEXTUREMAN)TEXTUREMAN->BrowserDiscardOtherScreenTextures(sScreenName);
 #endif
 
@@ -573,7 +686,10 @@ void ScreenManager::SetNewScreen( const CString &sScreenName )
 	if(!PREFSMAN->m_bDelayedScreenLoad) // || m_ScreenStack.empty() )
     {
 #ifdef __EMSCRIPTEN__
-        if(!m_ScreenStack.empty() && SONGMAN->BrowserBlocksScreen(sScreenName))return;
+        if(!m_ScreenStack.empty() && SONGMAN->BrowserBlocksScreen(sScreenName)){
+            BrowserStyleTransitionEvent(sScreenName.c_str(),"gate-catalog");
+            return;
+        }
         if(!m_ScreenStack.empty()&&
             (sScreenName=="ScreenSelectStyle2"||sScreenName=="ScreenSelectMusic"||
              sScreenName=="ScreenSelectMusicCourse"||sScreenName=="ScreenStage"||

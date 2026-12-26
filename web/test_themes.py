@@ -1,4 +1,4 @@
-"""Exercise the real Pages theme picker, native menus and loading progress."""
+"""Exercise native theme selection, native menus and loading progress on Pages."""
 import argparse
 import faulthandler
 import json
@@ -68,9 +68,16 @@ def run(url, output):
             page.keyboard.press(name, delay=80)
             page.wait_for_timeout(350)
 
-        def native_switch():
+        def assert_native_theme_ui():
+            assert page.locator('#theme-picker,select[aria-label="Game theme"]').count()==0, "Theme selection must stay in the native game"
+            assert not page.locator("#launch-error").is_visible()
+
+        def native_switch(theme):
             # Exercise the exact route reported by the user: native Title
             # -> Options -> OpenITG Options -> Theme -> Exit/confirm.
+            wait_native("ScreenTitleMenu")
+            active = page.evaluate("()=>Module.activeTheme")
+            assert_native_theme_ui()
             page.locator("#canvas").focus()
             for _ in range(12):
                 if page.evaluate("()=>openitgMenuState.choice") == 6:
@@ -88,46 +95,44 @@ def run(url, output):
             key("Enter")
             wait_native("ScreenOpenITGOptions")
             page.wait_for_function("()=>openitgOptionState?.screen==='ScreenOpenITGOptions' && openitgOptionState.ready", timeout=15000)
+            assert_native_theme_ui()
             assert page.evaluate("()=>openitgOptionState.name") == "Theme"
-            for _ in range(14):
-                if page.evaluate("()=>openitgOptionState.choice.toLowerCase()") == "itg2-legacy":
+            # The row must show the current theme, including the mixed-case
+            # ITG2FUN directory, before selecting a different one.
+            assert page.evaluate("()=>openitgOptionState.choice").casefold() == active.casefold()
+            for _ in range(20):
+                if page.evaluate("()=>openitgOptionState.choice").casefold() == theme.casefold():
                     break
                 key("ArrowRight")
-            assert page.evaluate("()=>openitgOptionState.choice.toLowerCase()") == "itg2-legacy"
-            page.screenshot(path=str(output/"native-theme-row.png"))
+            assert page.evaluate("()=>openitgOptionState.choice").casefold() == theme.casefold()
+            page.screenshot(path=str(output/(theme+"-native-theme-row.png")))
             for _ in range(20):
                 if page.evaluate("()=>openitgOptionState.row===openitgOptionState.rows-1"):
                     break
                 key("ArrowDown")
+            assert page.evaluate("()=>openitgOptionState.row===openitgOptionState.rows-1")
             key("Enter")
-            page.wait_for_function("()=>new URL(location.href).searchParams.get('theme')==='itg2-legacy'", timeout=30000)
+            page.wait_for_function("name=>new URL(location.href).searchParams.get('theme')===name", arg=theme, timeout=30000)
+            page.wait_for_function("name=>window.Module?.activeTheme?.toLowerCase()===name.toLowerCase()", arg=theme, timeout=90000)
+            wait_native("ScreenTitleMenu")
+            return active
 
         for idx, theme in enumerate(themes):
             logs.clear()
             errors.clear()
             row = results[theme] = {"passed": False}
             try:
-                # The first visit is cold. All subsequent changes go through
-                # the exact user's visible control, not a synthetic theme mock.
+                # The first visit is cold. Every change, including the
+                # return to home below, goes through native Options and its
+                # safe runtime reload. No web picker, URL switch or fallback
+                # reload may mask a broken native change.
                 if idx == 0:
                     page.goto(url.rstrip("/") + "/?diagnostics=1&theme=home&holdcourses=1", wait_until="commit")
-                elif idx == 1 and results["home"]["passed"]:
-                    try:
-                        native_switch()
-                        row["native_switch"]=True
-                    except Exception as e:
-                        row["native_switch"]=False
-                        row["native_switch_error"]=str(e)
-                        # Record the failed native route and separately try
-                        # cold boot to reveal remaining theme asset issues.
-                        page.goto(url.rstrip("/") + "/?diagnostics=1&theme=itg2-legacy",wait_until="commit")
                 else:
-                    if not page.locator("#theme-picker").is_visible():
-                        page.goto(url.rstrip("/") + "/?diagnostics=1&theme=home", wait_until="commit")
-                        wait_native("ScreenTitleMenu")
-                    page.locator("#theme-picker").select_option(theme)
-                    page.wait_for_function("name=>new URL(location.href).searchParams.get('theme')===name", arg=theme, timeout=15000)
+                    row["from_theme"] = native_switch(theme)
+                    row["native_switch"] = True
                 wait_native("ScreenTitleMenu")
+                assert_native_theme_ui()
                 assert page.evaluate("()=>Module.activeTheme").lower() == theme.lower()
                 row["activeTheme"] = page.evaluate("()=>Module.activeTheme")
                 assert page.locator("#library-progress").count()==0, "Catalog must use the native message bar"
@@ -193,17 +198,12 @@ def run(url, output):
                     if "RageBitmapTexture: Loaded '" in m["text"] and ("/Themes/"+theme+"/").lower() in m["text"].lower()))
                 if idx!=0:assert row["theme_textures"], "No native artwork loaded from selected theme"
                 assert not errors, errors
+                # The native Back action must also work in every theme.
                 key("Escape")
-                row["passed"] = row.get("native_switch", True)
-                # Return via the native Back action. If a legacy screen has
-                # another back route, the visible picker remains the safe
-                # way back on title/options; reload the selected title to test it.
-                page.keyboard.press("Escape", delay=80)
-                try:
-                    wait_native("ScreenTitleMenu", timeout=8000)
-                except Exception:
-                    page.reload(wait_until="commit")
-                    wait_native("ScreenTitleMenu")
+                wait_native("ScreenTitleMenu", timeout=30000)
+                assert_native_theme_ui()
+                assert not errors, errors
+                row["passed"] = True
             except Exception as exc:
                 row["passed"] = False
                 row["failure"] = str(exc)
@@ -217,9 +217,53 @@ def run(url, output):
                 row["errors"] = errors[:]
                 (output / (theme+"-console.json")).write_text(json.dumps(logs, indent=2))
                 print("Theme verification:", theme, json.dumps(row), flush=True)
+            if not row["passed"]:
+                break
+
+        if len(results)==len(themes) and all(r["passed"] for r in results.values()):
+            logs.clear()
+            errors.clear()
+            row=results["home-return"]={"passed":False}
+            try:
+                row["from_theme"]=native_switch("home")
+                row["native_switch"]=True
+                assert_native_theme_ui()
+                row["activeTheme"]=page.evaluate("()=>Module.activeTheme")
+                row["library"]=wait_library()
+                assert not errors,errors
+                row["passed"]=True
+            except Exception as exc:
+                row["failure"]=str(exc)
+            finally:
+                row["errors"]=errors[:]
+                (output/"home-return-console.json").write_text(json.dumps(logs,indent=2))
+                print("Theme verification: home-return",json.dumps(row),flush=True)
+
+        if results.get("home-return",{}).get("passed"):
+            logs.clear()
+            errors.clear()
+            row=results["invalid-theme-recovery"]={"passed":False}
+            try:
+                # This is an invalid external link, not a theme selection.
+                # An unknown explicit name must resolve to the original
+                # native theme, with no picker/normal-play overlay.
+                page.goto(url.rstrip("/")+"/?diagnostics=1&theme=not-a-theme",wait_until="commit")
+                wait_native("ScreenTitleMenu")
+                assert_native_theme_ui()
+                assert page.evaluate("()=>openitgPages.requestedTheme.toLowerCase()")== "home"
+                row["activeTheme"]=page.evaluate("()=>Module.activeTheme")
+                assert row["activeTheme"].lower()=="home"
+                assert not errors,errors
+                row["passed"]=True
+            except Exception as exc:
+                row["failure"]=str(exc)
+            finally:
+                row["errors"]=errors[:]
+                (output/"invalid-theme-recovery-console.json").write_text(json.dumps(logs,indent=2))
+                print("Theme verification: invalid-theme-recovery",json.dumps(row),flush=True)
         browser.close()
     (output / "themes.json").write_text(json.dumps(results, indent=2))
-    assert all(r["passed"] for r in results.values()), "One or more theme routes failed"
+    assert len(results)==len(themes)+2 and all(r["passed"] for r in results.values()), "One or more native theme routes failed"
 
 
 if __name__ == "__main__":

@@ -772,7 +772,7 @@ void GameCommand::ApplySelf( const vector<PlayerNumber> &vpns ) const
 			GAMESTATE->ApplyModifiers( *pn, m_sModifiers );
 
 	// do this here, so we load new metrics before attempting screen loads.
-	if( m_sTheme != "" && m_sTheme != THEME->GetCurThemeName() )
+	if( m_sTheme != "" && m_sTheme.CompareNoCase(THEME->GetCurThemeName()) )
 	{
 		THEME->SwitchThemeAndLanguage( m_sTheme, THEME->GetCurLanguage() );
 		SONGMAN->LoadGroupColors();	// XXX: is this necessary with ApplyGraphicOptions() set?
