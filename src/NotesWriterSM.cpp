@@ -189,7 +189,16 @@ void NotesWriterSM::WriteCacheTags(RageFileBasic &f, const Song &out)
 {
     f.PutLine(ssprintf("#FIRSTBEAT:%.3f;",out.m_fFirstBeat));
     f.PutLine(ssprintf("#LASTBEAT:%.3f;",out.m_fLastBeat));
-    f.PutLine(ssprintf("#SONGFILENAME:%s;",out.m_sSongFileName.c_str()));
+    CString songFile=out.m_sSongFileName;
+#ifdef __EMSCRIPTEN__
+    // Root directory listings return //Songs/...; the native MSD reader
+    // interprets // anywhere in a tag as a line comment. Normalize this
+    // serialized file reference, NOT the raw SongDir used by cache hashes.
+    FixSlashesInPlace(songFile);
+    CollapsePath(songFile,true);
+    while(songFile.size()>1 && songFile[0]=='/' && songFile[1]=='/')songFile.erase(0,1);
+#endif
+    f.PutLine(ssprintf("#SONGFILENAME:%s;",songFile.c_str()));
     f.PutLine(ssprintf("#HASMUSIC:%i;",out.m_bHasMusic));
     f.PutLine(ssprintf("#HASBANNER:%i;",out.m_bHasBanner));
     f.PutLine(ssprintf("#MUSICLENGTH:%.3f;",out.m_fMusicLengthSeconds));
