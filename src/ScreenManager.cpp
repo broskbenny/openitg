@@ -592,8 +592,8 @@ bool ScreenManager::BrowserApplyPendingTheme()
     SONGMAN->LoadGroupColors();
     DISPLAY->LoadMenuPerspective(0,SCREEN_CENTER_X,SCREEN_CENTER_Y);
     DISPLAY->ChangeCentering(PREFSMAN->m_iCenterImageTranslateX,
-        PREFSMAN->m_iCenterImageTranslateY,PREFSMAN->m_iCenterImageAddWidth,
-        PREFSMAN->m_iCenterImageAddHeight);
+        PREFSMAN->m_iCenterImageTranslateY,PREFSMAN->m_fCenterImageAddWidth,
+        PREFSMAN->m_fCenterImageAddHeight);
     m_pSharedBGA=new Actor;
     ThemeChanged();
     SetNewScreen(destination);
