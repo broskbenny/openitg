@@ -25,6 +25,14 @@ class TestPagesSongs(unittest.TestCase):
             ps2 = content / "Themes" / "itg2ps2"
             ps2.mkdir()
             (ps2 / "metrics.ini").write_bytes(b"[Global]\nFallbackTheme=home\n[ScreenTitleMenu]\r\nPerChoiceScrollElement=0\r\n[ScreenEvaluationStage]\nHiddenNativeScores=1\n[Other]\nSetting=1\n")
+            points = ps2 / "BGAnimations/_shared background normal/points-blue.xml"
+            points.parent.mkdir(parents=True)
+            original_points = (b'<ActorFrame><children><Layer Type="ActorFrame" '
+                               b'InitCommand="%function(self) local child = self:GetChild(\'1\') '
+                               b'local roty = child:GetRotationY() if roty < 110 then child:visible(1) '
+                               b'else child:visible(0) end end"><children><Layer Name="1" '
+                               b'OnCommand="rotationy,45;spin"/></children></Layer></children></ActorFrame>')
+            points.write_bytes(original_points)
             home = content / "Themes" / "itg1home"
             background = home / "BGAnimations" / "_shared background base.png"
             background.parent.mkdir(parents=True)
@@ -36,6 +44,13 @@ class TestPagesSongs(unittest.TestCase):
             self.assertEqual((archive / "itg2-legacy" / "Graphics" / header.name).read_text(), "original actor")
             self.assertEqual((archive / "itg2-legacy" / "Scripts/Colors.lua").read_text(), "original palette")
             self.assertIn("return value", color.read_text())
+            import xml.etree.ElementTree as ET
+            self.assertEqual((archive / "itg2ps2" / points.relative_to(ps2)).read_bytes(), original_points)
+            actor = ET.fromstring(points.read_bytes()).find("./children/Layer")
+            self.assertNotIn("InitCommand", actor.attrib)
+            self.assertIn("SetUpdateFunction", actor.attrib["OnCommand"])
+            self.assertIn("child:getrotation()", actor.attrib["OnCommand"])
+            self.assertEqual(actor.find("./children/Layer").attrib["OnCommand"], "rotationy,45;spin")
             self.assertNotIn("PerChoiceScrollElement", (ps2 / "metrics.ini").read_text())
             self.assertNotIn("HiddenNativeScores", (ps2 / "metrics.ini").read_text())
             self.assertIn("Setting=1", (ps2 / "metrics.ini").read_text())

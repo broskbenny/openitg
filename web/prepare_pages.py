@@ -746,6 +746,27 @@ def adapt_imported_themes(content):
             preserve(root / "Graphics" / "ScreenTitleMenu scroll.redir", name)
             preserve(root / "Graphics" / "_ScreenTitleMenu scroll choice", name)
             preserve(scripts / "Other.lua", name)
+            # The rotating point arrays assumed Init runs after children
+            # exist and used a later GetRotationY binding. Native Init runs
+            # before children are loaded. Register a native update callback
+            # from On instead: after each spin update, hide only points
+            # turned toward the rear, using the native getrotation tuple.
+            # Keep all of the original geometry, animation and textures.
+            for points in (root / "BGAnimations" / "_shared background normal").glob("points-*.xml"):
+                data = points.read_bytes()
+                replacement = (
+                    b'OnCommand="%function(self) self:SetUpdateFunction(function(frame) '
+                    b"local child = frame:GetChild('1'); if child then "
+                    b'local _, roty = child:getrotation(); roty = math.mod(roty,360); '
+                    b'if roty &lt; 110 or roty &gt; 250 then child:visible(1) '
+                    b'else child:visible(0) end end end) end"'
+                )
+                adapted, count = re.subn(
+                    rb'''(?:Init|On)Command="%function\(self\)(?=[^"]*local child = self:GetChild\('1'\))(?=[^"]*child:GetRotationY\(\))[^"]+"''',
+                    lambda match: replacement, data)
+                if count:
+                    preserve(points, name)
+                    points.write_bytes(adapted)
             # Its later evaluation actors use player(...) and percentage
             # display methods not present here, and hide native score rows.
             # Keep results readable using the native evaluation screen.
