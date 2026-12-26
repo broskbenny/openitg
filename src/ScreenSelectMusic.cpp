@@ -718,6 +718,24 @@ void ScreenSelectMusic::TweenScoreOnAndOffAfterChangeSort()
 
 void ScreenSelectMusic::CheckBackgroundRequests()
 {
+#ifdef __EMSCRIPTEN__
+    // Start the selected song's bounded preview on the music worker,
+    // independently of CD-title/banner downloads and visual tweening.
+    // A brief debounce avoids decoding every entry during fast scrolling.
+    const bool fastPreview=m_MusicWheel.GetSelectedType()==TYPE_SONG &&
+        m_fSampleLengthSeconds>0;
+    if(fastPreview && g_bSampleMusicWaiting && !m_browserSongPending &&
+        !m_MusicWheel.IsRouletting() && !m_MusicWheel.IsMoving() &&
+        g_StartedLoadingAt.Ago()>=min(0.060f,float(SAMPLE_MUSIC_DELAY))) {
+        g_bSampleMusicWaiting=false;
+        LOG->Trace("Browser fast preview queued: %s (%d ms after highlight; artwork pending=%d)",
+            m_sSampleMusicToPlay.c_str(),int(g_StartedLoadingAt.Ago()*1000),
+            int(g_bCDTitleWaiting||g_bBannerWaiting));
+        SOUND->PlayMusic(m_sSampleMusicToPlay,m_pSampleMusicTimingData,
+            true,m_fSampleStartSeconds,m_fSampleLengthSeconds,1.5f,
+            ALIGN_MUSIC_BEATS,true);
+    }
+#endif
 	if( g_bCDTitleWaiting )
 	{
 #ifdef __EMSCRIPTEN__
@@ -806,7 +824,7 @@ void ScreenSelectMusic::CheckBackgroundRequests()
         // A confirmed song is acquiring a protected media reservation.
         // Do not launch an unrelated preview decoder into its bandwidth
         // and cursor window while the confirmation remains pending.
-        if(m_browserSongPending)return;
+        if(m_browserSongPending||fastPreview)return;
 #endif
 		/* Don't start the music sample when moving fast. */
 		if( g_StartedLoadingAt.Ago() >= SAMPLE_MUSIC_DELAY )
@@ -2303,7 +2321,27 @@ void ScreenSelectMusic::AfterMusicChange()
 		}
 	}
 
-	// Don't stop music if it's already playing the right file.
+#ifdef __EMSCRIPTEN__
+    // The worker can still be preparing a previous selection. Comparing
+    // only its currently playing path can miss A -> B -> A cancellation.
+    // Do not restart the debounce for duplicate messages on the same row.
+    const bool forceCustom=m_MusicWheel.GetSelectedType()==TYPE_SONG &&
+        pSong && pSong->IsCustomSong() && !PREFSMAN->m_bCustomSongPreviews;
+    const CString sampleSongDir=pSong?pSong->GetSongDir():CString();
+    if(m_MusicWheel.IsRouletting()) {
+        m_browserSampleKnown=false;
+        g_bSampleMusicWaiting=false;
+    } else if(!m_browserSampleKnown || m_browserSampleRequest!=m_sSampleMusicToPlay ||
+        m_browserSampleSongDir!=sampleSongDir || forceCustom) {
+        m_browserSampleKnown=true;
+        m_browserSampleRequest=m_sSampleMusicToPlay;
+        m_browserSampleSongDir=sampleSongDir;
+        SOUND->StopMusic();
+        g_bSampleMusicWaiting=!m_sSampleMusicToPlay.empty();
+        g_StartedLoadingAt.Touch();
+    }
+#else
+    // Don't stop music if it's already playing the right file.
 	g_bSampleMusicWaiting = false;
 
 	// However, if it is a custom song, force a reload so we get new timing data.
@@ -2322,6 +2360,7 @@ void ScreenSelectMusic::AfterMusicChange()
 	}
 
 	g_StartedLoadingAt.Touch();
+#endif
 
 	if( (int) m_Artists.size() > MAX_COURSE_ENTRIES_BEFORE_VARIOUS )
 	{

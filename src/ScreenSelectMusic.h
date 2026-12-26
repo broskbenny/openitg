@@ -148,6 +148,8 @@ protected:
     bool m_browserSongPending=false;
     PlayerNumber m_browserSongPlayer=PLAYER_INVALID;
     CString m_browserSongDir;
+    CString m_browserSampleRequest, m_browserSampleSongDir;
+    bool m_browserSampleKnown=false;
 #endif
 	bool				m_bGoToOptions;
 	Sprite				m_sprOptionsMessage;

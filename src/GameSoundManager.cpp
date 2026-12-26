@@ -48,6 +48,10 @@ struct MusicPlaying
 {
 	bool m_bTimingDelayed;
 	bool m_bHasTiming;
+#ifdef __EMSCRIPTEN__
+    bool m_bQuickPreview=false;
+    RageTimer m_PreviewQueuedAt;
+#endif
 	/* The timing data that we're currently using. */
 	TimingData m_Timing;
 
@@ -88,6 +92,8 @@ struct MusicToPlay
 	bool align_beat;
 #ifdef __EMSCRIPTEN__
     unsigned generation;
+    bool quick_preview=false;
+    RageTimer queuedAt;
 #endif
 	MusicToPlay()
 	{
@@ -105,6 +111,9 @@ static bool BrowserMusicWanted(void *p)
 static void StartMusic( MusicToPlay &ToPlay )
 {
 	LockMutex L( *g_Mutex );
+#ifdef __EMSCRIPTEN__
+    if(ToPlay.quick_preview && !BrowserMusicWanted(&ToPlay))return;
+#endif
 	if( g_Playing->m_Music->IsPlaying() && !g_Playing->m_Music->GetLoadedFilePath().CompareNoCase(ToPlay.file) )
 		return;
 
@@ -198,6 +207,15 @@ static void StartMusic( MusicToPlay &ToPlay )
     }
 #endif
 	bool StartImmediately = false;
+#ifdef __EMSCRIPTEN__
+    // Keep beat-aligned looping, but don't wait for the previous song's
+    // beat before starting an interactive wheel preview.
+    if(ToPlay.quick_preview) {
+        StartImmediately=true;
+        NewMusic->m_bQuickPreview=true;
+        NewMusic->m_PreviewQueuedAt=ToPlay.queuedAt;
+    }
+#endif
 	if( !ToPlay.HasTiming )
 	{
 		/* This song has no real timing data.  The offset is arbitrary.  Change it so
@@ -261,6 +279,12 @@ static void StartMusic( MusicToPlay &ToPlay )
 		NewMusic->m_Music->SetParams( p );
 
 		NewMusic->m_Music->SetPositionSeconds( p.m_StartSecond );
+#ifdef __EMSCRIPTEN__
+        if(ToPlay.quick_preview && !BrowserMusicWanted(&ToPlay)){
+            delete NewMusic;
+            return;
+        }
+#endif
 		NewMusic->m_Music->StartPlaying();
 	}
 
@@ -268,7 +292,14 @@ static void StartMusic( MusicToPlay &ToPlay )
 	{
 		LockMut( *g_Mutex );
 		pOldMusic = g_Playing;
-		g_Playing = NewMusic;
+#ifdef __EMSCRIPTEN__
+        // A wheel move/confirm can supersede the request during decoder
+        // startup. Retire it outside the lock instead of publishing it.
+        if(ToPlay.quick_preview && !BrowserMusicWanted(&ToPlay))
+            pOldMusic=NewMusic;
+        else
+#endif
+		    g_Playing = NewMusic;
 	}
 	// Stopping the old sound may wait for its mixer. Publish the new
 	// music atomically, then retire the old one without the state lock.
@@ -554,6 +585,12 @@ void GameSoundManager::Update( float fDeltaTime )
 		/* Load up the new timing data. */
 		g_Playing->m_Timing = g_Playing->m_NewTiming;
 		g_Playing->m_bTimingDelayed = false;
+#ifdef __EMSCRIPTEN__
+        if(g_Playing->m_bQuickPreview)
+            LOG->Trace("Browser fast preview heard: %s (%d ms after queue)",
+                g_Playing->m_Music->GetLoadedFilePath().c_str(),
+                int(g_Playing->m_PreviewQueuedAt.Ago()*1000));
+#endif
 	}
 
 	if( g_Playing->m_bTimingDelayed )
@@ -608,7 +645,7 @@ void GameSoundManager::PlayMusic( const CString &file, const CString &timing_fil
 	g_Mutex->Unlock();
 }
 
-void GameSoundManager::PlayMusic( const CString &file, const TimingData *pTiming, bool force_loop, float start_sec, float length_sec, float fade_len, bool align_beat )
+void GameSoundManager::PlayMusic( const CString &file, const TimingData *pTiming, bool force_loop, float start_sec, float length_sec, float fade_len, bool align_beat, bool quick_preview )
 {
 	MusicToPlay ToPlay;
 	
@@ -629,6 +666,8 @@ void GameSoundManager::PlayMusic( const CString &file, const TimingData *pTiming
 	ToPlay.align_beat = align_beat;
 
 #ifdef __EMSCRIPTEN__
+    ToPlay.quick_preview=quick_preview;
+    ToPlay.queuedAt.Touch();
     BrowserTraceQueuedSound(ToPlay.file.c_str());
     BrowserTraceQueuedSound(ToPlay.timing_file.c_str());
 #endif

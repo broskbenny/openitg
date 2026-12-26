@@ -56,6 +56,45 @@ def verify_style_transition_regression(page,before):
 
 
 
+
+def arm_preview_artwork_gate(page):
+    # Hold the selected fixture's artwork, not audio bytes. Do not start
+    # another browser or chart to prove independence of these paths.
+    page.evaluate("""() => {
+        const prepare=openitgPages.prepareVisibleAsset;
+        window.previewArtworkHeld=0;
+        window.releasePreviewArtwork=()=>{openitgPages.prepareVisibleAsset=prepare;};
+        openitgPages.prepareVisibleAsset=path=>{
+            if(path.toLowerCase().endsWith('/clock-banner.png')){
+                window.previewArtworkHeld++;
+                return false;
+            }
+            return prepare(path);
+        };
+    }""")
+
+
+def verify_preview_artwork_gate(page,records):
+    try:
+        deadline=time.monotonic()+15
+        heard=[]
+        while time.monotonic()<deadline:
+            heard=[m["text"] for m in records
+                if "Browser fast preview heard:" in m["text"] and "clock.ogg" in m["text"]]
+            if heard and page.evaluate("() => window.previewArtworkHeld>0"):break
+            page.wait_for_timeout(100)
+        queued=[m["text"] for m in records
+            if "Browser fast preview queued:" in m["text"] and "clock.ogg" in m["text"]]
+        assert queued and heard, (queued,heard)
+        assert page.evaluate("() => window.previewArtworkHeld>0"), "Preview artwork gate was not exercised"
+        assert any("artwork pending=1" in line for line in queued),queued
+        result={"queued":queued[-1],"heard":heard[-1]}
+        print("Native preview before artwork:",json.dumps(result),flush=True)
+        return result
+    finally:
+        page.evaluate("() => window.releasePreviewArtwork()")
+
+
 class BrowserFrameTrace:
     """Browser-wide compositor/GPU/scheduler evidence, independent of Wasm timers."""
     def __init__(self, browser):
@@ -354,9 +393,14 @@ def run(site, output, oversized=False, multi_media=False, skip_frame_pacing_gate
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenSelectStyle2'", timeout=60000)
                     page.wait_for_timeout(1200)
                     key("ArrowRight")
+                    hold_preview_art=not oversized and not multi_media and page.evaluate(
+                        "() => !!openitgPerformance.catalogIndex?.used") and audio_file=="clock.ogg"
+                    if hold_preview_art: arm_preview_artwork_gate(page)
                     key("Enter")
                     page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenSelectMusic'", timeout=60000)
                     page.wait_for_timeout(1200)
+                    if hold_preview_art:
+                        result["preview_while_artwork_held"]=verify_preview_artwork_gate(page,records)
                     assert page.evaluate("() => window.openitgDiagnostics.players") == [True, True]
                     result["banner_upload"] = require_native_banner(
                         page, records, "Songs/Browser Verification/Clock Test/clock-banner.png")
@@ -895,6 +939,8 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             choice=page.evaluate("() => openitgMenuState.choice")
             page.keyboard.press("ArrowRight",delay=80)
             page.wait_for_function("choice => openitgMenuState.choice!==choice",arg=choice,timeout=15000)
+            hold_preview_art=bool(expected["demo-manifest.json"].get("catalogIndex")) and require_pending and expected_songs is None
+            if hold_preview_art: arm_preview_artwork_gate(page)
             page.keyboard.press("Enter",delay=80)
             page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
             assert page.evaluate("() => Module.songLibraryReady === true && openitgDiagnostics.players.every(Boolean)")
@@ -950,6 +996,8 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
                 page.wait_for_timeout(350)
             else:
                 raise RuntimeError("Fixture not reachable through native wheel")
+            if hold_preview_art:
+                report["preview_while_artwork_held"]=verify_preview_artwork_gate(page,records)
             page.locator("#canvas").screenshot(path=str(round_dir/"native-song-select.png"))
             selection=time.monotonic()
             confirm_fixture_song(page)
