@@ -44,6 +44,12 @@ def fixture(source, target, audio_format):
         b"\x89PNG\r\n\x1a\n" +
         png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
         png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
+    # A separate CD title lets the browser test hold it while the banner loads.
+    cd_rows = (b"\0" + bytes((90, 160, 210)) * 80) * 32
+    (song / "clock-cdtitle.png").write_bytes(
+        b"\x89PNG\r\n\x1a\n" +
+        png_chunk(b"IHDR", struct.pack(">IIBBBBB", 80, 32, 8, 2, 0, 0, 0)) +
+        png_chunk(b"IDAT", zlib.compress(cd_rows)) + png_chunk(b"IEND", b""))
     # Decoder regression fixtures: hand-built byte-exact PNG, BMP and GIF
     # images independent of native decoding and installed Python libraries.
     render = target / "Data" / "BrowserRenderFixtures"

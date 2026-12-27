@@ -111,10 +111,10 @@ def arm_preview_artwork_gate(page):
     # Hold the selected fixture's artwork, not audio bytes. Do not start
     # another browser or chart to prove independence of these paths.
     page.evaluate("""() => {
-        const prepare=openitgPages.prepareVisibleAsset;
+        const prepare=openitgPages.prepareVisibleBanner;
         window.previewArtworkHeld=0;
-        window.releasePreviewArtwork=()=>{openitgPages.prepareVisibleAsset=prepare;};
-        openitgPages.prepareVisibleAsset=path=>{
+        window.releasePreviewArtwork=()=>{openitgPages.prepareVisibleBanner=prepare;};
+        openitgPages.prepareVisibleBanner=path=>{
             if(path.toLowerCase().endsWith('/clock-banner.png')){
                 window.previewArtworkHeld++;
                 return false;
@@ -143,6 +143,56 @@ def verify_preview_artwork_gate(page,records):
         return result
     finally:
         page.evaluate("() => window.releasePreviewArtwork()")
+
+
+def arm_cdtitle_gate(page):
+    page.evaluate("""() => {
+        const prepare=openitgPages.prepareVisibleAsset;
+        window.cdtitleHeld=0;
+        window.releaseCdtitle=()=>{openitgPages.prepareVisibleAsset=prepare;};
+        openitgPages.prepareVisibleAsset=path=>{
+            if(path.toLowerCase().endsWith('/clock-cdtitle.png')){
+                window.cdtitleHeld++;
+                return false;
+            }
+            return prepare(path);
+        };
+    }""")
+
+
+def verify_banner_before_cdtitle(page, records):
+    try:
+        page.wait_for_function("() => window.cdtitleHeld>0",timeout=15000)
+        return require_native_banner(page,records,
+            "Songs/Browser Verification/Clock Test/clock-banner.png")
+    finally:
+        page.evaluate("() => window.releaseCdtitle()")
+
+
+def arm_stage_media_gate(page):
+    # Let the real preparation run, but keep reporting it as pending.
+    page.evaluate("""() => {
+        const prepare=openitgPages.prepareSong;
+        window.stageMediaGate={screens:[]};
+        window.releaseStageMedia=()=>{openitgPages.prepareSong=prepare;};
+        openitgPages.prepareSong=(...args)=>{
+            const ready=prepare(...args),screen=Module.gameScreen;
+            if(!stageMediaGate.screens.includes(screen))stageMediaGate.screens.push(screen);
+            return ready<0?ready:0;
+        };
+    }""")
+
+
+def verify_stage_media_gate(page):
+    try:
+        page.wait_for_function("() => Module.gameScreen==='ScreenStage'",timeout=60000)
+        page.wait_for_timeout(600)
+        result=page.evaluate("() => ({screen:Module.gameScreen,screens:stageMediaGate.screens})")
+        assert result["screen"]=="ScreenStage",result
+        assert "ScreenSelectMusic" in result["screens"] and "ScreenStage" in result["screens"],result
+        return result
+    finally:
+        page.evaluate("() => window.releaseStageMedia()")
 
 
 class BrowserFrameTrace:
@@ -447,7 +497,9 @@ def run(site, output, oversized=False, multi_media=False, skip_frame_pacing_gate
                     key("ArrowRight")
                     hold_preview_art=not oversized and not multi_media and page.evaluate(
                         "() => !!openitgPerformance.catalogIndex?.used") and audio_file=="clock.ogg"
-                    if hold_preview_art: arm_preview_artwork_gate(page)
+                    if hold_preview_art:
+                        arm_preview_artwork_gate(page)
+                        arm_cdtitle_gate(page)
                     key("Enter")
                     if hold_song_screen:
                         result["style_held_visible"]=verify_song_screen_dependency_hold(page)
@@ -456,6 +508,7 @@ def run(site, output, oversized=False, multi_media=False, skip_frame_pacing_gate
                     page.wait_for_timeout(1200)
                     if hold_preview_art:
                         result["preview_while_artwork_held"]=verify_preview_artwork_gate(page,records)
+                        result["banner_while_cdtitle_held"]=verify_banner_before_cdtitle(page,records)
                     assert page.evaluate("() => window.openitgDiagnostics.players") == [True, True]
                     result["banner_upload"] = require_native_banner(
                         page, records, "Songs/Browser Verification/Clock Test/clock-banner.png")
@@ -471,7 +524,10 @@ def run(site, output, oversized=False, multi_media=False, skip_frame_pacing_gate
                     assert page.evaluate("() => openitgPages.manifest.screenChunks.ScreenGameplay.length > 0")
                     select_start = time.monotonic()
                     confirmation_audio=page.evaluate("() => openitgAudio.snapshot()")
+                    if hold_preview_art: arm_stage_media_gate(page)
                     confirm_fixture_song(page)
+                    if hold_preview_art:
+                        result["stage_while_media_pending"]=verify_stage_media_gate(page)
                     try:
                         page.wait_for_function("() => window.openitgDiagnostics?.screen === 'ScreenGameplay' && window.openitgDiagnostics.music > 0.3", timeout=90000)
                     except Exception:
@@ -995,7 +1051,9 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
             page.keyboard.press("ArrowRight",delay=80)
             page.wait_for_function("choice => openitgMenuState.choice!==choice",arg=choice,timeout=15000)
             hold_preview_art=bool(expected["demo-manifest.json"].get("catalogIndex")) and require_pending and expected_songs is None
-            if hold_preview_art: arm_preview_artwork_gate(page)
+            if hold_preview_art:
+                arm_preview_artwork_gate(page)
+                arm_cdtitle_gate(page)
             page.keyboard.press("Enter",delay=80)
             page.wait_for_function("() => Module.gameScreen==='ScreenSelectMusic'",timeout=180000)
             report["style_to_music"]=verify_style_song_transition(page)
@@ -1054,9 +1112,13 @@ def run_deployed(site, output, url, expected_songs=None, skip_frame_pacing_gates
                 raise RuntimeError("Fixture not reachable through native wheel")
             if hold_preview_art:
                 report["preview_while_artwork_held"]=verify_preview_artwork_gate(page,records)
+                report["banner_while_cdtitle_held"]=verify_banner_before_cdtitle(page,records)
             page.locator("#canvas").screenshot(path=str(round_dir/"native-song-select.png"))
             selection=time.monotonic()
+            if hold_preview_art: arm_stage_media_gate(page)
             confirm_fixture_song(page)
+            if hold_preview_art:
+                report["stage_while_media_pending"]=verify_stage_media_gate(page)
             page.wait_for_function("""() => Module.gameScreen==='ScreenGameplay' &&
                 openitgDiagnostics.music>0.3""",timeout=180000)
             report["gameplay_ready_ms"]=round((time.monotonic()-selection)*1000)
