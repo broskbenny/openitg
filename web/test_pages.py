@@ -185,8 +185,9 @@ def arm_stage_media_gate(page):
 
 def verify_stage_media_gate(page):
     try:
-        page.wait_for_function("() => Module.gameScreen==='ScreenStage'",timeout=60000)
-        page.wait_for_timeout(600)
+        # The stage posts its preparation message after its entry animation.
+        page.wait_for_function("""() => Module.gameScreen==='ScreenStage' &&
+            stageMediaGate.screens.includes('ScreenStage')""",timeout=60000)
         result=page.evaluate("() => ({screen:Module.gameScreen,screens:stageMediaGate.screens})")
         assert result["screen"]=="ScreenStage",result
         assert "ScreenSelectMusic" in result["screens"] and "ScreenStage" in result["screens"],result
