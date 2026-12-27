@@ -177,6 +177,7 @@ def run(url, output, skip_frame_pacing_gates=False):
             result["native_pack_requests"] = [
                 r for r in responses if "/packs/" in urlparse(r["url"]).path]
             assert result["native_pack_requests"], "No observed static asset responses"
+            result["native_pack_request_count"] = len(result["native_pack_requests"])
             # Check the repository song separately from native menu selection:
             # fetch every published chart/graphics/audio file in <=256 KiB
             # ranges, verify the manifest hash, then decode its audio bytes.
@@ -236,7 +237,8 @@ def run(url, output, skip_frame_pacing_gates=False):
             (output / "result.json").write_text(json.dumps(result, indent=2))
             (output / "network.json").write_text(json.dumps({"responses":responses,"failed":failed}, indent=2))
             (output / "console.json").write_text(json.dumps(records, indent=2))
-            print(json.dumps({k:v for k,v in result.items() if k != "last_diagnostics"}, indent=2))
+            print(json.dumps({k:v for k,v in result.items()
+                              if k not in ("last_diagnostics", "native_pack_requests")}, indent=2))
             browser.close()
 
 
