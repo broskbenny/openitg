@@ -43,7 +43,7 @@ public:
 	virtual void MenuStart( PlayerNumber pn );
 	virtual void MenuBack( PlayerNumber pn );
 #ifdef __EMSCRIPTEN__
-    bool BrowserCatalogCanAdvance() { return !m_bMadeChoice && !m_browserSongPending && !IsTransitioning(); }
+    bool BrowserCatalogCanAdvance() { return !m_bMadeChoice && !IsTransitioning(); }
 #endif
 protected:
 	void TweenOnScreen();
@@ -145,9 +145,6 @@ protected:
 
 	bool				m_bMadeChoice;
 #ifdef __EMSCRIPTEN__
-    bool m_browserSongPending=false;
-    PlayerNumber m_browserSongPlayer=PLAYER_INVALID;
-    CString m_browserSongDir;
     CString m_browserSampleRequest, m_browserSampleSongDir;
     bool m_browserSampleKnown=false;
 #endif

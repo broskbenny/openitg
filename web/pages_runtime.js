@@ -302,7 +302,12 @@ function installPrefetch(pages) {
     // Failed or aborted requests are never treated as completed assets.
     function loadChunk(key,signal,priority,timeoutMs=45000){
         if(cache.has(key))return Promise.resolve(true);
-        if(inFlight.has(key))return inFlight.get(key);
+        const existing=inFlight.get(key);
+        // A selected banner or confirmed song may need a chunk already
+        // requested by a low-priority warmup. Start a high-priority request
+        // rather than waiting behind the warmup.
+        if(existing && !existing.signal?.aborted &&
+            (priority!=="high" || existing.priority==="high"))return existing.promise;
         const request=(async()=>{
             const timeout=new AbortController();
             const abort=()=>timeout.abort();
@@ -332,8 +337,9 @@ function installPrefetch(pages) {
             }catch(_){return false;}
             finally{clearTimeout(timer);signal?.removeEventListener("abort",abort);}
         })();
-        inFlight.set(key,request);
-        request.finally(()=>{if(inFlight.get(key)===request)inFlight.delete(key);});
+        const flight={promise:request,priority,signal};
+        inFlight.set(key,flight);
+        request.finally(()=>{if(inFlight.get(key)===flight)inFlight.delete(key);});
         return request;
     }
     pages.prepareLibraryTask=key=>{
@@ -385,32 +391,40 @@ function installPrefetch(pages) {
         }
         return [...keys];
     }
-    // One visible artwork file, not a bulk banner preload. Native
-    // texture decode is allowed only after its complete bytes are resident.
+    // Keep the selected banner separate from other visible artwork so a
+    // CD title cannot delay or cancel it. Only one banner is requested.
     const manifestNames=new Map(Object.keys(m.files).map(name=>[name.toLowerCase(),name]));
-    let visibleRequest=null;
-    pages.prepareVisibleAsset=path=>{
-        if(!path)return true;
-        const name=manifestNames.get(normalizeFolder(path).toLowerCase());
+    let visibleRequest=null,bannerRequest=null;
+    function prepareVisible(path,banner){
+        const name=path?manifestNames.get(normalizeFolder(path).toLowerCase()):null;
+        if(banner && bannerRequest?.path!==name){
+            bannerRequest?.controller.abort();
+            bannerRequest=null;
+        }
         if(!name)return true;
         if(m.files[name][1]>m.chunkSize*23)return -1;
         const keys=indices([name],24);
         if(keys.every(key=>cache.has(key)))return true;
-        if(!visibleRequest || visibleRequest.path!==name){
-            visibleRequest={path:name,running:false,retry:0,attempts:0};
+        let request=banner?bannerRequest:visibleRequest;
+        if(!request || request.path!==name){
+            request={path:name,running:false,retry:0,attempts:0,
+                controller:banner?new AbortController():null};
+            if(banner)bannerRequest=request;
+            else visibleRequest=request;
         }
-        const request=visibleRequest;
         if(request.running||performance.now()<request.retry)return false;
         if(request.attempts>=3)return -1;
         request.running=true;request.attempts++;
         let next=0;
-        const fetchNext=async()=>{while(next<keys.length && visibleRequest===request)
-            await loadChunk(keys[next++],undefined,"low",15000);};
+        const fetchNext=async()=>{while(next<keys.length && (banner?bannerRequest:visibleRequest)===request)
+            await loadChunk(keys[next++],request.controller?.signal,banner?"high":"low",15000);};
         Promise.all(Array.from({length:Math.min(3,keys.length)},fetchNext)).finally(()=>{
             request.running=false;request.retry=performance.now()+400;
         });
         return false;
-    };
+    }
+    pages.prepareVisibleAsset=path=>prepareVisible(path,false);
+    pages.prepareVisibleBanner=path=>prepareVisible(path,true);
     async function warm(keys,controller,parallel=1){
         if(running)return;
         running=true;

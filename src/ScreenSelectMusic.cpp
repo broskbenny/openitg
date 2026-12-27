@@ -23,6 +23,10 @@ EM_JS(int, BrowserVisibleAssetReady, (const char *path), {
     const ready=globalThis.openitgPages?.prepareVisibleAsset?.(UTF8ToString(path));
     return ready===-1?-1:ready===false?0:1;
 });
+EM_JS(int, BrowserVisibleBannerReady, (const char *path), {
+    const ready=globalThis.openitgPages?.prepareVisibleBanner?.(UTF8ToString(path));
+    return ready===-1?-1:ready===false?0:1;
+});
 EM_JS(void, BrowserCancelConfirmedSong, (), {
     globalThis.openitgPages?.cancelSong?.();
 });
@@ -422,6 +426,9 @@ void ScreenSelectMusic::Init()
 ScreenSelectMusic::~ScreenSelectMusic()
 {
 	LOG->Trace( "ScreenSelectMusic::~ScreenSelectMusic()" );
+#ifdef __EMSCRIPTEN__
+    BrowserVisibleBannerReady("");
+#endif
 	BANNERCACHE->Undemand();
 	
 #ifndef WIN32
@@ -724,7 +731,7 @@ void ScreenSelectMusic::CheckBackgroundRequests()
     // A brief debounce avoids decoding every entry during fast scrolling.
     const bool fastPreview=m_MusicWheel.GetSelectedType()==TYPE_SONG &&
         m_fSampleLengthSeconds>0;
-    if(fastPreview && g_bSampleMusicWaiting && !m_browserSongPending &&
+    if(fastPreview && g_bSampleMusicWaiting &&
         !m_MusicWheel.IsRouletting() && !m_MusicWheel.IsMoving() &&
         g_StartedLoadingAt.Ago()>=min(0.060f,float(SAMPLE_MUSIC_DELAY))) {
         g_bSampleMusicWaiting=false;
@@ -734,6 +741,18 @@ void ScreenSelectMusic::CheckBackgroundRequests()
         SOUND->PlayMusic(m_sSampleMusicToPlay,m_pSampleMusicTimingData,
             true,m_fSampleStartSeconds,m_fSampleLengthSeconds,1.5f,
             ALIGN_MUSIC_BEATS,true);
+    }
+    // Display the selected banner as soon as its bytes are ready, even
+    // while the CD title or wheel is still loading.
+    if(SONGMAN->BrowserUsesIndexedCatalog() && g_bBannerWaiting && !g_sBannerPath.empty()) {
+        const int ready=BrowserVisibleBannerReady(g_sBannerPath.c_str());
+        if(ready<0) {
+            g_bBannerWaiting=false;
+            m_Banner.LoadFallback();
+        } else if(ready && m_Banner.GetTweenTimeLeft()<=0) {
+            g_bBannerWaiting=false;
+            m_Banner.Load(g_sBannerPath,true);
+        }
     }
 #endif
 	if( g_bCDTitleWaiting )
@@ -778,20 +797,12 @@ void ScreenSelectMusic::CheckBackgroundRequests()
 	if( !m_MusicWheel.IsSettled() && !m_MusicWheel.WheelIsLocked() && !m_Out.IsTransitioning() )
 		return;
 
-	if( g_bBannerWaiting )
-	{
+	if( g_bBannerWaiting
 #ifdef __EMSCRIPTEN__
-        if(SONGMAN->BrowserUsesIndexedCatalog() && !g_sBannerPath.empty() &&
-            !TEXTUREMAN->IsTextureRegistered(Sprite::SongBannerTexture(g_sBannerPath))) {
-            const int ready=BrowserVisibleAssetReady(g_sBannerPath.c_str());
-            if(!ready)return;
-            if(ready<0) {
-                g_bBannerWaiting=false;
-                m_Banner.LoadFallback();
-                return;
-            }
-        }
+        && (!SONGMAN->BrowserUsesIndexedCatalog() || g_sBannerPath.empty())
 #endif
+    )
+	{
 		if( m_Banner.GetTweenTimeLeft() > 0 )
 			return;
 
@@ -821,10 +832,7 @@ void ScreenSelectMusic::CheckBackgroundRequests()
 	if( g_bSampleMusicWaiting )
 	{
 #ifdef __EMSCRIPTEN__
-        // A confirmed song is acquiring a protected media reservation.
-        // Do not launch an unrelated preview decoder into its bandwidth
-        // and cursor window while the confirmation remains pending.
-        if(m_browserSongPending||fastPreview)return;
+        if(fastPreview)return;
 #endif
 		/* Don't start the music sample when moving fast. */
 		if( g_StartedLoadingAt.Ago() >= SAMPLE_MUSIC_DELAY )
@@ -851,20 +859,7 @@ void ScreenSelectMusic::Update( float fDeltaTime )
 
 	CheckBackgroundRequests();
 #ifdef __EMSCRIPTEN__
-    if(m_browserSongPending&&!m_bMadeChoice&&!IsTransitioning()) {
-        Song *song=m_MusicWheel.GetSelectedType()==TYPE_SONG?m_MusicWheel.GetSelectedSong():NULL;
-        if(!song||song->GetSongDir()!=m_browserSongDir) {
-            m_browserSongPending=false;
-            BrowserCancelConfirmedSong();
-            SCREENMAN->HideSystemMessage();
-        } else {
-            // Retry the same native confirmation only when its assets are
-            // ready. Wheel navigation and Back remain available meanwhile.
-            const int ready=song->PrepareBrowserMedia();
-            if(ready)MenuStart(m_browserSongPlayer);
-        }
-    }
-    BrowserSongChoiceState(m_browserSongPending,m_bMadeChoice,IsTransitioning());
+    BrowserSongChoiceState(0,m_bMadeChoice,IsTransitioning());
 #endif
 }
 
@@ -1550,39 +1545,25 @@ void ScreenSelectMusic::MenuStart( PlayerNumber pn )
 		return;
 
 #ifdef __EMSCRIPTEN__
-    // A native timer/repeated Start can revisit a pending confirmation.
-    // Do not create a second choice after the first has completed.
+    // A native timer or repeated Start can revisit the selection.
     if(m_bMadeChoice)return;
-    // Only a confirmed, concrete song triggers full media preparation.
-    // Portal/course selection keeps its original random/trail semantics.
+    // Start preparation while leaving the selector. ScreenStage checks
+    // readiness before constructing gameplay, including for resolved courses
+    // and portals. Stop the preview before reserving playback media.
     if(m_MusicWheel.GetSelectedType()==TYPE_SONG) {
         Song *song=m_MusicWheel.GetSelectedSong();
         if(song&&!song->IsCustomSong()) {
+            g_bSampleMusicWaiting=false;
+            SOUND->StopMusic();
+            BrowserVisibleBannerReady("");
             const int ready=song->PrepareBrowserMedia();
-            if(!ready) {
-                if(!m_browserSongPending) {
-                    // A preview can be at an arbitrary seek position. Stop
-                    // it before asynchronous stage preparation so it cannot
-                    // consume rolling reserve slots intended for playback.
-                    g_bSampleMusicWaiting=false;
-                    SOUND->StopMusic();
-                    SCREENMAN->SystemMessage("Preparing selected song media...");
-                }
-                m_browserSongPending=true;
-                m_browserSongPlayer=pn;
-                m_browserSongDir=song->GetSongDir();
-                return;
-            }
             if(ready<0) {
-                m_browserSongPending=false;
                 BrowserCancelConfirmedSong();
                 g_bSampleMusicWaiting=!m_sSampleMusicToPlay.empty();
                 g_StartedLoadingAt.Touch();
                 SCREENMAN->SystemMessage("Cannot prepare selected media within browser limits.");
                 return;
             }
-            if(m_browserSongPending)SCREENMAN->HideSystemMessage();
-            m_browserSongPending=false;
         }
     }
 #endif
@@ -1777,11 +1758,7 @@ void ScreenSelectMusic::MenuStart( PlayerNumber pn )
 void ScreenSelectMusic::MenuBack( PlayerNumber pn )
 {
 #ifdef __EMSCRIPTEN__
-    if(m_browserSongPending) {
-        m_browserSongPending=false;
-        BrowserCancelConfirmedSong();
-        SCREENMAN->HideSystemMessage();
-    }
+    BrowserCancelConfirmedSong();
 #endif
 	m_BackgroundLoader.Abort();
 
@@ -2283,6 +2260,14 @@ void ScreenSelectMusic::AfterMusicChange()
 
 	/* Cancel any previous, incomplete requests for song assets, since we need new ones. */
 	m_BackgroundLoader.Abort();
+#ifdef __EMSCRIPTEN__
+    if(SONGMAN->BrowserUsesIndexedCatalog()) {
+        const bool needsBanner=bWantBanner && !g_sBannerPath.empty() &&
+            !TEXTUREMAN->IsTextureRegistered(Sprite::SongBannerTexture(g_sBannerPath));
+        // Begin the highlighted banner before requesting other artwork.
+        BrowserVisibleBannerReady(needsBanner?g_sBannerPath.c_str():"");
+    }
+#endif
 
 	g_bCDTitleWaiting = false;
 	if( !g_sCDTitlePath.empty() || g_bWantFallbackCdTitle )
@@ -2301,10 +2286,8 @@ void ScreenSelectMusic::AfterMusicChange()
             if(TEXTUREMAN->IsTextureRegistered(Sprite::SongBannerTexture(g_sBannerPath)))
                 m_Banner.Load(g_sBannerPath,true);
             else {
-                // Async fetch selected artwork only. Never synchronously
-                // decode a different song's banner on a rapid wheel move.
+                // The selected banner has its own prioritized fetch.
                 m_Banner.LoadFallback();
-                m_BackgroundLoader.CacheFile(g_sBannerPath);
                 g_bBannerWaiting=true;
             }
         } else
